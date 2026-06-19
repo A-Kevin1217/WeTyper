@@ -6,4 +6,14 @@ local.properties
 *.iml
 .idea/
 .kotlin/
+
+# 排除构建产物
 release/*.apk
+release/*.idsig
+
+# 排除keystore文件（敏感信息）
+release/*.jks
+
+# 排除生成的keystore脚本（包含密码）
+generate-keystore.sh
+create-keystore-simple.sh

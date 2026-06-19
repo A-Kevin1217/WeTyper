@@ -55,7 +55,7 @@ build_release() {
 sign_apk() {
     local unsigned_apk="app/build/outputs/apk/release/app-release-unsigned.apk"
     local signed_apk="release/wetyper-release-signed.apk"
-    local keystore_file="release/wetyper.jks"
+    local keystore_file="release/wetyper-new.jks"
     
     if [[ ! -f "$unsigned_apk" ]]; then
         print_error "未找到未签名的APK文件: $unsigned_apk"

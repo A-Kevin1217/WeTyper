@@ -236,11 +236,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         int distance = currentY - (Integer) startY;
-        if (distance < 24) {
+        if (distance < 16) {
             return false;
         }
         dismissKeyPopup(key);
-        return distance >= 80;
+        return distance >= 50;
     }
 
     private static boolean handleExactSwipe(Object keyboard, Object key, MotionEvent event, String keyId, int currentY) {
@@ -256,7 +256,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         int distance = currentY - (Integer) startY;
-        if (distance < 100) {
+        if (distance < 60) {
             return false;
         }
         String normalizedKeyId = normalizeKeyId(keyId);
@@ -685,7 +685,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         float dy = event.getY(pointerIndex) - state.startY;
-        if (dy < dp(view, 24)) {
+        if (dy < dp(view, 16)) {
             return false;
         }
         String keyId = state.keyId;
@@ -718,7 +718,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             pointerIndex = event.getActionIndex();
         }
         float dy = event.getY(pointerIndex) - state.startY;
-        int threshold = Math.max(dp(view, 100), Math.round(view.getHeight() * 0.12f));
+        int threshold = Math.max(dp(view, 60), Math.round(view.getHeight() * 0.12f));
         if (dy < threshold) {
             return false;
         }
