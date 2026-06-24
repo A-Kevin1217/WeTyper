@@ -1,8 +1,10 @@
 package com.kevcore.wetyper
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,9 +71,19 @@ class SettingsActivity : ComponentActivity() {
         val prefs = ActionConfig.prefs(this)
         ensureDefaults(prefs)
         ActionConfig.makePrefsReadable(this)
+        ActivationService.makePrefsReadable(this)
+        ActivationService.syncActivationToHookConfig(this)
+        broadcastCurrentConfig(prefs)
         setContent {
             WeTyperSettingsApp(prefs)
         }
+    }
+
+    private fun broadcastCurrentConfig(prefs: SharedPreferences) {
+        val intent = Intent(ActionConfig.ACTION_RELOAD).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        ActionConfig.putConfigExtras(intent, prefs)
+        sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
+        sendBroadcast(intent)
     }
 
     private fun ensureDefaults(prefs: SharedPreferences) {
@@ -228,6 +244,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     }
     var debugText by remember { mutableStateOf(prefs.getString("debug_input", "") ?: "") }
 
+    // 激活码状态
+    val scope = rememberCoroutineScope()
+    var isActivated by remember { mutableStateOf(ActivationService.isActivated(context)) }
+    var showActivationDialog by remember { mutableStateOf(false) }
+    var activationLoading by remember { mutableStateOf(false) }
+    var activationMessage by remember { mutableStateOf<String?>(null) }
+    var activationInput by remember { mutableStateOf("") }
+
     fun bump(editor: SharedPreferences.Editor): SharedPreferences.Editor {
         val now = System.currentTimeMillis()
         val version = maxOf(now, prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, 0L) + 1L)
@@ -279,6 +303,31 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
 
     LaunchedEffect(Unit) {
         activeTick++
+        if (!ActivationManager.isActivated(context)) {
+            activationLoading = true
+            val result = ActivationManager.autoActivateByDeviceId(context)
+            activationLoading = false
+            when (result) {
+                is ActivationManager.ActivationResult.Success -> {
+                    isActivated = true
+                    ActivationService.makePrefsReadable(context)
+                    ActivationService.syncActivationToHookConfig(context, true)
+                    broadcast(ActionConfig.ACTION_RELOAD)
+                    feedback = "${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}  ${result.message}"
+                }
+                is ActivationManager.ActivationResult.Invalid -> {
+                    isActivated = false
+                    ActivationService.syncActivationToHookConfig(context, false)
+                    broadcast(ActionConfig.ACTION_RELOAD)
+                }
+                is ActivationManager.ActivationResult.InvalidFormat -> {
+                    isActivated = false
+                }
+                is ActivationManager.ActivationResult.Error -> {
+                    isActivated = false
+                }
+            }
+        }
     }
 
     LazyColumn(
@@ -294,8 +343,48 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 prefs = prefs,
                 tick = activeTick,
                 colors = colors,
+                isActivated = isActivated,
+                onActivateClick = { showActivationDialog = true },
                 onSave = { saveSettings(false) }
             )
+        }
+        // 激活码输入对话框
+        if (showActivationDialog) {
+            item {
+                ActivationDialog(
+                    colors = colors,
+                    input = activationInput,
+                    loading = activationLoading,
+                    message = activationMessage,
+                    onInputChange = { activationInput = it.uppercase() },
+                    onDismiss = {
+                        showActivationDialog = false
+                        activationInput = ""
+                        activationMessage = null
+                    },
+                    onActivate = {
+                        if (activationInput.isBlank() || activationLoading) return@ActivationDialog
+                        activationLoading = true
+                        activationMessage = null
+                        scope.launch {
+                            val result = ActivationManager.activate(context, activationInput.trim())
+                            activationLoading = false
+                            activationMessage = when (result) {
+                                is ActivationManager.ActivationResult.Success -> {
+                                    isActivated = true
+                                    ActivationService.makePrefsReadable(context)
+                                    ActivationService.syncActivationToHookConfig(context, true)
+                                    broadcast(ActionConfig.ACTION_RELOAD)
+                                    "✅ " + result.message
+                                }
+                                is ActivationManager.ActivationResult.Invalid -> "❌ " + result.message
+                                is ActivationManager.ActivationResult.InvalidFormat -> "❌ " + result.message
+                                is ActivationManager.ActivationResult.Error -> "❌ " + result.message
+                            }
+                        }
+                    }
+                )
+            }
         }
         item {
             Section("调试", colors) {
@@ -349,6 +438,24 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
         item {
             Section("模块控制", colors) {
+                SwitchRow(
+                    title = "显示桌面图标",
+                    summary = "关闭后桌面将隐藏 WeTyper 图标，可通过再次打开设置恢复",
+                    checked = prefs.getBoolean("show_launcher_icon", true),
+                    colors = colors,
+                    onCheckedChange = { show ->
+                        prefs.edit().putBoolean("show_launcher_icon", show).apply()
+                        val state = if (show) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                    else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        context.packageManager.setComponentEnabledSetting(
+                            ComponentName(context, "${context.packageName}.LauncherAlias"),
+                            state,
+                            PackageManager.DONT_KILL_APP
+                        )
+                        Toast.makeText(context, if (show) "图标已显示" else "图标已隐藏", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                M3Divider(colors)
                 PreferenceRow("保存配置", feedback, colors) { saveSettings(false) }
                 M3Divider(colors)
                 PreferenceRow("保存并重载输入法", "请求输入法隐藏并刷新窗口", colors) { saveSettings(true) }
@@ -376,7 +483,95 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
 }
 
 @Composable
-private fun Header(prefs: SharedPreferences, tick: Int, colors: M3Palette, onSave: () -> Unit) {
+private fun ActivationDialog(
+    colors: M3Palette,
+    input: String,
+    loading: Boolean,
+    message: String?,
+    onInputChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onActivate: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.outline.copy(alpha = 0.42f), RoundedCornerShape(28.dp))
+                .padding(top = 24.dp, bottom = 16.dp)
+        ) {
+            M3Text(
+                text = "输入激活码",
+                color = colors.onSurface,
+                sizeSp = 20,
+                weight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            M3Text(
+                text = "格式：XXXX-XXXX-XXXX-XXXX",
+                color = colors.onSurfaceVariant,
+                sizeSp = 13,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceContainer)
+                    .padding(4.dp)
+            ) {
+                BasicTextField(
+                    value = input,
+                    onValueChange = { onInputChange(it.replace(Regex("[^A-Za-z0-9-]"), "")) },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = colors.onSurface,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 2.sp
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    decorationBox = { inner ->
+                        if (input.isEmpty()) {
+                            M3Text("请输入激活码", colors.onSurfaceVariant, 16)
+                        }
+                        inner()
+                    }
+                )
+            }
+            if (message != null) {
+                Spacer(Modifier.height(10.dp))
+                M3Text(
+                    text = message,
+                    color = if (message.startsWith("✅")) colors.success else colors.error,
+                    sizeSp = 13,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    maxLines = 3
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton("取消", colors, onDismiss)
+                Spacer(Modifier.width(8.dp))
+                FilledButton(if (loading) "验证中..." else "激活", colors, onActivate)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(prefs: SharedPreferences, tick: Int, colors: M3Palette, isActivated: Boolean, onActivateClick: () -> Unit, onSave: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -394,26 +589,24 @@ private fun Header(prefs: SharedPreferences, tick: Int, colors: M3Palette, onSav
         Column(modifier = Modifier.weight(1f)) {
             M3Text("WeTyper", colors.onSurface, 28, FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            ActivationChip(prefs, tick, colors)
+            ActivationChip(isActivated, colors, onActivateClick)
         }
         FilledButton("保存", colors, onSave)
     }
 }
 
 @Composable
-private fun ActivationChip(prefs: SharedPreferences, tick: Int, colors: M3Palette) {
-    val activeWindowMs = 10 * 60 * 1000L
-    val lastActive = prefs.getLong(ActionConfig.KEY_LAST_ACTIVE_TIME, 0L)
-    val active = lastActive > 0L && System.currentTimeMillis() - lastActive in 0L..activeWindowMs
+private fun ActivationChip(isActivated: Boolean, colors: M3Palette, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (active) colors.success.copy(alpha = 0.18f) else colors.error.copy(alpha = 0.16f))
+            .background(if (isActivated) colors.success.copy(alpha = 0.18f) else colors.error.copy(alpha = 0.16f))
+            .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         M3Text(
-            text = if (active) "已激活" else "未激活",
-            color = if (active) colors.success else colors.error,
+            text = if (isActivated) "已激活 ✓" else "未激活 · 点击激活",
+            color = if (isActivated) colors.success else colors.error,
             sizeSp = 12,
             weight = FontWeight.Medium
         )

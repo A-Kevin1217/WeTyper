@@ -34,6 +34,7 @@ import dalvik.system.DexFile;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.IXposedHookZygoteInit;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -47,6 +48,8 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static final String EVENT_EXTRA_CLASS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.p";
     private static final String T9_ARG_CLASS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.c$a";
     private static final String FLOAT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.floatview.q";
+    private static final String ACTIVATION_PREFS_NAME = "wetyper_activation";
+    private static final String KEY_ACTIVATED = "is_activated";
     private static final boolean DEBUG = false;
     private static final Map<View, TouchState> TOUCH_STATES = Collections.synchronizedMap(new WeakHashMap<View, TouchState>());
     private static final Set<View> CANCELING_TOUCH_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
@@ -56,6 +59,8 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static volatile long lastExactActionTimeMs;
     private static volatile String lastExactActionKey;
     private static volatile BroadcastReceiver reloadReceiver;
+    private static XSharedPreferences activationPrefs;
+    private static long lastActivationReloadMs;
     private static Paint keyLabelPaint;
 
     @Override
@@ -83,6 +88,60 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         hookExactKeyboardMethods(lpparam.classLoader, catalog);
         hookKeyLabelDrawing(lpparam.classLoader, catalog);
         hookKeyboardTouch();
+    }
+    
+    /**
+     * 检查模块是否已激活
+     * 从模块自己的 XSharedPreferences 读取激活状态。
+     */
+    private static boolean isModuleActivated() {
+        try {
+            if (ActionConfig.hasDirectHookConfig()) {
+                return ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false);
+            }
+            ensureActivationPrefs();
+            if (activationPrefs != null) {
+                long now = System.currentTimeMillis();
+                if (now - lastActivationReloadMs > 1200L) {
+                    activationPrefs.reload();
+                    lastActivationReloadMs = now;
+                }
+                return activationPrefs.getBoolean(KEY_ACTIVATED, false);
+            }
+        } catch (Throwable e) {
+            log("check activation failed", e);
+            activationPrefs = null;
+        }
+        return isActivatedFromSystemProperty();
+    }
+
+    private static void ensureActivationPrefs() {
+        if (activationPrefs != null) {
+            return;
+        }
+        try {
+            activationPrefs = new XSharedPreferences(ActionConfig.MODULE_PACKAGE, ACTIVATION_PREFS_NAME);
+            activationPrefs.makeWorldReadable();
+            lastActivationReloadMs = 0L;
+        } catch (Throwable e) {
+            activationPrefs = null;
+        }
+    }
+    
+    /**
+     * 从系统属性检查激活状态（备用方案）
+     */
+    private static boolean isActivatedFromSystemProperty() {
+        try {
+            // 尝试读取系统属性
+            Class<?> SystemProperties = XposedHelpers.findClass("android.os.SystemProperties", null);
+            String value = (String) XposedHelpers.callStaticMethod(SystemProperties, "get", 
+                "persist.wetyper.activated", "false");
+            return "true".equals(value);
+        } catch (Throwable e) {
+            log("read system property failed", e);
+            return false;
+        }
     }
 
     static void log(String message) {
@@ -220,6 +279,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleExactDownMove(Object keyboard, Object key, String keyId, int currentY) {
+        if (!isModuleActivated()) {
+            return false;
+        }
         if (keyId == null) {
             return false;
         }
@@ -244,6 +306,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleExactSwipe(Object keyboard, Object key, MotionEvent event, String keyId, int currentY) {
+        if (!isModuleActivated()) {
+            return false;
+        }
         if (keyId == null) {
             return false;
         }
@@ -448,6 +513,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
 
     private static void drawConfiguredKeyLabel(Canvas canvas, Object key) {
         if (canvas == null || key == null) {
+            return;
+        }
+        if (!isModuleActivated()) {
             return;
         }
         if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_SWIPE_LABEL_ENABLED,
@@ -676,6 +744,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleActionMoveBeforeOriginal(View view, MotionEvent event) {
+        if (!isModuleActivated()) {
+            return false;
+        }
         TouchState state = TOUCH_STATES.get(view);
         if (state == null || state.cancelSent) {
             return state != null && state.cancelSent;
@@ -704,6 +775,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleActionUpBeforeOriginal(View view, MotionEvent event, int pointerId) {
+        if (!isModuleActivated()) {
+            return false;
+        }
         pollConfigVersion();
         TouchState state = TOUCH_STATES.get(view);
         if (state == null) {
@@ -783,6 +857,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean executeSwipeAction(final String action, final Object keyboard) {
+        if (!isModuleActivated()) {
+            return false;
+        }
         return ActionExecutor.execute(action, resolveImeService(keyboard));
     }
 

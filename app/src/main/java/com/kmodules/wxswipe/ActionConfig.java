@@ -23,6 +23,7 @@ final class ActionConfig {
     static final String KEY_LAST_ACTIVE_PACKAGE = "last_active_package";
     static final String KEY_LAST_ACTIVE_STAGE = "last_active_stage";
     static final String KEY_CONFIG_VERSION = "config_version";
+    static final String KEY_MODULE_ACTIVATED = "module_activated";
     static final String KEY_UI_APPEARANCE_ENABLED = "ui_appearance_enabled";
     static final String KEY_UI_DISABLE_HOT_UPDATE = "ui_disable_hot_update";
     static final String KEY_UI_BRAND_COLOR = "ui_brand_color";
@@ -339,6 +340,28 @@ final class ActionConfig {
             return;
         }
         hookPrefs = prefs(context);
+    }
+
+    static boolean hasDirectHookConfig() {
+        return hookPrefs != null;
+    }
+    
+    /**
+     * 获取当前 hook 上下文
+     * @return 上下文对象，如果未绑定则返回 null
+     */
+    static Context getHookContext() {
+        if (hookPrefs == null) {
+            return null;
+        }
+        // 通过反射获取 SharedPreferences 的 Context
+        try {
+            java.lang.reflect.Field mContextField = hookPrefs.getClass().getDeclaredField("mContext");
+            mContextField.setAccessible(true);
+            return (Context) mContextField.get(hookPrefs);
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     static void putConfigExtras(Intent intent, SharedPreferences prefs) {
