@@ -3,7 +3,9 @@ package com.kevcore.wetyper;
 import android.content.Context;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.inputmethodservice.InputMethodService;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
@@ -15,6 +17,9 @@ import android.view.inputmethod.InputMethodManager;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 final class ActionExecutor {
     private ActionExecutor() {
@@ -30,7 +35,8 @@ final class ActionExecutor {
             return false;
         }
         InputConnection ic = getInputConnection(service);
-        if (ic == null && !"imepicker".equals(action)) {
+        if (ic == null && !"imepicker".equals(action) && !"modulesettings".equals(action)
+                && !isInternalPanelAction(action)) {
             return false;
         }
         try {
@@ -73,6 +79,18 @@ final class ActionExecutor {
                     return moveToParagraphStart(ic);
                 case "paraend":
                     return moveToParagraphEnd(ic);
+                case "clipboard":
+                    return openClipboardOrPhrasePanel(service, 0);
+                case "commonphrase":
+                    return openClipboardOrPhrasePanel(service, 1);
+                case "emojipanel":
+                    return openKeyboardPanel(service, "S11", "s11emojikeyboard", "emojikeyboard", "emoji", "emoticon", "face")
+                            || openNamedPanel(service, "emoji", "emoticon", "face");
+                case "symbolpanel":
+                    return openKeyboardPanel(service, "S5", "s5symbolkeyboard", "symbolkeyboard", "symbol", "sym")
+                            || openNamedPanel(service, "symbol", "sym");
+                case "modulesettings":
+                    return openModuleSettings(service);
                 case "imepicker":
                     return showInputMethodPicker(service);
                 default:
@@ -197,7 +215,16 @@ final class ActionExecutor {
                 || "copyall".equals(action)
                 || "cut".equals(action)
                 || "cutall".equals(action)
-                || "selectall".equals(action);
+                || "selectall".equals(action)
+                || "selectbefore".equals(action)
+                || "selectafter".equals(action);
+    }
+
+    private static boolean isInternalPanelAction(String action) {
+        return "clipboard".equals(action)
+                || "commonphrase".equals(action)
+                || "emojipanel".equals(action)
+                || "symbolpanel".equals(action);
     }
 
     private static InputConnection ensureEditorContent(InputMethodService service, InputConnection ic) {
@@ -592,4 +619,259 @@ final class ActionExecutor {
             return false;
         }
     }
+
+    private static boolean openModuleSettings(InputMethodService service) {
+        try {
+            Intent intent = new Intent()
+                    .setClassName(ActionConfig.MODULE_PACKAGE, ActionConfig.MODULE_PACKAGE + ".SettingsActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            service.startActivity(intent);
+            return true;
+        } catch (Throwable throwable) {
+            HookEntry.log("open module settings failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openClipboardOrPhrasePanel(InputMethodService service, int tabIndex) {
+        try {
+            ClassLoader loader = service.getClass().getClassLoader();
+            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
+            Field instanceField = modelClass.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object model = instanceField.get(null);
+            if (model == null) {
+                return false;
+            }
+            Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
+            Object clipboardKeyboard = enumOrStaticField(keyboardClass, "H");
+            if (clipboardKeyboard == null) {
+                return false;
+            }
+            Bundle bundle = new Bundle();
+            bundle.putInt("target_tab_index", tabIndex);
+            for (Method method : modelClass.getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0].isAssignableFrom(keyboardClass)
+                        && Bundle.class.isAssignableFrom(params[1])) {
+                    method.invoke(model, clipboardKeyboard, bundle);
+                    return true;
+                }
+            }
+            Method method = modelClass.getMethod("d3", keyboardClass, Bundle.class);
+            method.invoke(model, clipboardKeyboard, bundle);
+            return true;
+        } catch (Throwable throwable) {
+            HookEntry.log("open clipboard/common phrase panel failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openKeyboardPanel(InputMethodService service, String keyboardName, String... fallbackNeedles) {
+        try {
+            ClassLoader loader = service.getClass().getClassLoader();
+            Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
+            Object targetKeyboard = enumOrStaticField(keyboardClass, keyboardName);
+            if (targetKeyboard == null && fallbackNeedles != null) {
+                targetKeyboard = findKeyboardByNameNeedle(keyboardClass, fallbackNeedles);
+            }
+            if (targetKeyboard == null) {
+                return false;
+            }
+            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
+            Field instanceField = modelClass.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object model = instanceField.get(null);
+            if (model == null) {
+                return false;
+            }
+            Bundle bundle = new Bundle();
+            for (Method method : modelClass.getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0].isAssignableFrom(keyboardClass)
+                        && Bundle.class.isAssignableFrom(params[1])) {
+                    method.invoke(model, targetKeyboard, bundle);
+                    return true;
+                }
+            }
+            Method method = modelClass.getMethod("d3", keyboardClass, Bundle.class);
+            method.invoke(model, targetKeyboard, bundle);
+            return true;
+        } catch (Throwable throwable) {
+            HookEntry.log("open keyboard panel failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openNamedPanel(InputMethodService service, String... needles) {
+        if (tryCallKeywordMethod(service, needles)) {
+            return true;
+        }
+        try {
+            ClassLoader loader = service.getClass().getClassLoader();
+            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
+            Field instanceField = modelClass.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object model = instanceField.get(null);
+            return tryCallKeywordMethod(model, needles);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean tryCallKeywordMethod(Object receiver, String... needles) {
+        if (receiver == null || needles == null) {
+            return false;
+        }
+        for (Method method : receiver.getClass().getMethods()) {
+            if (method.getParameterTypes().length != 0 || Modifier.isStatic(method.getModifiers())) {
+                continue;
+            }
+            String name = method.getName().toLowerCase(java.util.Locale.ROOT);
+            for (String needle : needles) {
+                if (needle != null && name.contains(needle)) {
+                    try {
+                        method.invoke(receiver);
+                        return true;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Object enumOrStaticField(Class<?> clazz, String name) {
+        try {
+            if (clazz.isEnum()) {
+                Object[] values = clazz.getEnumConstants();
+                if (values != null) {
+                    for (Object value : values) {
+                        if (value != null && name.equals(((Enum<?>) value).name())) {
+                            return value;
+                        }
+                    }
+                }
+            }
+            Field field = clazz.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object findKeyboardByNameNeedle(Class<?> clazz, String... needles) {
+        try {
+            Object best = null;
+            int bestScore = 0;
+            if (clazz.isEnum()) {
+                Object[] values = clazz.getEnumConstants();
+                if (values != null) {
+                    for (Object value : values) {
+                        int score = keyboardNeedleScore(value, needles);
+                        if (score > bestScore) {
+                            best = value;
+                            bestScore = score;
+                        }
+                    }
+                }
+            }
+            for (Field field : clazz.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value != null && clazz.isInstance(value)) {
+                    int score = Math.max(nameNeedleScore(field.getName(), needles), keyboardNeedleScore(value, needles));
+                    if (score > bestScore) {
+                        best = value;
+                        bestScore = score;
+                    }
+                }
+            }
+            if (bestScore > 0) {
+                return best;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean matchesNameNeedle(String name, String... needles) {
+        return nameNeedleScore(name, needles) > 0;
+    }
+
+    private static int nameNeedleScore(String name, String... needles) {
+        if (name == null || needles == null) {
+            return 0;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        int best = 0;
+        for (String needle : needles) {
+            if (needle == null) {
+                continue;
+            }
+            String normalizedNeedle = needle.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals(normalizedNeedle)) {
+                best = Math.max(best, 100);
+            } else if (lower.contains(normalizedNeedle)) {
+                best = Math.max(best, normalizedNeedle.length());
+            }
+        }
+        return best;
+    }
+
+    private static int keyboardNeedleScore(Object value, String... needles) {
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        return keyboardNeedleScore(value, needles, visited, 0);
+    }
+
+    private static int keyboardNeedleScore(Object value, String[] needles, Set<Object> visited, int depth) {
+        if (value == null || needles == null || depth > 3 || !visited.add(value)) {
+            return 0;
+        }
+        Class<?> clazz = value.getClass();
+        int best = nameNeedleScore(clazz.getName(), needles);
+        best = Math.max(best, nameNeedleScore(String.valueOf(value), needles));
+        if (value instanceof Enum<?>) {
+            best = Math.max(best, nameNeedleScore(((Enum<?>) value).name(), needles));
+        }
+        for (Method method : clazz.getMethods()) {
+            if (method.getParameterTypes().length != 0
+                    || method.getReturnType() != String.class
+                    || Modifier.isStatic(method.getModifiers())) {
+                continue;
+            }
+            try {
+                best = Math.max(best, nameNeedleScore((String) method.invoke(value), needles));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (best >= 100) {
+            return best;
+        }
+        Class<?> cursor = clazz;
+        while (cursor != null && cursor != Object.class && depth < 3) {
+            for (Field field : cursor.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object fieldValue = field.get(value);
+                    if (fieldValue == null) {
+                        continue;
+                    }
+                    best = Math.max(best, nameNeedleScore(field.getName(), needles));
+                    best = Math.max(best, keyboardNeedleScore(fieldValue, needles, visited, depth + 1));
+                } catch (Throwable ignored) {
+                }
+            }
+            cursor = cursor.getSuperclass();
+        }
+        return best;
+    }
+
 }

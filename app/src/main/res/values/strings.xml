@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">WeTyper</string>
-    <string name="xposed_description">为微信输入法按键下滑添加快捷操作</string>
+    <string name="xposed_description">微信输入法增强模块</string>
 </resources>

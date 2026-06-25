@@ -5,19 +5,33 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,17 +41,45 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button as MaterialButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton as MaterialTextButton
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +92,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -57,31 +102,64 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureEdgeToEdge()
         val prefs = ActionConfig.prefs(this)
         ensureDefaults(prefs)
         ActionConfig.makePrefsReadable(this)
         ActivationService.makePrefsReadable(this)
         ActivationService.syncActivationToHookConfig(this)
+        syncPersonalizationPrefs(
+            this,
+            prefs,
+            prefs.getBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED),
+            prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
+        )
+        ActionConfig.makePrefsReadable(this)
         broadcastCurrentConfig(prefs)
         setContent {
             WeTyperSettingsApp(prefs)
         }
     }
 
+    private fun configureEdgeToEdge() {
+        window.statusBarColor = AndroidColor.TRANSPARENT
+        window.navigationBarColor = AndroidColor.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.navigationBarDividerColor = AndroidColor.TRANSPARENT
+        }
+
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        var flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (!isDark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        }
+        if (!isDark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        window.decorView.systemUiVisibility = flags
+    }
+
     private fun broadcastCurrentConfig(prefs: SharedPreferences) {
         val intent = Intent(ActionConfig.ACTION_RELOAD).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         ActionConfig.putConfigExtras(intent, prefs)
+        ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(this))
         sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
         sendBroadcast(intent)
     }
@@ -111,11 +189,105 @@ class SettingsActivity : ComponentActivity() {
             editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
             changed = true
         }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY)) {
+            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
+            changed = true
+        }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9)) {
+            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
+            changed = true
+        }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL)) {
+            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
+            changed = true
+        }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_THRESHOLD_DP)) {
+            editor.putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
+            changed = true
+        }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT)) {
+            editor.putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
+            changed = true
+        }
+        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK)) {
+            editor.putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK)
+            changed = true
+        }
         if (prefs.contains("keep_symbol_panel")) {
             editor.remove("keep_symbol_panel")
             changed = true
         }
-        if (changed) editor.apply()
+        if (prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, false)) {
+            editor.putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, false)
+            changed = true
+        }
+        if (!prefs.getBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)) {
+            editor.putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
+            changed = true
+        }
+        if (migrateAppearanceDefaults(prefs, editor)) {
+            changed = true
+        }
+        if (changed) editor.commit()
+    }
+
+    private fun migrateAppearanceDefaults(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
+        val versionKey = "ui_appearance_defaults_version"
+        val currentVersion = prefs.getInt(versionKey, 0)
+        if (currentVersion >= 3) {
+            return false
+        }
+        var changed = false
+
+        fun migrateInt(key: String, newValue: Int) {
+            if (!prefs.contains(key)) {
+                editor.putInt(key, newValue)
+                changed = true
+            }
+        }
+
+        fun migrateBoolean(key: String, newValue: Boolean) {
+            if (!prefs.contains(key)) {
+                editor.putBoolean(key, newValue)
+                changed = true
+            }
+        }
+
+        fun updateOldDefaultInt(key: String, oldValue: Int, newValue: Int) {
+            if (prefs.contains(key) && prefs.getInt(key, newValue) == oldValue) {
+                editor.putInt(key, newValue)
+                changed = true
+            }
+        }
+
+        migrateInt(ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.DEFAULT_UI_BRAND_COLOR)
+        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
+        migrateInt(ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
+        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
+        migrateInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
+        migrateInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
+        migrateInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
+        migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
+        migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+        migrateInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
+        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)
+        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
+        migrateInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
+        migrateInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY)
+        migrateBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
+        migrateBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED)
+
+        if (currentVersion < 3) {
+            updateOldDefaultInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, 60, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
+            updateOldDefaultInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, 28, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
+            updateOldDefaultInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, 17, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
+            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, 4, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
+            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 14, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
+            updateOldDefaultInt(ActionConfig.KEY_UI_BRAND_COLOR, 0xFF006A4E.toInt(), ActionConfig.DEFAULT_UI_BRAND_COLOR)
+        }
+
+        editor.putInt(versionKey, 3)
+        return changed || currentVersion != 3
     }
 }
 
@@ -135,81 +307,133 @@ private data class M3Palette(
     val error: Color
 )
 
+private val GearThumbShape = GenericShape { size, _ ->
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val outer = minOf(size.width, size.height) / 2f
+    val inner = outer * 0.88f
+    for (index in 0 until 24) {
+        val angle = -PI / 2.0 + index * PI / 12.0
+        val radius = if (index % 2 == 0) outer else inner
+        val x = cx + cos(angle).toFloat() * radius
+        val y = cy + sin(angle).toFloat() * radius
+        if (index == 0) {
+            moveTo(x, y)
+        } else {
+            lineTo(x, y)
+        }
+    }
+    close()
+}
+
 @Composable
 private fun WeTyperSettingsApp(prefs: SharedPreferences) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    val colors = remember(context, dark) {
-        monetPalette(context, dark) ?: fallbackPalette(dark)
+    val colorScheme = remember(context, dark) {
+        lsposedColorScheme(context, dark)
     }
-    WeTyperSettingsScreen(prefs, colors)
+    val colors = remember(colorScheme, dark) {
+        colorScheme.toM3Palette(dark)
+    }
+    MaterialTheme(colorScheme = colorScheme) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            WeTyperSettingsScreen(prefs, colors)
+        }
+    }
 }
 
-private fun monetPalette(context: Context, dark: Boolean): M3Palette? {
-    if (Build.VERSION.SDK_INT < 31) {
-        return null
+private fun lsposedColorScheme(context: Context, dark: Boolean): ColorScheme =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        materialColorScheme(lsposedFallbackPalette(dark), dark)
     }
 
-    fun color(name: String): Color {
-        val id = context.resources.getIdentifier(name, "color", "android")
-        if (id == 0) {
-            throw IllegalArgumentException("Missing system color: $name")
-        }
-        return Color(context.getColor(id))
+private fun materialColorScheme(colors: M3Palette, dark: Boolean) =
+    if (dark) {
+        darkColorScheme(
+            primary = colors.primary,
+            onPrimary = colors.onPrimary,
+            primaryContainer = colors.primaryContainer,
+            onPrimaryContainer = colors.onPrimaryContainer,
+            inversePrimary = colors.primary,
+            secondary = colors.primary,
+            onSecondary = colors.onPrimary,
+            secondaryContainer = colors.primaryContainer,
+            onSecondaryContainer = colors.onPrimaryContainer,
+            tertiary = colors.primary,
+            onTertiary = colors.onPrimary,
+            tertiaryContainer = colors.primaryContainer,
+            onTertiaryContainer = colors.onPrimaryContainer,
+            background = colors.background,
+            surface = colors.surface,
+            surfaceVariant = colors.surfaceVariant,
+            outline = colors.outline,
+            onSurface = colors.onSurface,
+            onSurfaceVariant = colors.onSurfaceVariant,
+            error = colors.error
+        )
+    } else {
+        lightColorScheme(
+            primary = colors.primary,
+            onPrimary = colors.onPrimary,
+            primaryContainer = colors.primaryContainer,
+            onPrimaryContainer = colors.onPrimaryContainer,
+            inversePrimary = colors.primary,
+            secondary = colors.primary,
+            onSecondary = colors.onPrimary,
+            secondaryContainer = colors.primaryContainer,
+            onSecondaryContainer = colors.onPrimaryContainer,
+            tertiary = colors.primary,
+            onTertiary = colors.onPrimary,
+            tertiaryContainer = colors.primaryContainer,
+            onTertiaryContainer = colors.onPrimaryContainer,
+            background = colors.background,
+            surface = colors.surface,
+            surfaceVariant = colors.surfaceVariant,
+            outline = colors.outline,
+            onSurface = colors.onSurface,
+            onSurfaceVariant = colors.onSurfaceVariant,
+            error = colors.error
+        )
     }
 
-    return runCatching {
-        if (dark) {
-            M3Palette(
-                background = color("system_neutral1_900"),
-                surface = color("system_neutral1_800"),
-                surfaceContainer = color("system_neutral2_800"),
-                surfaceVariant = color("system_neutral2_700"),
-                outline = color("system_neutral2_600"),
-                primary = color("system_accent1_200"),
-                onPrimary = color("system_accent1_800"),
-                primaryContainer = color("system_accent1_700"),
-                onPrimaryContainer = color("system_accent1_100"),
-                onSurface = color("system_neutral1_100"),
-                onSurfaceVariant = color("system_neutral2_200"),
-                success = color("system_accent3_300"),
-                error = Color(0xFFFFB4AB)
-            )
-        } else {
-            M3Palette(
-                background = color("system_neutral1_10"),
-                surface = color("system_neutral1_0"),
-                surfaceContainer = color("system_neutral1_50"),
-                surfaceVariant = color("system_neutral2_100"),
-                outline = color("system_neutral2_200"),
-                primary = color("system_accent1_600"),
-                onPrimary = color("system_accent1_0"),
-                primaryContainer = color("system_accent1_100"),
-                onPrimaryContainer = color("system_accent1_900"),
-                onSurface = color("system_neutral1_900"),
-                onSurfaceVariant = color("system_neutral2_700"),
-                success = color("system_accent3_600"),
-                error = Color(0xFFBA1A1A)
-            )
-        }
-    }.getOrNull()
-}
+private fun ColorScheme.toM3Palette(dark: Boolean): M3Palette =
+    M3Palette(
+        background = background,
+        surface = surface,
+        surfaceContainer = surfaceContainer,
+        surfaceVariant = surfaceVariant,
+        outline = outline,
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        onSurface = onSurface,
+        onSurfaceVariant = onSurfaceVariant,
+        success = if (dark) Color(0xFFA5D6A7) else Color(0xFF2E7D32),
+        error = error
+    )
 
-private fun fallbackPalette(dark: Boolean): M3Palette =
+private fun lsposedFallbackPalette(dark: Boolean): M3Palette =
     if (dark) {
         M3Palette(
-            background = Color(0xFF141218),
-            surface = Color(0xFF211F26),
-            surfaceContainer = Color(0xFF2B2930),
-            surfaceVariant = Color(0xFF49454F),
-            outline = Color(0xFF605D66),
-            primary = Color(0xFFD0BCFF),
-            onPrimary = Color(0xFF381E72),
-            primaryContainer = Color(0xFF4F378B),
-            onPrimaryContainer = Color(0xFFEADDFF),
-            onSurface = Color(0xFFE6E0E9),
+            background = Color(0xFF121212),
+            surface = Color(0xFF1E1E1E),
+            surfaceContainer = Color(0xFF242424),
+            surfaceVariant = Color(0xFF424242),
+            outline = Color(0xFF616161),
+            primary = Color(0xFF90CAF9),
+            onPrimary = Color(0xFF00344F),
+            primaryContainer = Color(0xFF004B73),
+            onPrimaryContainer = Color(0xFFCBE6FF),
+            onSurface = Color(0xFFE6E1E5),
             onSurfaceVariant = Color(0xFFCAC4D0),
-            success = Color(0xFF9DD6B5),
+            success = Color(0xFFA5D6A7),
             error = Color(0xFFFFB4AB)
         )
     } else {
@@ -219,13 +443,13 @@ private fun fallbackPalette(dark: Boolean): M3Palette =
             surfaceContainer = Color(0xFFF3EDF7),
             surfaceVariant = Color(0xFFE7E0EC),
             outline = Color(0xFFCAC4D0),
-            primary = Color(0xFF6750A4),
+            primary = Color(0xFF2196F3),
             onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFEADDFF),
-            onPrimaryContainer = Color(0xFF21005D),
+            primaryContainer = Color(0xFFD2E4FF),
+            onPrimaryContainer = Color(0xFF001D36),
             onSurface = Color(0xFF1C1B1F),
             onSurfaceVariant = Color(0xFF49454F),
-            success = Color(0xFF1B7A45),
+            success = Color(0xFF2E7D32),
             error = Color(0xFFBA1A1A)
         )
     }
@@ -234,23 +458,67 @@ private fun fallbackPalette(dark: Boolean): M3Palette =
 private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     val context = LocalContext.current
     var feedback by remember { mutableStateOf("等待操作") }
-    var activeTick by remember { mutableIntStateOf(0) }
     var actionResetToken by remember { mutableIntStateOf(0) }
+    var actionKeyboardTab by remember { mutableIntStateOf(0) }
+    var swipeLabelThemeTab by remember { mutableIntStateOf(0) }
+    var appearanceThemeTab by remember { mutableIntStateOf(0) }
+    var appearanceResetToken by remember { mutableIntStateOf(0) }
     var swipeLabelEnabled by remember {
         mutableStateOf(prefs.getBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED))
     }
     var swipeTextSize by remember {
         mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE))
     }
+    var swipeTextSizeQwerty by remember {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, swipeTextSize))
+    }
+    var swipeTextSizeT9 by remember {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, swipeTextSize))
+    }
+    var swipeLabelOffsetX by remember {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X))
+    }
+    var swipeLabelOffsetY by remember {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y))
+    }
+    var swipeThreshold by remember {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP))
+    }
+    var labelColorLight by remember {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
+            ?: ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
+    }
+    var labelColorDark by remember {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK)
+            ?: ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK)
+    }
+    var appearanceEnabled by remember {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED))
+    }
+    var candidateFirstFollowBrand by remember { mutableStateOf(false) }
+    var showLauncherIcon by remember { mutableStateOf(prefs.getBoolean("show_launcher_icon", true)) }
     var debugText by remember { mutableStateOf(prefs.getString("debug_input", "") ?: "") }
 
     // 激活码状态
     val scope = rememberCoroutineScope()
-    var isActivated by remember { mutableStateOf(ActivationService.isActivated(context)) }
+    var isActivated by remember { mutableStateOf(ActivationManager.isActivated(context)) }
     var showActivationDialog by remember { mutableStateOf(false) }
     var activationLoading by remember { mutableStateOf(false) }
     var activationMessage by remember { mutableStateOf<String?>(null) }
     var activationInput by remember { mutableStateOf("") }
+    var showResetAppearanceDialog by remember { mutableStateOf(false) }
+
+    fun promptActivation() {
+        activationMessage = "请先激活后再修改设置"
+        showActivationDialog = true
+    }
+
+    fun requireActivated(): Boolean {
+        if (isActivated) return true
+        promptActivation()
+        Toast.makeText(context, "请先激活后再修改设置", Toast.LENGTH_SHORT).show()
+        return false
+    }
 
     fun bump(editor: SharedPreferences.Editor): SharedPreferences.Editor {
         val now = System.currentTimeMillis()
@@ -261,17 +529,30 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     fun broadcast(action: String) {
         val intent = Intent(action).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         ActionConfig.putConfigExtras(intent, prefs)
+        ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(context))
         context.sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
         context.sendBroadcast(intent)
     }
 
     fun saveSettings(restartIme: Boolean = false) {
+        if (!requireActivated()) return
         val saved = bump(
             prefs.edit()
                 .putString("debug_input", debugText)
                 .putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, swipeLabelEnabled)
                 .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, swipeTextSize)
+                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, swipeTextSizeQwerty)
+                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, swipeTextSizeT9)
+                .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, swipeLabelOffsetX)
+                .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, swipeLabelOffsetY)
+                .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, swipeThreshold)
+                .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, labelColorLight)
+                .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, labelColorDark)
+                .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
+                .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
+                .putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, candidateFirstFollowBrand)
         ).commit()
+        syncPersonalizationPrefs(context, prefs, appearanceEnabled, candidateFirstFollowBrand)
         ActionConfig.makePrefsReadable(context)
         broadcast(if (restartIme) ActionConfig.ACTION_RESTART_IME else ActionConfig.ACTION_RELOAD)
         feedback = "${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}  " +
@@ -284,6 +565,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     }
 
     fun resetActions() {
+        if (!requireActivated()) return
         val editor = prefs.edit()
         ActionConfig.DEFAULT_KEYS.forEach { key ->
             editor.putString(key[0], ActionConfig.defaultAction(key[0]))
@@ -295,14 +577,46 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         feedback = "${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}  已重置快捷操作"
     }
 
+    fun saveAction(keyId: String, action: String) {
+        if (!requireActivated()) return
+        val saved = bump(prefs.edit().putString(keyId, action)).commit()
+        ActionConfig.makePrefsReadable(context)
+        broadcast(ActionConfig.ACTION_RELOAD)
+        feedback = "${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())}  " +
+            if (saved) "已保存快捷操作" else "保存失败"
+    }
+
     fun resetSwipeLabels() {
+        if (!requireActivated()) return
         swipeLabelEnabled = ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
         swipeTextSize = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+        swipeTextSizeQwerty = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+        swipeTextSizeT9 = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+        swipeLabelOffsetX = ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X
+        swipeLabelOffsetY = ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y
+        labelColorLight = ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT
+        labelColorDark = ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK
         saveSettings(false)
     }
 
+    fun setLauncherIconVisible(show: Boolean) {
+        if (!requireActivated()) return
+        showLauncherIcon = show
+        prefs.edit().putBoolean("show_launcher_icon", show).commit()
+        val state = if (show) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        context.packageManager.setComponentEnabledSetting(
+            ComponentName(context, "${context.packageName}.LauncherAlias"),
+            state,
+            PackageManager.DONT_KILL_APP
+        )
+        Toast.makeText(context, if (show) "图标已显示" else "图标已隐藏", Toast.LENGTH_SHORT).show()
+    }
+
     LaunchedEffect(Unit) {
-        activeTick++
         if (!ActivationManager.isActivated(context)) {
             activationLoading = true
             val result = ActivationManager.autoActivateByDeviceId(context)
@@ -340,12 +654,15 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     ) {
         item {
             Header(
-                prefs = prefs,
-                tick = activeTick,
                 colors = colors,
                 isActivated = isActivated,
+                feedback = feedback,
+                launcherIconVisible = showLauncherIcon,
                 onActivateClick = { showActivationDialog = true },
-                onSave = { saveSettings(false) }
+                onToggleLauncherIcon = { setLauncherIconVisible(!showLauncherIcon) },
+                onApplyAndReload = { saveSettings(true) },
+                onResetActions = { resetActions() },
+                onResetSwipeLabels = { resetSwipeLabels() }
             )
         }
         // 激活码输入对话框
@@ -370,13 +687,15 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             val result = ActivationManager.activate(context, activationInput.trim())
                             activationLoading = false
                             activationMessage = when (result) {
-                                is ActivationManager.ActivationResult.Success -> {
-                                    isActivated = true
-                                    ActivationService.makePrefsReadable(context)
-                                    ActivationService.syncActivationToHookConfig(context, true)
-                                    broadcast(ActionConfig.ACTION_RELOAD)
-                                    "✅ " + result.message
-                                }
+	                                is ActivationManager.ActivationResult.Success -> {
+	                                    isActivated = true
+	                                    ActivationService.makePrefsReadable(context)
+	                                    ActivationService.syncActivationToHookConfig(context, true)
+	                                    broadcast(ActionConfig.ACTION_RELOAD)
+	                                    activationInput = ""
+	                                    showActivationDialog = false
+	                                    null
+	                                }
                                 is ActivationManager.ActivationResult.Invalid -> "❌ " + result.message
                                 is ActivationManager.ActivationResult.InvalidFormat -> "❌ " + result.message
                                 is ActivationManager.ActivationResult.Error -> "❌ " + result.message
@@ -387,99 +706,251 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             }
         }
         item {
-            Section("调试", colors) {
-                DebugField(
-                    value = debugText,
-                    onValueChange = {
-                        debugText = it
-                        prefs.edit().putString("debug_input", it).apply()
-                    },
-                    colors = colors
-                )
-            }
-        }
-        item {
-            Section("快捷操作", colors) {
-                val qwertyKeys = ActionConfig.DEFAULT_KEYS.filter { it[0].startsWith("S2_") }
-                val t9Keys = ActionConfig.DEFAULT_KEYS.filter { it[0].startsWith("S1_") }
-                GroupLabel("全键盘", colors)
-                qwertyKeys.forEachIndexed { index, key ->
-                    ActionRow(context, prefs, key[0], key[1], actionResetToken, colors) { saveSettings(false) }
-                    if (index != qwertyKeys.lastIndex) M3Divider(colors)
+            LockedSettingsGroup(locked = !isActivated, colors = colors, onLockedClick = ::promptActivation) {
+                Section("调试", colors) {
+                    DebugField(
+                        value = debugText,
+                        onValueChange = {
+                            if (!requireActivated()) return@DebugField
+                            debugText = it
+                            prefs.edit().putString("debug_input", it).commit()
+                        },
+                        colors = colors
+                    )
                 }
-                M3Divider(colors)
-                GroupLabel("九宫格", colors)
-                t9Keys.forEachIndexed { index, key ->
-                    ActionRow(context, prefs, key[0], key[1], actionResetToken, colors) { saveSettings(false) }
-                    if (index != t9Keys.lastIndex) M3Divider(colors)
-                }
-            }
-        }
-        item {
-            Section("下滑显示", colors) {
-                SwitchRow(
-                    title = "下滑文本",
-                    summary = "在按键底部显示当前快捷动作",
-                    checked = swipeLabelEnabled,
-                    colors = colors,
-                    onCheckedChange = { swipeLabelEnabled = it }
-                )
-                M3Divider(colors)
-                StepperRow(
-                    title = "文本大小",
-                    summary = "当前 ${swipeTextSize}sp",
-                    value = swipeTextSize,
-                    min = 8,
-                    max = 24,
-                    colors = colors,
-                    onValueChange = { swipeTextSize = it }
-                )
-            }
-        }
-        item {
-            Section("模块控制", colors) {
-                SwitchRow(
-                    title = "显示桌面图标",
-                    summary = "关闭后桌面将隐藏 WeTyper 图标，可通过再次打开设置恢复",
-                    checked = prefs.getBoolean("show_launcher_icon", true),
-                    colors = colors,
-                    onCheckedChange = { show ->
-                        prefs.edit().putBoolean("show_launcher_icon", show).apply()
-                        val state = if (show) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                                    else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                        context.packageManager.setComponentEnabledSetting(
-                            ComponentName(context, "${context.packageName}.LauncherAlias"),
-                            state,
-                            PackageManager.DONT_KILL_APP
-                        )
-                        Toast.makeText(context, if (show) "图标已显示" else "图标已隐藏", Toast.LENGTH_SHORT).show()
+                Section("快捷操作", colors) {
+                    val qwertyKeys = ActionConfig.DEFAULT_KEYS.filter { it[0].startsWith("S2_") }
+                    val t9Keys = ActionConfig.DEFAULT_KEYS.filter { it[0].startsWith("S1_") }
+                    SegmentedTabs(
+                        labels = listOf("全键盘", "九键"),
+                        selectedIndex = actionKeyboardTab,
+                        colors = colors,
+                        onSelect = { actionKeyboardTab = it }
+                    )
+                    M3Divider(colors)
+                    if (actionKeyboardTab == 0) {
+                        ActionKeyboardMap(context, prefs, qwertyKeys, actionResetToken, colors, ::saveAction)
+                    } else {
+                        ActionKeyboardMap(context, prefs, t9Keys, actionResetToken, colors, ::saveAction)
                     }
-                )
-                M3Divider(colors)
-                PreferenceRow("保存配置", feedback, colors) { saveSettings(false) }
-                M3Divider(colors)
-                PreferenceRow("保存并重载输入法", "请求输入法隐藏并刷新窗口", colors) { saveSettings(true) }
-                M3Divider(colors)
-                PreferenceRow("重置快捷操作", "恢复默认下滑动作映射", colors) { resetActions() }
-                M3Divider(colors)
-                PreferenceRow("重置下滑显示", "恢复下滑文本显示和字号", colors) { resetSwipeLabels() }
+                }
+                Section("下滑显示", colors) {
+                    SwitchRow(
+                        title = "下滑文本",
+                        summary = "在按键底部显示当前快捷动作",
+                        checked = swipeLabelEnabled,
+                        colors = colors,
+                        onCheckedChange = {
+                            swipeLabelEnabled = it
+                            saveSettings(false)
+                        }
+                    )
+                    AnimatedVisibility(
+                        visible = swipeLabelEnabled,
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                    ) {
+                        Column {
+                            M3Divider(colors)
+                            StepperRow("全键字号", "当前 ${swipeTextSizeQwerty}sp", swipeTextSizeQwerty, 1, 36, colors) {
+                                swipeTextSizeQwerty = it
+                                saveSettings(false)
+                            }
+                            M3Divider(colors)
+                            StepperRow("九键字号", "当前 ${swipeTextSizeT9}sp", swipeTextSizeT9, 1, 36, colors) {
+                                swipeTextSizeT9 = it
+                                saveSettings(false)
+                            }
+                            M3Divider(colors)
+                            StepperRow("文本左右偏移", "当前 ${swipeLabelOffsetX}dp", swipeLabelOffsetX, -40, 40, colors) {
+                                swipeLabelOffsetX = it
+                                saveSettings(false)
+                            }
+                            M3Divider(colors)
+                            StepperRow("文本上下偏移", "当前 ${swipeLabelOffsetY}dp", swipeLabelOffsetY, -40, 40, colors) {
+                                swipeLabelOffsetY = it
+                                saveSettings(false)
+                            }
+                            M3Divider(colors)
+                            SegmentedTabs(
+                                labels = listOf("浅色", "深色"),
+                                selectedIndex = swipeLabelThemeTab,
+                                colors = colors,
+                                onSelect = { swipeLabelThemeTab = it }
+                            )
+                            M3Divider(colors)
+                            if (swipeLabelThemeTab == 0) {
+                                TextInputRow("文本颜色", "浅色模式，例如 #D2181C22", labelColorLight, colors) {
+                                    labelColorLight = it
+                                    if (parseColorInt(it) != null) saveSettings(false)
+                                }
+                            } else {
+                                TextInputRow("文本颜色", "深色模式，例如 #E6FFFFFF", labelColorDark, colors) {
+                                    labelColorDark = it
+                                    if (parseColorInt(it) != null) saveSettings(false)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("手势阈值", colors) {
+                    StepperRow("快捷下滑阈值", "当前 ${swipeThreshold}dp", swipeThreshold, 20, 160, colors) {
+                        swipeThreshold = it
+                        saveSettings(false)
+                    }
+                }
+                Section("美化设置", colors) {
+                    SwitchRow(
+                        title = "美化功能总开关",
+                        summary = "控制随包美化 Hook 是否启用",
+                        checked = appearanceEnabled,
+                        colors = colors,
+                        onCheckedChange = {
+                            appearanceEnabled = it
+                            saveSettings(true)
+                        }
+                    )
+                    M3Divider(colors)
+                    PreferenceRow("保存并重载输入法", "应用当前美化配置并重启输入法", colors) {
+                        saveSettings(true)
+                    }
+                    AnimatedVisibility(
+                        visible = appearanceEnabled,
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                    ) {
+                        Column {
+                            M3Divider(colors)
+                            CombinedVisualEffectRow(prefs, appearanceResetToken, colors) { saveSettings(true) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, "模糊半径", "", 0, 100, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, "高光强度", "", 0, 200, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, "键盘圆角", "dp", 0, 56, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, "候选词背景透明度", "", 0, 255, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_KEY_CORNER_RADIUS, "按键圆角", "dp", 0, 40, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SwitchPrefRow(prefs, ActionConfig.KEY_UI_LOGO_ENABLED, "显示左上角 Logo", "关闭后隐藏键盘左上角 P 标", appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, "候选词左边距", "dp", 0, 64, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SliderPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, "拼音栏左边距", "dp", 0, 64, appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            ColorPrefRow(prefs, ActionConfig.KEY_UI_BRAND_COLOR, "品牌强调色", appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SegmentedTabs(
+                                labels = listOf("浅色", "深色"),
+                                selectedIndex = appearanceThemeTab,
+                                colors = colors,
+                                onSelect = { appearanceThemeTab = it }
+                            )
+                            M3Divider(colors)
+                            if (appearanceThemeTab == 0) {
+                                SliderPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_ALPHA, "键盘背景不透明度", "", 0, 255, appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "候选词颜色", appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, "按键背景", appearanceResetToken, colors) { saveSettings(false) }
+                            } else {
+                                SliderPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_ALPHA, "键盘背景不透明度", "", 0, 255, appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "候选词颜色", appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_COLOR, "按键背景", appearanceResetToken, colors) { saveSettings(false) }
+                            }
+                        }
+                    }
+                    if (appearanceEnabled) {
+                        M3Divider(colors)
+                        PreferenceRow("重置美化设置", "恢复圆角、颜色与 Logo 默认值", colors) {
+                            showResetAppearanceDialog = true
+                        }
+                    }
+                }
             }
         }
         item {
             Section("关于", colors) {
-                PreferenceRow("作者", "小丞", colors)
+                    ContributorCard(colors) { url ->
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
                 M3Divider(colors)
-                PreferenceRow("GitHub", "https://github.com/A-Kevin1217/", colors) {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/A-Kevin1217/")))
-                }
-                M3Divider(colors)
-                PreferenceRow("酷安", "http://www.coolapk.com/u/672348", colors) {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://www.coolapk.com/u/672348")))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    ContactLinkTile(
+                        title = "Telegram",
+                        summary = "频道/群组",
+                        iconRes = R.drawable.ic_telegram,
+                        colors = colors,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/+l2kd07Hxy7s1Nzg1")))
+                    }
+                    ContactLinkTile(
+                        title = "Q 群",
+                        summary = "交流群",
+                        iconRes = R.drawable.ic_qq,
+                        colors = colors,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://qm.qq.com/q/yFssFOHNeM")))
+                    }
                 }
                 Spacer(Modifier.navigationBarsPadding())
             }
         }
     }
+    if (showResetAppearanceDialog) {
+        ResetAppearanceDialog(
+            colors = colors,
+            onDismiss = { showResetAppearanceDialog = false },
+            onConfirm = {
+                if (!requireActivated()) {
+                    showResetAppearanceDialog = false
+                    return@ResetAppearanceDialog
+                }
+                showResetAppearanceDialog = false
+                resetAppearance(prefs)
+                appearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+                candidateFirstFollowBrand = ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND
+                appearanceResetToken++
+                saveSettings(false)
+            }
+        )
+    }
+}
+
+@Composable
+private fun ResetAppearanceDialog(
+    colors: M3Palette,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            M3Text(
+                text = "重置美化设置",
+                color = colors.onSurface,
+                sizeSp = 20,
+                weight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            M3Text(
+                text = "圆角、颜色、模糊、高光与 Logo 设置将恢复默认值。",
+                color = colors.onSurfaceVariant,
+                sizeSp = 13,
+                maxLines = 3
+            )
+        },
+        dismissButton = { TextButton("取消", colors, onDismiss) },
+        confirmButton = { FilledButton("重置", colors, onConfirm) },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(28.dp)
+    )
 }
 
 @Composable
@@ -492,153 +963,626 @@ private fun ActivationDialog(
     onDismiss: () -> Unit,
     onActivate: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.outline.copy(alpha = 0.42f), RoundedCornerShape(28.dp))
-                .padding(top = 24.dp, bottom = 16.dp)
-        ) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
             M3Text(
                 text = "输入激活码",
                 color = colors.onSurface,
                 sizeSp = 20,
-                weight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 24.dp)
+                weight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(8.dp))
+        },
+        text = {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+        ) {
             M3Text(
                 text = "格式：XXXX-XXXX-XXXX-XXXX",
                 color = colors.onSurfaceVariant,
-                sizeSp = 13,
-                modifier = Modifier.padding(horizontal = 24.dp)
+                sizeSp = 13
             )
             Spacer(Modifier.height(16.dp))
-            Box(
+            OutlinedTextField(
+                value = input,
+                onValueChange = { onInputChange(it.replace(Regex("[^A-Za-z0-9-]"), "")) },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = colors.onSurface,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 2.sp
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceContainer)
-                    .padding(4.dp)
-            ) {
-                BasicTextField(
-                    value = input,
-                    onValueChange = { onInputChange(it.replace(Regex("[^A-Za-z0-9-]"), "")) },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = colors.onSurface,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 2.sp
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
-                    decorationBox = { inner ->
-                        if (input.isEmpty()) {
-                            M3Text("请输入激活码", colors.onSurfaceVariant, 16)
-                        }
-                        inner()
-                    }
-                )
-            }
+                    .defaultMinSize(minHeight = 56.dp),
+                placeholder = { M3Text("请输入激活码", colors.onSurfaceVariant, 16) },
+                shape = RoundedCornerShape(16.dp)
+            )
             if (message != null) {
                 Spacer(Modifier.height(10.dp))
                 M3Text(
                     text = message,
                     color = if (message.startsWith("✅")) colors.success else colors.error,
                     sizeSp = 13,
-                    modifier = Modifier.padding(horizontal = 24.dp),
                     maxLines = 3
                 )
             }
-            Spacer(Modifier.height(20.dp))
-            Row(
+        }
+        },
+        dismissButton = { TextButton("取消", colors, onDismiss) },
+        confirmButton = { FilledButton(if (loading) "验证中..." else "激活", colors, onActivate) },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(28.dp)
+    )
+}
+
+@Composable
+private fun Header(
+    colors: M3Palette,
+    isActivated: Boolean,
+    feedback: String,
+    launcherIconVisible: Boolean,
+    onActivateClick: () -> Unit,
+    onToggleLauncherIcon: () -> Unit,
+    onApplyAndReload: () -> Unit,
+    onResetActions: () -> Unit,
+    onResetSwipeLabels: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfaceContainer,
+        tonalElevation = 4.dp,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.18f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(R.drawable.icon),
+                contentDescription = "模块图标",
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton("取消", colors, onDismiss)
-                Spacer(Modifier.width(8.dp))
-                FilledButton(if (loading) "验证中..." else "激活", colors, onActivate)
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(18.dp))
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                M3Text("WeTyper", colors.onSurface, 28, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                ActivationChip(isActivated, colors, onActivateClick)
+            }
+            Box {
+                TonalIconButton("⋮", colors) { menuOpen = true }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    modifier = Modifier.width(278.dp),
+                    containerColor = colors.surface
+                ) {
+                    ModuleOverflowMenu(
+                        colors = colors,
+                        launcherIconVisible = launcherIconVisible,
+                        feedback = feedback,
+                        onToggleLauncherIcon = {
+                            menuOpen = false
+                            onToggleLauncherIcon()
+                        },
+                        onApplyAndReload = {
+                            menuOpen = false
+                            onApplyAndReload()
+                        },
+                        onResetActions = {
+                            menuOpen = false
+                            onResetActions()
+                        },
+                        onResetSwipeLabels = {
+                            menuOpen = false
+                            onResetSwipeLabels()
+                        }
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Header(prefs: SharedPreferences, tick: Int, colors: M3Palette, isActivated: Boolean, onActivateClick: () -> Unit, onSave: () -> Unit) {
-    Row(
+private fun ModuleOverflowMenu(
+    colors: M3Palette,
+    launcherIconVisible: Boolean,
+    feedback: String,
+    onToggleLauncherIcon: () -> Unit,
+    onApplyAndReload: () -> Unit,
+    onResetActions: () -> Unit,
+    onResetSwipeLabels: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .padding(vertical = 6.dp)
+    ) {
+        ModuleMenuItem(
+            title = "显示桌面图标",
+            summary = if (launcherIconVisible) "当前：显示" else "当前：隐藏",
+            trailing = if (launcherIconVisible) "开" else "关",
+            colors = colors,
+            onClick = onToggleLauncherIcon
+        )
+        M3Divider(colors)
+        ModuleMenuItem(
+            title = "应用并重载输入法",
+            summary = feedback,
+            trailing = "重载",
+            colors = colors,
+            onClick = onApplyAndReload
+        )
+        M3Divider(colors)
+        ModuleMenuItem(
+            title = "重置快捷操作",
+            summary = "恢复默认下滑动作映射",
+            trailing = "重置",
+            colors = colors,
+            onClick = onResetActions
+        )
+        M3Divider(colors)
+        ModuleMenuItem(
+            title = "重置下滑显示",
+            summary = "恢复下滑文本显示和字号",
+            trailing = "重置",
+            colors = colors,
+            onClick = onResetSwipeLabels
+        )
+    }
+}
+
+@Composable
+private fun ModuleMenuItem(
+    title: String,
+    summary: String,
+    trailing: String,
+    colors: M3Palette,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = {
+            Column {
+                M3Text(title, colors.onSurface, 15, FontWeight.Medium)
+                Spacer(Modifier.height(3.dp))
+                M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 1)
+            }
+        },
+        trailingIcon = { M3Text(trailing, colors.primary, 13, FontWeight.SemiBold, maxLines = 1) },
+        onClick = onClick
+    )
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SegmentedTabs(
+    labels: List<String>,
+    selectedIndex: Int,
+    colors: M3Palette,
+    onSelect: (Int) -> Unit
+) {
+    ToolboxItemSurface(colors = colors, soft = true) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            labels.forEachIndexed { index, label ->
+                SegmentedButton(
+                    selected = selectedIndex == index,
+                    onClick = { onSelect(index) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = labels.size),
+                    label = {
+                        M3Text(
+                            text = label,
+                            color = if (selectedIndex == index) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            sizeSp = 14,
+                            weight = if (selectedIndex == index) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionKeyboardMap(
+    context: Context,
+    prefs: SharedPreferences,
+    keys: List<Array<String>>,
+    resetToken: Int,
+    colors: M3Palette,
+    onActionChanged: (String, String) -> Unit
+) {
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Image(
-            painter = painterResource(R.drawable.icon),
-            contentDescription = "模块图标",
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            M3Text("WeTyper", colors.onSurface, 28, FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            ActivationChip(isActivated, colors, onActivateClick)
+        val isT9 = keys.all { it[0].startsWith("S1_") }
+        val rows = remember(keys, isT9) {
+            if (isT9) {
+                keys.chunked(3)
+            } else {
+                listOf(
+                    keys.take(10),
+                    keys.drop(10).take(9),
+                    keys.drop(19).take(7)
+                ).filter { it.isNotEmpty() }
+            }
         }
-        FilledButton("保存", colors, onSave)
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            rows.forEachIndexed { rowIndex, row ->
+                val sideWeight = if (isT9) 0f else when (rowIndex) {
+                    1 -> 0.5f
+                    2 -> 1.5f
+                    else -> 0f
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (sideWeight > 0f) {
+                        Spacer(Modifier.weight(sideWeight))
+                    }
+                    row.forEach { key ->
+                        ActionKeyTile(
+                            context = context,
+                            prefs = prefs,
+                            keyId = key[0],
+                            keyLabel = key[1],
+                            resetToken = resetToken,
+                            colors = colors,
+                            modifier = Modifier.weight(1f),
+                            compact = !isT9,
+                            onActionChanged = onActionChanged
+                        )
+                    }
+                    if (sideWeight > 0f) {
+                        Spacer(Modifier.weight(sideWeight))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionKeyTile(
+    context: Context,
+    prefs: SharedPreferences,
+    keyId: String,
+    keyLabel: String,
+    resetToken: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onActionChanged: (String, String) -> Unit
+) {
+    var summary by remember {
+        mutableStateOf(ActionConfig.labelForAction(prefs.getString(keyId, ActionConfig.defaultAction(keyId))))
+    }
+    LaunchedEffect(resetToken) {
+        summary = ActionConfig.labelForAction(prefs.getString(keyId, ActionConfig.defaultAction(keyId)))
+    }
+    var pickerOpen by remember { mutableStateOf(false) }
+    Surface(
+        modifier = modifier
+            .height(if (compact) 48.dp else 58.dp)
+            .clickable { pickerOpen = true },
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.32f),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.08f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (compact) 2.dp else 8.dp, vertical = if (compact) 4.dp else 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            M3Text(keyLabel, colors.onSurface, if (compact) 17 else 15, FontWeight.SemiBold)
+            Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
+            M3Text(summary, colors.onSurfaceVariant, if (compact) 8 else 11, maxLines = 1)
+        }
+    }
+    if (pickerOpen) {
+        ActionPickerDialog(
+            keyLabel = keyLabel,
+            currentAction = prefs.getString(keyId, ActionConfig.defaultAction(keyId)),
+            colors = colors,
+            onDismiss = { pickerOpen = false },
+            onSelect = { action ->
+                summary = ActionConfig.labelForAction(action)
+                onActionChanged(keyId, action)
+                pickerOpen = false
+            }
+        )
     }
 }
 
 @Composable
 private fun ActivationChip(isActivated: Boolean, colors: M3Palette, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (isActivated) colors.success.copy(alpha = 0.18f) else colors.error.copy(alpha = 0.16f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        M3Text(
+    AssistChip(
+        onClick = onClick,
+        label = {
+            M3Text(
             text = if (isActivated) "已激活 ✓" else "未激活 · 点击激活",
             color = if (isActivated) colors.success else colors.error,
             sizeSp = 12,
             weight = FontWeight.Medium
+        )
+        }
+    )
+}
+
+@Composable
+private fun ContributorCard(colors: M3Palette, onOpenUrl: (String) -> Unit) {
+    ToolboxItemSurface(colors = colors) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ContributorProfile(
+                title = "作者：小丞",
+                githubUrl = "https://github.com/A-Kevin1217",
+                coolapkUrl = "https://www.coolapk.com/u/672348",
+                colors = colors,
+                modifier = Modifier.weight(1f),
+                onOpenUrl = onOpenUrl
+            )
+            Spacer(Modifier.width(12.dp))
+            ContributorProfile(
+                title = "协作：尘诺岚",
+                githubUrl = null,
+                coolapkUrl = "https://www.coolapk.com/u/34879510",
+                colors = colors,
+                modifier = Modifier.weight(1f),
+                onOpenUrl = onOpenUrl
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContributorProfile(
+    title: String,
+    githubUrl: String?,
+    coolapkUrl: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onOpenUrl: (String) -> Unit
+) {
+    val githubIcon = if (colors.surface.luminance() < 0.5f) {
+        R.drawable.ic_github_white
+    } else {
+        R.drawable.ic_github_black
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        M3Text(
+            text = title,
+            color = colors.onSurface,
+            sizeSp = 15,
+            weight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (githubUrl != null) {
+                LogoLinkButton(
+                    iconRes = githubIcon,
+                    contentDescription = "GitHub",
+                    colors = colors,
+                    onClick = { onOpenUrl(githubUrl) }
+                )
+            }
+            LogoLinkButton(
+                iconRes = R.drawable.ic_coolapk_round,
+                contentDescription = "酷安",
+                colors = colors,
+                onClick = { onOpenUrl(coolapkUrl) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogoLinkButton(
+    iconRes: Int,
+    contentDescription: String,
+    colors: M3Palette,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceVariant.copy(alpha = 0.38f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            modifier = Modifier.size(25.dp)
+        )
+    }
+}
+
+@Composable
+private fun ContactLinkRow(
+    title: String,
+    summary: String,
+    iconRes: Int,
+    colors: M3Palette,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Image(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 1)
+        }
+        M3Text("›", colors.onSurfaceVariant, 24, FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun ContactLinkTile(
+    title: String,
+    summary: String,
+    iconRes: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    ToolboxItemSurface(
+        colors = colors,
+        modifier = modifier.defaultMinSize(minHeight = 76.dp),
+        onClick = onClick
+    ) {
+        ListItem(
+            leadingContent = {
+                Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            },
+            headlineContent = { M3Text(title, colors.onSurface, 15, FontWeight.Medium, maxLines = 1) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 1) },
+            trailingContent = { M3Text("›", colors.primary, 20, FontWeight.Normal) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
     }
 }
 
 @Composable
 private fun Section(title: String, colors: M3Palette, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 8.dp)
+            .animateContentSize()
+    ) {
         M3Text(
             text = title,
-            color = colors.onSurfaceVariant,
+            color = colors.primary,
             sizeSp = 13,
-            weight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+            weight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
         )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.outline.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
-                .padding(vertical = 4.dp),
-            content = content
-        )
+        Column(content = content)
     }
 }
 
 @Composable
+private fun LockedSettingsGroup(
+    locked: Boolean,
+    colors: M3Palette,
+    onLockedClick: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            content = content
+        )
+        if (locked) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = 8.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(colors.surface.copy(alpha = 0.80f))
+                    .clickable(onClick = onLockedClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.18f))
+                ) {
+                    M3Text(
+                        text = "未激活 · 点击激活后修改",
+                        color = colors.onPrimaryContainer,
+                        sizeSp = 13,
+                        weight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolboxItemSurface(
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    soft: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+        shape = RoundedCornerShape(20.dp),
+        color = if (soft) colors.surfaceVariant.copy(alpha = 0.38f) else colors.surfaceContainer,
+        tonalElevation = if (soft) 0.dp else 2.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = if (soft) 0.08f else 0.18f)),
+        content = content
+    )
+}
+
+@Composable
 private fun DebugField(value: String, onValueChange: (String) -> Unit, colors: M3Palette) {
-    Box(modifier = Modifier.padding(16.dp)) {
-        BasicTextField(
+    ToolboxItemSurface(colors = colors, soft = true) {
+        OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = false,
@@ -646,15 +1590,16 @@ private fun DebugField(value: String, onValueChange: (String) -> Unit, colors: M
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 96.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.surfaceContainer)
-                .padding(16.dp),
-            decorationBox = { innerTextField ->
-                if (value.isEmpty()) {
-                    M3Text("输入调试内容", colors.onSurfaceVariant, 16)
-                }
-                innerTextField()
-            }
+                .padding(10.dp),
+            placeholder = { M3Text("输入调试内容", colors.onSurfaceVariant, 16) },
+            shape = RoundedCornerShape(20.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = colors.primary.copy(alpha = 0.28f),
+                unfocusedBorderColor = colors.outline.copy(alpha = 0.12f),
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent
+            )
         )
     }
 }
@@ -712,24 +1657,24 @@ private fun ActionPickerDialog(
     onSelect: (String) -> Unit
 ) {
     val normalized = ActionConfig.normalizeAction(currentAction)
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.outline.copy(alpha = 0.42f), RoundedCornerShape(28.dp))
-                .padding(top = 22.dp, bottom = 10.dp)
-        ) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
             M3Text(
                 text = "选择 $keyLabel 的下滑动作",
                 color = colors.onSurface,
                 sizeSp = 20,
                 weight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 24.dp),
                 maxLines = 2
             )
-            Spacer(Modifier.height(12.dp))
+        },
+        text = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 400.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
             ActionConfig.ACTIONS.forEachIndexed { index, item ->
                 val action = item[0]
                 val label = item[1]
@@ -738,31 +1683,14 @@ private fun ActionPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onSelect(action) }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .border(
-                                width = 2.dp,
-                                color = if (selected) colors.primary else colors.outline,
-                                shape = CircleShape
-                            )
-                            .padding(5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (selected) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(colors.primary)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(16.dp))
+                    RadioButton(
+                        selected = selected,
+                        onClick = { onSelect(action) }
+                    )
+                    Spacer(Modifier.width(12.dp))
                     M3Text(
                         text = label,
                         color = if (selected) colors.primary else colors.onSurface,
@@ -775,17 +1703,12 @@ private fun ActionPickerDialog(
                     M3Divider(colors)
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton("取消", colors, onDismiss)
-            }
         }
-    }
+        },
+        confirmButton = { TextButton("取消", colors, onDismiss) },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(28.dp)
+    )
 }
 
 @Composable
@@ -795,22 +1718,17 @@ private fun PreferenceRow(
     colors: M3Palette,
     onClick: (() -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
-        }
-        if (onClick != null) {
-            M3Text("›", colors.onSurfaceVariant, 24, FontWeight.Normal)
-        }
+    ToolboxItemSurface(colors = colors, onClick = onClick) {
+        ListItem(
+            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
+            trailingContent = {
+                if (onClick != null) {
+                    M3Text("›", colors.primary, 24, FontWeight.Normal)
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
     }
 }
 
@@ -822,38 +1740,17 @@ private fun SwitchRow(
     colors: M3Palette,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 13)
-        }
-        M3Switch(checked, colors)
-    }
-}
-
-@Composable
-private fun M3Switch(checked: Boolean, colors: M3Palette) {
-    Box(
-        modifier = Modifier
-            .size(width = 52.dp, height = 32.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (checked) colors.primary else colors.surfaceVariant)
-            .padding(4.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = if (checked) 20.dp else 0.dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(if (checked) Color.White else colors.outline)
+    ToolboxItemSurface(colors = colors, onClick = { onCheckedChange(!checked) }) {
+        ListItem(
+            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13) },
+            trailingContent = {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
         )
     }
 }
@@ -868,32 +1765,485 @@ private fun StepperRow(
     colors: M3Palette,
     onValueChange: (Int) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 13)
-        }
-        TonalIconButton("-", colors) { onValueChange((value - 1).coerceAtLeast(min)) }
-        Spacer(Modifier.width(8.dp))
-        TonalIconButton("+", colors) { onValueChange((value + 1).coerceAtMost(max)) }
+    ToolboxItemSurface(colors = colors) {
+        ListItem(
+            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13) },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TonalIconButton("-", colors) { onValueChange((value - 1).coerceAtLeast(min)) }
+                    Spacer(Modifier.width(8.dp))
+                    TonalIconButton("+", colors) { onValueChange((value + 1).coerceAtMost(max)) }
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
     }
 }
 
 @Composable
+private fun TextInputRow(
+    title: String,
+    summary: String,
+    value: String,
+    colors: M3Palette,
+    onValueChange: (String) -> Unit
+) {
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            M3Text(summary, colors.onSurfaceVariant, 13)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                modifier = Modifier
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepperPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var value by remember { mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key))) }
+    StepperRow(
+        title = title,
+        summary = "当前 $value$unit",
+        value = value,
+        min = min,
+        max = max,
+        colors = colors,
+        onValueChange = {
+            if (prefs.edit().putInt(key, it).commit()) {
+                value = it
+                onChanged()
+            }
+        }
+    )
+}
+
+@Composable
+private fun SliderPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var value by remember(key, resetToken) {
+        mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key)).coerceIn(min, max))
+    }
+    SliderRow(
+        title = title,
+        summary = "当前 $value$unit",
+        value = value,
+        min = min,
+        max = max,
+        colors = colors,
+        onValueChange = {
+            if (prefs.edit().putInt(key, it).commit()) {
+                value = it
+                onChanged()
+            }
+        }
+    )
+}
+
+@Composable
+private fun SliderRow(
+    title: String,
+    summary: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onValueChange: (Int) -> Unit
+) {
+    val range = (max - min).coerceAtLeast(1)
+    val fraction = ((value - min).toFloat() / range).coerceIn(0f, 1f)
+    var widthPx by remember { mutableIntStateOf(1) }
+
+    fun valueForOffset(x: Float): Int {
+        return (min + (x.coerceIn(0f, widthPx.toFloat()) / widthPx * range).roundToInt()).coerceIn(min, max)
+    }
+
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+                Spacer(Modifier.height(3.dp))
+                M3Text(summary, colors.onSurfaceVariant, 13)
+            }
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(colors.primaryContainer.copy(alpha = 0.58f)),
+                contentAlignment = Alignment.Center
+            ) {
+                M3Text(value.toString(), colors.onSurfaceVariant, 22, FontWeight.Medium)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+                .pointerInput(min, max, widthPx) {
+                    detectTapGestures { offset ->
+                        onValueChange(valueForOffset(offset.x))
+                    }
+                }
+                .pointerInput(min, max, widthPx) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            onValueChange(valueForOffset(offset.x))
+                        },
+                        onDrag = { change, _ ->
+                            onValueChange(valueForOffset(change.position.x))
+                            change.consume()
+                        }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val trackHeight = 40.dp
+            val thumbSize = 36.dp
+            val tickCount = 24
+            val activeTrack = colors.primaryContainer
+            val inactiveTrack = colors.surfaceVariant
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(inactiveTrack)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceAtLeast(0.001f))
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(activeTrack)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .padding(horizontal = 28.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(tickCount) { index ->
+                    val tickFraction = if (tickCount <= 1) 0f else index.toFloat() / (tickCount - 1)
+                    val active = tickFraction <= fraction
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) colors.onPrimaryContainer else colors.onSurfaceVariant.copy(alpha = 0.36f))
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = (maxWidth - thumbSize) * fraction)
+                    .size(thumbSize)
+                    .clip(GearThumbShape)
+                    .background(colors.primary)
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun SwitchPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    summary: String,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var checked by remember(key, resetToken) {
+        mutableStateOf(prefs.getBoolean(key, defaultBooleanForPref(key)))
+    }
+    SwitchRow(title, summary, checked, colors) {
+        if (prefs.edit().putBoolean(key, it).commit()) {
+            checked = it
+            onChanged()
+        }
+    }
+}
+
+@Composable
+private fun CombinedVisualEffectRow(
+    prefs: SharedPreferences,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var checked by remember(resetToken) {
+        mutableStateOf(
+            prefs.getBoolean(
+                ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
+                ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
+            ) && prefs.getBoolean(
+                ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
+                ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED
+            )
+        )
+    }
+    SwitchRow(
+        title = "模糊与高光效果",
+        summary = if (checked) "输入法窗口模糊与高光条已启用" else "输入法窗口模糊与高光条已关闭",
+        checked = checked,
+        colors = colors
+    ) {
+        if (prefs.edit()
+            .putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, it)
+            .putBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, it)
+            .commit()
+        ) {
+            checked = it
+            onChanged()
+        }
+    }
+}
+
+@Composable
+private fun ColorPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var value by remember(key, resetToken) {
+        mutableStateOf(formatColor(prefs.getInt(key, defaultIntForPref(key))))
+    }
+    TextInputRow(title, "十六进制颜色，原版 ${formatColor(defaultIntForPref(key))}", value, colors) {
+        value = it
+        parseColorInt(it)?.let { parsed ->
+            if (prefs.edit().putInt(key, parsed).commit()) {
+                onChanged()
+            }
+        }
+    }
+}
+
+private fun defaultIntForPref(key: String): Int =
+    when (key) {
+        ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS
+        ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY -> ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_INTENSITY
+        ActionConfig.KEY_UI_LIGHT_BG_ALPHA -> ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA
+        ActionConfig.KEY_UI_DARK_BG_ALPHA -> ActionConfig.DEFAULT_UI_DARK_BG_ALPHA
+        ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS -> ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS
+        ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA
+        ActionConfig.KEY_UI_KEY_CORNER_RADIUS -> ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS
+        ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN
+        ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN
+        ActionConfig.KEY_UI_BRAND_COLOR -> ActionConfig.DEFAULT_UI_BRAND_COLOR
+        ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT -> ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT
+        ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK -> ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK
+        ActionConfig.KEY_UI_LIGHT_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR
+        ActionConfig.KEY_UI_DARK_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_KEY_COLOR
+        else -> 0
+    }
+
+private fun defaultBooleanForPref(key: String): Boolean =
+    when (key) {
+        ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
+        ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED -> ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED
+        ActionConfig.KEY_UI_LOGO_ENABLED -> ActionConfig.DEFAULT_UI_LOGO_ENABLED
+        else -> false
+    }
+
+private fun parseColorInt(value: String): Int? =
+    runCatching { android.graphics.Color.parseColor(value.trim()) }.getOrNull()
+
+private fun formatColor(value: Int): String =
+    "#%08X".format(value)
+
+private fun resetAppearance(prefs: SharedPreferences) {
+    prefs.edit()
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT)
+        .putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
+        .putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
+        .putInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
+        .putBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED)
+        .putInt(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_INTENSITY)
+        .putInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
+        .putInt(ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
+        .putInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
+        .putInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
+        .putInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
+        .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)
+        .putInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
+        .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED)
+        .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
+        .putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
+        .putInt(ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.DEFAULT_UI_BRAND_COLOR)
+        .putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
+        .putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+        .putInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
+        .putInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
+        .commit()
+}
+
+private fun syncPersonalizationPrefs(
+    context: Context,
+    prefs: SharedPreferences,
+    appearanceEnabled: Boolean,
+    candidateFirstFollowBrand: Boolean
+) {
+    val visualEffectsEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
+        ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
+    ) && prefs.getBoolean(
+        ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
+        ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED
+    )
+    val lightBgAlpha = if (visualEffectsEnabled) {
+        opacitySliderToAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA))
+    } else {
+        255
+    }
+    val darkBgAlpha = if (visualEffectsEnabled) {
+        opacitySliderToAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA))
+    } else {
+        255
+    }
+    val lightBg = withAlpha(
+        prefs.getInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR),
+        lightBgAlpha
+    )
+    val darkBg = withAlpha(
+        prefs.getInt(ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.DEFAULT_UI_DARK_BG_COLOR),
+        darkBgAlpha
+    )
+    val customBrandColor = prefs.getInt(ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.DEFAULT_UI_BRAND_COLOR)
+    val brandColorDirect = true
+    val brandColor = customBrandColor
+    val candidateColorLight = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
+    val candidateColorDark = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+    val lightKeyColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
+    val darkKeyColor = prefs.getInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
+    val candidateBgAlpha = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)
+        .coerceIn(0, 255)
+    val blurRadius = if (visualEffectsEnabled) {
+        prefs.getInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
+    } else {
+        0
+    }
+    val edgeHighlightEnabled = visualEffectsEnabled
+    val saved = ActionConfig.personalizationPrefs(context).edit()
+        .putBoolean("appearance_enabled", appearanceEnabled)
+        .putInt("light_color", lightBg)
+        .putInt("dark_color", darkBg)
+        .putInt("blur_radius", blurRadius)
+        .putInt("corner_radius", prefs.getInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS))
+        .putInt("key_corner_radius", prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS))
+        .putBoolean("edge_highlight_enabled", edgeHighlightEnabled)
+        .putInt(
+            "edge_highlight_intensity",
+            if (visualEffectsEnabled) {
+                prefs.getInt(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_INTENSITY)
+            } else {
+                0
+            }
+        )
+        .putInt("key_color_hook_alpha", candidateBgAlpha)
+        .putInt("candidate_background_left_margin_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN))
+        .putInt("candidate_pinyin_left_margin_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN))
+        .putInt("toolbar_icon_bg_opacity", prefs.getInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY))
+        .putBoolean("panel_hide_enabled", prefs.getBoolean(ActionConfig.KEY_UI_PANEL_HIDE_ENABLED, ActionConfig.DEFAULT_UI_PANEL_HIDE_ENABLED))
+        .putBoolean("brand_color_direct", brandColorDirect)
+        .putBoolean("candidate_first_color_follow_brand", candidateFirstFollowBrand)
+        .putBoolean("logo_enabled", prefs.getBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED))
+        .putBoolean("disable_hot_update", prefs.getBoolean(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE, ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, ActionConfig.DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, ActionConfig.DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_WHITELIST, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_WHITELIST, ActionConfig.DEFAULT_MIUI_BOTTOM_WHITELIST))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_DISABLE_XIAOAI, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_DISABLE_XIAOAI, ActionConfig.DEFAULT_MIUI_BOTTOM_DISABLE_XIAOAI))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_LOAD_DEX, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_LOAD_DEX, ActionConfig.DEFAULT_MIUI_BOTTOM_LOAD_DEX))
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PHONE_WINDOW, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PHONE_WINDOW, ActionConfig.DEFAULT_MIUI_BOTTOM_PHONE_WINDOW))
+        .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR))
+        .putBoolean("key_opacity_migrated", true)
+        .putInt("appearance_color_theme_color", brandColor)
+        .putInt("candidate_color_light", candidateColorLight)
+        .putInt("candidate_color_dark", candidateColorDark)
+        .putInt("appearance_color_transparent_h6", lightKeyColor)
+        .putInt("appearance_color_transparent_l0", darkKeyColor)
+        .remove("key_opacity")
+        .commit()
+    Log.d(
+        "WeTyperDiag",
+        "syncPersonalizationPrefs saved=$saved" +
+            " appearance_enabled=$appearanceEnabled" +
+            " light_color=$lightBg" +
+            " dark_color=$darkBg" +
+            " blur_radius=$blurRadius" +
+            " edge_highlight_enabled=$edgeHighlightEnabled" +
+            " corner_radius=${prefs.getInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)}" +
+            " key_corner_radius=${prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)}" +
+            " candidate_background_alpha=$candidateBgAlpha" +
+            " brand_color_direct=$brandColorDirect" +
+            " logo_enabled=${prefs.getBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED)}"
+    )
+}
+
+private fun withAlpha(color: Int, alpha: Int): Int =
+    (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+
+private fun opacitySliderToAlpha(value: Int): Int {
+    val fraction = value.coerceIn(0, 255) / 255f
+    return (fraction * fraction * 255f).roundToInt().coerceIn(0, 255)
+}
+
+@Composable
 private fun FilledButton(text: String, colors: M3Palette, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.primary)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+    MaterialButton(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.primary,
+            contentColor = colors.onPrimary
+        )
     ) {
         M3Text(text, colors.onPrimary, 14, FontWeight.SemiBold)
     }
@@ -901,26 +2251,16 @@ private fun FilledButton(text: String, colors: M3Palette, onClick: () -> Unit) {
 
 @Composable
 private fun TextButton(text: String, colors: M3Palette, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    MaterialTextButton(onClick = onClick) {
         M3Text(text, colors.primary, 14, FontWeight.SemiBold)
     }
 }
 
 @Composable
 private fun TonalIconButton(text: String, colors: M3Palette, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.primaryContainer)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    FilledTonalIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(40.dp)
     ) {
         M3Text(text, colors.onPrimaryContainer, 22, FontWeight.Medium)
     }
@@ -939,13 +2279,7 @@ private fun GroupLabel(text: String, colors: M3Palette) {
 
 @Composable
 private fun M3Divider(colors: M3Palette) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp)
-            .height(1.dp)
-            .background(colors.outline.copy(alpha = 0.32f))
-    )
+    Spacer(Modifier.height(2.dp))
 }
 
 @Composable
@@ -957,7 +2291,7 @@ private fun M3Text(
     modifier: Modifier = Modifier,
     maxLines: Int = 1
 ) {
-    BasicText(
+    Text(
         text = text,
         modifier = modifier,
         maxLines = maxLines,

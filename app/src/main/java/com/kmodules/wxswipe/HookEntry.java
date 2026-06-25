@@ -5,8 +5,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -37,6 +39,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XCallback;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygoteInit {
@@ -59,6 +62,8 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static volatile long lastExactActionTimeMs;
     private static volatile String lastExactActionKey;
     private static volatile BroadcastReceiver reloadReceiver;
+    private static volatile boolean candidateColorHookInstalled;
+    private static volatile boolean candidateTextDrawHookInstalled;
     private static XSharedPreferences activationPrefs;
     private static long lastActivationReloadMs;
     private static Paint keyLabelPaint;
@@ -77,15 +82,20 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (!TARGET_PACKAGE.equals(lpparam.packageName)) {
             return;
         }
-        PersonalizationDelegate.handleLoadPackage(lpparam);
         log("loaded " + lpparam.packageName);
         ClassCatalog catalog = ClassCatalog.from(
                 lpparam.appInfo == null ? null : lpparam.appInfo.sourceDir,
                 lpparam.appInfo == null ? null : lpparam.appInfo.splitSourceDirs,
                 lpparam.classLoader);
-        hookApplicationAttach();
+        hookApplicationAttach(lpparam);
         hookImeService(lpparam.classLoader, catalog);
         hookExactKeyboardMethods(lpparam.classLoader, catalog);
+        hookHotUpdateBlockers(lpparam.classLoader);
+        hookCandidateColorResources();
+        hookCandidateTextColorMethods(lpparam.classLoader);
+        hookCandidateCanvasTextDrawing();
+        hookCandidateBackgroundAlpha(lpparam.classLoader);
+        hookCandidatePinyinLeftMargin(lpparam.classLoader);
         hookKeyLabelDrawing(lpparam.classLoader, catalog);
         hookKeyboardTouch();
     }
@@ -150,19 +160,28 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         }
     }
 
+    static void diag(String message) {
+        XposedBridge.log("WeTyperDiag: " + message);
+    }
+
+    static void diag(String message, Throwable throwable) {
+        XposedBridge.log("WeTyperDiag: " + message + " throwable=" + throwable);
+    }
+
     private static void hookExactKeyboardMethods(ClassLoader classLoader, ClassCatalog catalog) {
         // Keep the keyboard startup path conservative. Broad selfdraw method hooks can
         // interfere with IME initialization on some WeChat Keyboard builds.
         exactHookInstalled = false;
     }
 
-    private static void hookApplicationAttach() {
+    private static void hookApplicationAttach(final XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.args != null && param.args.length > 0 && param.args[0] instanceof Context) {
                         ActionConfig.bindHookContext((Context) param.args[0]);
+                        PersonalizationDelegate.handleLoadPackage(lpparam);
                         sendActivationHeartbeat((Context) param.args[0], "application attached");
                     }
                 }
@@ -297,12 +316,13 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (!(startY instanceof Integer)) {
             return false;
         }
-        int distance = currentY - (Integer) startY;
+        int distance = swipeDistance(keyId, currentY, (Integer) startY);
         if (distance < 16) {
             return false;
         }
         dismissKeyPopup(key);
-        return distance >= 50;
+        return distance >= Math.max(40, ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP) - 10);
     }
 
     private static boolean handleExactSwipe(Object keyboard, Object key, MotionEvent event, String keyId, int currentY) {
@@ -320,8 +340,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (!(startY instanceof Integer)) {
             return false;
         }
-        int distance = currentY - (Integer) startY;
-        if (distance < 60) {
+        int distance = swipeDistance(keyId, currentY, (Integer) startY);
+        if (distance < ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)) {
             return false;
         }
         String normalizedKeyId = normalizeKeyId(keyId);
@@ -472,6 +493,403 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         return keyId;
     }
 
+    private static int swipeDistance(String keyId, int currentY, int startY) {
+        return Math.round(swipeDistance(keyId, (float) currentY, (float) startY));
+    }
+
+    private static float swipeDistance(String keyId, float currentY, float startY) {
+        float distance = currentY - startY;
+        if (distance >= 0f) {
+            return distance;
+        }
+        return supportsUpSwipe(keyId) ? -distance : distance;
+    }
+
+    private static boolean supportsUpSwipe(String keyId) {
+        String normalized = normalizeKeyId(keyId);
+        if (normalized == null) {
+            return false;
+        }
+        return "space".equals(normalized)
+                || "dot".equals(normalized)
+                || normalized.contains("emoji")
+                || normalized.contains("symbol")
+                || normalized.contains("number")
+                || normalized.contains("clipboard")
+                || normalized.contains("setting")
+                || normalized.contains("enter")
+                || normalized.contains("delete")
+                || (!normalized.startsWith("S1_") && !normalized.startsWith("S2_"));
+    }
+
+    private static void hookCandidateColorResources() {
+        if (candidateColorHookInstalled) {
+            return;
+        }
+        candidateColorHookInstalled = true;
+        try {
+            XposedHelpers.findAndHookMethod(Resources.class, "getColor", int.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = candidateColorForResource((Resources) param.thisObject, (Integer) param.args[0]);
+                    if (color != null) {
+                        param.setResult(color);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(Resources.class, "getColor", int.class, Resources.Theme.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = candidateColorForResource((Resources) param.thisObject, (Integer) param.args[0]);
+                    if (color != null) {
+                        param.setResult(color);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(Resources.class, "getColorStateList", int.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = candidateColorForResource((Resources) param.thisObject, (Integer) param.args[0]);
+                    if (color != null) {
+                        param.setResult(ColorStateList.valueOf(color));
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(Resources.class, "getColorStateList", int.class, Resources.Theme.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = candidateColorForResource((Resources) param.thisObject, (Integer) param.args[0]);
+                    if (color != null) {
+                        param.setResult(ColorStateList.valueOf(color));
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(Resources.class, "getValue", int.class, android.util.TypedValue.class, boolean.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = candidateColorForResource((Resources) param.thisObject, (Integer) param.args[0]);
+                    if (color != null && param.args[1] instanceof android.util.TypedValue) {
+                        applyColorTypedValue((android.util.TypedValue) param.args[1], color);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(TypedArray.class, "getColor", int.class, int.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    int resourceId = ((TypedArray) param.thisObject).getResourceId((Integer) param.args[0], 0);
+                    Resources resources = ((TypedArray) param.thisObject).getResources();
+                    Integer color = candidateColorForResource(resources, resourceId);
+                    if (color != null) {
+                        param.setResult(color);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.findAndHookMethod(TypedArray.class, "getColorStateList", int.class, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    int resourceId = ((TypedArray) param.thisObject).getResourceId((Integer) param.args[0], 0);
+                    Resources resources = ((TypedArray) param.thisObject).getResources();
+                    Integer color = candidateColorForResource(resources, resourceId);
+                    if (color != null) {
+                        param.setResult(ColorStateList.valueOf(color));
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Integer candidateColorForResource(Resources resources, int resourceId) {
+        try {
+            if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                    ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
+                return null;
+            }
+            if (resources == null || resourceId == 0 || !TARGET_PACKAGE.equals(resources.getResourcePackageName(resourceId))) {
+                return null;
+            }
+            String name = resources.getResourceEntryName(resourceId);
+            if (!isCandidateAccentColorName(name)) {
+                return null;
+            }
+            boolean dark = (resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            return ActionConfig.getIntForHook(
+                    dark ? ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK : ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT,
+                    dark ? ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK : ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isCandidateAccentColorName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String normalized = name.toLowerCase(Locale.ROOT);
+        return normalized.contains("candidate")
+                && normalized.contains("select")
+                && (normalized.contains("content") || normalized.contains("syllable") || normalized.contains("skin"));
+    }
+
+    private static void applyColorTypedValue(android.util.TypedValue typedValue, int color) {
+        typedValue.type = Color.alpha(color) == 255
+                ? android.util.TypedValue.TYPE_INT_COLOR_RGB8
+                : android.util.TypedValue.TYPE_INT_COLOR_ARGB8;
+        typedValue.data = color;
+        typedValue.assetCookie = 0;
+        typedValue.resourceId = 0;
+        typedValue.string = null;
+    }
+
+    private static void hookHotUpdateBlockers(ClassLoader classLoader) {
+        try {
+            Class<?> rfixClass = findClassSafe("com.tencent.rfix.lib.RFix", classLoader);
+            if (rfixClass != null) {
+                Method method = rfixClass.getMethod("requestConfig");
+                hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE,
+                                ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE)) {
+                            param.setResult(null);
+                        }
+                    }
+                });
+            }
+        } catch (Throwable throwable) {
+            log("hook RFix.requestConfig failed", throwable);
+        }
+        try {
+            Class<?> tinkerClass = findClassSafe("com.tencent.tinker.lib.service.TinkerPatchService", classLoader);
+            if (tinkerClass != null) {
+                for (Method method : tinkerClass.getDeclaredMethods()) {
+                    if ("runPatchService".equals(method.getName())) {
+                        hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) {
+                                if (ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE,
+                                        ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE)) {
+                                    param.setResult(null);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        } catch (Throwable throwable) {
+            log("hook TinkerPatchService.runPatchService failed", throwable);
+        }
+    }
+
+    private static void hookCandidateTextColorMethods(ClassLoader classLoader) {
+        Class<?> companion = findClassSafe("com.tencent.wetype.plugin.hld.candidate.b$a", classLoader);
+        if (companion == null) {
+            return;
+        }
+        for (Method method : companion.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if ("s".equals(method.getName())
+                    && params.length == 1
+                    && params[0] == Integer.TYPE
+                    && method.getReturnType() == Integer.TYPE
+                    && hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer color = configuredCandidateColor();
+                    if (color != null) {
+                        param.setResult(color);
+                    }
+                }
+            })) {
+                log("candidate text color hook installed: " + method);
+            }
+        }
+    }
+
+    private static void hookCandidateCanvasTextDrawing() {
+        if (candidateTextDrawHookInstalled) {
+            return;
+        }
+        candidateTextDrawHookInstalled = true;
+        for (Method method : Canvas.class.getDeclaredMethods()) {
+            if (!isCanvasTextDrawMethod(method)) {
+                continue;
+            }
+            hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Integer color = configuredCandidateColor();
+                    if (color == null || !isCandidateDrawingStack()) {
+                        return;
+                    }
+                    Paint paint = findPaintArg(param.args);
+                    if (paint == null) {
+                        return;
+                    }
+                    param.setObjectExtra("wetyper_original_text_color", paint.getColor());
+                    paint.setColor(color);
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object original = param.getObjectExtra("wetyper_original_text_color");
+                    Paint paint = findPaintArg(param.args);
+                    if (paint != null && original instanceof Integer) {
+                        paint.setColor((Integer) original);
+                    }
+                }
+            });
+        }
+    }
+
+    private static boolean isCanvasTextDrawMethod(Method method) {
+        String name = method.getName();
+        if (!("drawText".equals(name) || "drawTextRun".equals(name))) {
+            return false;
+        }
+        Class<?>[] params = method.getParameterTypes();
+        return params.length > 0 && params[params.length - 1] == Paint.class;
+    }
+
+    private static Paint findPaintArg(Object[] args) {
+        if (args == null) {
+            return null;
+        }
+        for (int i = args.length - 1; i >= 0; i--) {
+            if (args[i] instanceof Paint) {
+                return (Paint) args[i];
+            }
+        }
+        return null;
+    }
+
+    private static boolean isCandidateDrawingStack() {
+        try {
+            StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+            for (StackTraceElement element : stack) {
+                String name = element.getClassName();
+                if (name != null && name.startsWith("com.tencent.wetype.plugin.hld.candidate.")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void hookCandidateBackgroundAlpha(ClassLoader classLoader) {
+        Class<?> candidateView = findClassSafe("com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d", classLoader);
+        if (candidateView == null) {
+            return;
+        }
+        for (Method method : candidateView.getDeclaredMethods()) {
+            if ("g".equals(method.getName())
+                    && method.getParameterTypes().length == 0
+                    && method.getReturnType() == Integer.TYPE
+                    && hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer alpha = configuredCandidateBackgroundAlpha();
+                    Object result = param.getResult();
+                    Integer color = result instanceof Integer ? (Integer) result : null;
+                    if (alpha != null && color != null && Color.alpha(color) != 0) {
+                        param.setResult(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)));
+                    }
+                }
+            })) {
+                log("candidate background alpha hook installed: " + method);
+            }
+        }
+    }
+
+    private static void hookCandidatePinyinLeftMargin(ClassLoader classLoader) {
+        Class<?> pinyinUpdater = findClassSafe("com.tencent.wetype.plugin.hld.candidate.ImeCandidateView$d2", classLoader);
+        if (pinyinUpdater == null) {
+            return;
+        }
+        try {
+            Method method = pinyinUpdater.getMethod("invoke");
+            if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object result = param.getResult();
+                    if (result instanceof View) {
+                        applyCandidatePinyinLeftMargin((View) result);
+                    }
+                }
+            })) {
+                log("candidate pinyin left margin hook installed: " + method);
+            }
+        } catch (Throwable throwable) {
+            log("hook candidate pinyin left margin failed", throwable);
+        }
+    }
+
+    private static Integer configuredCandidateColor() {
+        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
+            return null;
+        }
+        boolean dark = false;
+        try {
+            Resources resources = imeService == null ? Resources.getSystem() : imeService.getResources();
+            dark = (resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+        } catch (Throwable ignored) {
+        }
+        return ActionConfig.getIntForHook(
+                dark ? ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK : ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT,
+                dark ? ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK : ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT);
+    }
+
+    private static Integer configuredCandidateBackgroundAlpha() {
+        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
+            return null;
+        }
+        return Math.max(0, Math.min(255, ActionConfig.getIntForHook(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA,
+                ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)));
+    }
+
+    private static void applyCandidatePinyinLeftMargin(View view) {
+        if (view == null || !ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
+            return;
+        }
+        int margin = ActionConfig.getIntForHook(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN,
+                ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN);
+        try {
+            margin = Math.round(margin * view.getResources().getDisplayMetrics().density);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (view.getPaddingStart() != margin) {
+                view.setPaddingRelative(margin, view.getPaddingTop(), view.getPaddingEnd(), view.getPaddingBottom());
+                view.requestLayout();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static void log(String message, Throwable throwable) {
         if (DEBUG) {
             XposedBridge.log("WxSwipeActions: " + message + "\n" + throwable);
@@ -554,19 +972,21 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             }
         } catch (Throwable ignored) {
         }
-        float configuredTextSize = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
-                ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE) * scaledDensity;
-        float minTextSize = 8f * scaledDensity;
+        float configuredTextSize = configuredLabelTextSize(normalizeKeyId(keyId)) * scaledDensity;
+        float minTextSize = 1f * scaledDensity;
         float textSize = Math.max(minTextSize, Math.min(configuredTextSize, rect.height() * 0.42f));
         paint.setTextSize(textSize);
         while (paint.measureText(label) > rect.width() * 0.82f && textSize > minTextSize) {
-            textSize -= scaledDensity;
+            textSize = Math.max(minTextSize, textSize - scaledDensity);
             paint.setTextSize(textSize);
         }
         Paint.FontMetrics metrics = paint.getFontMetrics();
-        float x = rect.centerX();
+        float x = rect.centerX() + ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X,
+                ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X) * scaledDensity;
         float y = rect.top + rect.height() * 0.88f - (metrics.ascent + metrics.descent) / 2f;
         y = Math.min(y, rect.bottom - Math.max(1f, rect.height() * 0.03f) - metrics.descent);
+        y += ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y,
+                ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y) * scaledDensity;
         canvas.drawText(label, x, y, paint);
     }
 
@@ -623,8 +1043,22 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                         return;
                     }
                     ActionConfig.forceReloadForHook();
-                    ActionConfig.applyConfigExtras(service, intent);
+                    boolean configSaved = ActionConfig.applyConfigExtras(service, intent);
+                    boolean personalizationSaved = ActionConfig.applyPersonalizationExtras(service, intent);
                     ActionConfig.forceReloadForHook();
+                    diag("reload receiver action=" + action
+                            + " extras=" + (intent.getBundleExtra(ActionConfig.EXTRA_CONFIG_BUNDLE) != null)
+                            + " personalizationExtras=" + (intent.getBundleExtra(ActionConfig.EXTRA_PERSONALIZATION_BUNDLE) != null)
+                            + " configSaved=" + configSaved
+                            + " personalizationSaved=" + personalizationSaved
+                            + " appearanceEnabled=" + ActionConfig.getBooleanForHook(
+                                    ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                                    ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED));
+                    if (PersonalizationDelegate.shouldRunReferenceHook()) {
+                        PersonalizationDelegate.reloadSettings();
+                    } else {
+                        PersonalizationDelegate.clearReferenceSnapshot();
+                    }
                     invalidateImeWindow(service);
                     sendActivationHeartbeat(service, ActionConfig.ACTION_RESTART_IME.equals(action)
                             ? "config reloaded, restart requested"
@@ -634,6 +1068,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                             service.requestHideSelf(0);
                         } catch (Throwable ignored) {
                         }
+                        scheduleImeProcessRestart();
                     }
                 }
             };
@@ -648,6 +1083,18 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         } catch (Throwable throwable) {
             reloadReceiver = null;
             log("register reload receiver failed", throwable);
+        }
+    }
+
+    private static void scheduleImeProcessRestart() {
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            }, 180L);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -755,14 +1202,14 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (pointerIndex < 0) {
             return false;
         }
-        float dy = event.getY(pointerIndex) - state.startY;
-        if (dy < dp(view, 16)) {
-            return false;
-        }
         String keyId = state.keyId;
         if (keyId == null) {
             keyId = LayoutKeyLocator.locate(view, state.startX, state.startY);
             state.keyId = keyId;
+        }
+        float distance = swipeDistance(keyId, event.getY(pointerIndex), state.startY);
+        if (distance < dp(view, 16)) {
+            return false;
         }
         String action = ActionConfig.getActionForHook(normalizeKeyId(keyId));
         if ("none".equals(action)) {
@@ -791,14 +1238,15 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (pointerIndex < 0) {
             pointerIndex = event.getActionIndex();
         }
-        float dy = event.getY(pointerIndex) - state.startY;
-        int threshold = Math.max(dp(view, 60), Math.round(view.getHeight() * 0.12f));
-        if (dy < threshold) {
-            return false;
-        }
+        int configured = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP);
+        int threshold = Math.max(dp(view, configured), Math.round(view.getHeight() * 0.12f));
         String keyId = state.keyId;
         if (keyId == null) {
             keyId = LayoutKeyLocator.locate(view, state.startX, state.startY);
+        }
+        if (swipeDistance(keyId, event.getY(pointerIndex), state.startY) < threshold) {
+            return false;
         }
         String action = ActionConfig.getActionForHook(normalizeKeyId(keyId));
         if ("none".equals(action)) {
@@ -1197,7 +1645,28 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             } catch (Throwable ignored) {
             }
         }
+        String configured = ActionConfig.getStringForHook(night
+                        ? ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK
+                        : ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
+                night ? ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK
+                        : ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT);
+        try {
+            return Color.parseColor(configured);
+        } catch (Throwable ignored) {
+        }
         return night ? Color.argb(230, 255, 255, 255) : Color.argb(210, 24, 28, 34);
+    }
+
+    private static int configuredLabelTextSize(String keyId) {
+        String key = ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL;
+        if (keyId != null && keyId.startsWith("S1_")) {
+            key = ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9;
+        } else if (keyId != null && keyId.startsWith("S2_")) {
+            key = ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY;
+        }
+        int fallback = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
+                ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE);
+        return ActionConfig.getIntForHook(key, fallback);
     }
 
     private static Object callMethodSafe(Object receiver, String methodName, Object... args) {

@@ -18,11 +18,14 @@ android {
         applicationId "com.kevcore.wetyper"
         minSdk 23
         targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.release
+        }
         release {
             signingConfig signingConfigs.release
             minifyEnabled true
@@ -64,5 +67,6 @@ dependencies {
     implementation "androidx.compose.ui:ui-android:1.11.2"
     implementation "androidx.compose.ui:ui-graphics-android:1.11.2"
     implementation "androidx.compose.ui:ui-text-android:1.11.2"
+    implementation "androidx.compose.material3:material3-android:1.4.0"
     implementation "com.qcloud.cos:cos-android:5.9.51"
 }

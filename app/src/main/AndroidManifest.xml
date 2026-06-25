@@ -12,8 +12,11 @@
             android:name="xposedmodule"
             android:value="true" />
         <meta-data
+            android:name="xposedsharedprefs"
+            android:value="true" />
+        <meta-data
             android:name="xposeddescription"
-            android:value="为微信输入法按键下滑添加复制、剪切、粘贴等快捷操作" />
+            android:value="微信输入法增强模块" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

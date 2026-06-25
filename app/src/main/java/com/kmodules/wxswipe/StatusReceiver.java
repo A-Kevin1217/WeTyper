@@ -11,7 +11,10 @@ public final class StatusReceiver extends BroadcastReceiver {
         if (context == null || intent == null || !ActionConfig.ACTION_HOOK_ACTIVE.equals(intent.getAction())) {
             return;
         }
-        SharedPreferences.Editor editor = ActionConfig.prefs(context).edit();
+        // This receiver runs in the module's default process while SettingsActivity runs in :hld.
+        // Keep heartbeat writes out of the config prefs to avoid stale cross-process commits
+        // rewriting swipe_actions.xml with an older/default snapshot.
+        SharedPreferences.Editor editor = ActionConfig.statusPrefs(context).edit();
         editor.putLong(ActionConfig.KEY_LAST_ACTIVE_TIME,
                 intent.getLongExtra(ActionConfig.KEY_LAST_ACTIVE_TIME, System.currentTimeMillis()));
         editor.putString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE,
