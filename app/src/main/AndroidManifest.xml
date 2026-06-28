@@ -2,6 +2,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:allowBackup="false"
@@ -52,6 +55,14 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.kevcore.wetyper.action.HOOK_ACTIVE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name="com.xposed.wetypehook.ModuleActivationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.kevcore.wetyper.action.RECORD_ACTIVATION" />
             </intent-filter>
         </receiver>
     </application>
