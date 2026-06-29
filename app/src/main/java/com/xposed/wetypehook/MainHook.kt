@@ -262,7 +262,10 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         WeTypeResourceHooks.hookFont(
             fontAsset = WETYPE_FONT_ASSET,
             moduleFontAsset = MODULE_WETYPE_FONT_ASSET,
-            getReplacementTypeface = ::getModuleTypeface
+            getReplacementTypeface = {
+                if (WeTypeSettings.isSystemFontEnabledXposed()) Typeface.DEFAULT
+                else getModuleTypeface()
+            }
         )
     }
 

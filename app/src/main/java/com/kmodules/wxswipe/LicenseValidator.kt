@@ -49,6 +49,24 @@ object LicenseValidator {
                     return@withContext ValidationResult.Invalid("激活码无效")
                 }
                 
+                // 2.5 检查激活码是否被拉黑
+                val isBlacklisted = licenseData.optBoolean("blacklisted", false)
+                if (isBlacklisted) {
+                    // 拉黑时扩散：把当前设备加入全局设备黑名单
+                    blacklistDevice(context, licenses, deviceId)
+                    return@withContext ValidationResult.Invalid("激活码已被禁用")
+                }
+                
+                // 2.6 检查设备是否在全局黑名单中
+                val deviceBlacklist = licenses.optJSONArray("device_blacklist")
+                if (deviceBlacklist != null) {
+                    for (i in 0 until deviceBlacklist.length()) {
+                        if (deviceBlacklist.getString(i) == deviceId) {
+                            return@withContext ValidationResult.Invalid("该设备已被禁用")
+                        }
+                    }
+                }
+                
                 // 3. 检查激活码是否已被其他设备绑定
                 val isUsed = licenseData.optBoolean("used", false)
                 if (isUsed) {
@@ -89,10 +107,22 @@ object LicenseValidator {
                 val licenses = fetchLicensesFromCos(context)
                     ?: return@withContext ValidationResult.Error("无法获取激活码数据")
 
+                // 检查设备是否在全局黑名单中
+                val deviceBlacklist = licenses.optJSONArray("device_blacklist")
+                if (deviceBlacklist != null) {
+                    for (i in 0 until deviceBlacklist.length()) {
+                        if (deviceBlacklist.getString(i) == deviceId) {
+                            return@withContext ValidationResult.Invalid("该设备已被禁用")
+                        }
+                    }
+                }
+
                 val keys = licenses.keys()
                 while (keys.hasNext()) {
                     val licenseKey = keys.next()
                     val licenseData = licenses.optJSONObject(licenseKey) ?: continue
+                    // 跳过已拉黑的激活码
+                    if (licenseData.optBoolean("blacklisted", false)) continue
                     val boundDevice = licenseData.optString("device_id", "")
                     val isUsed = licenseData.optBoolean("used", false)
                     if (boundDevice == deviceId && isUsed) {
@@ -109,6 +139,35 @@ object LicenseValidator {
         }
     }
     
+    /**
+     * 检查指定激活码是否被拉黑
+     * @return true 表示已拉黑，false 表示正常或网络异常（不影响使用）
+     */
+    suspend fun isLicenseBlacklisted(context: Context, licenseKey: String): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val licenses = fetchLicensesFromCos(context)
+                val licenseData = licenses?.optJSONObject(licenseKey)
+                licenseData?.optBoolean("blacklisted", false) == true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    /**
+     * 将设备加入全局黑名单（写入 licenses.json 的 device_blacklist 数组）
+     */
+    private fun blacklistDevice(context: Context?, licenses: JSONObject, deviceId: String) {
+        val list = licenses.optJSONArray("device_blacklist") ?: org.json.JSONArray()
+        for (i in 0 until list.length()) {
+            if (list.getString(i) == deviceId) return // 已在黑名单中
+        }
+        list.put(deviceId)
+        licenses.put("device_blacklist", list)
+        if (context != null) saveLicensesToCos(context, licenses)
+    }
+
     /**
      * 从 COS 获取激活码列表
      */
@@ -145,6 +204,14 @@ object LicenseValidator {
             licenseData.put("used", true)
             licenseData.put("device_id", deviceId)
             licenseData.put("activated_at", System.currentTimeMillis())
+            // 记录激活历史（保留每次的时间）
+            val history = licenseData.optJSONArray("activation_history") ?: org.json.JSONArray()
+            val record = JSONObject()
+            record.put("device_id", deviceId)
+            record.put("time", System.currentTimeMillis())
+            history.put(record)
+            licenseData.put("activation_history", history)
+            licenseData.put("activation_count", history.length())
             licenses.put(licenseKey, licenseData)
             
             // 保存回 COS

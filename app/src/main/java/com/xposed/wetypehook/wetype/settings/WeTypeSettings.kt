@@ -29,6 +29,9 @@ object WeTypeSettings {
     private const val KEY_TOOLBAR_ICON_BG_OPACITY = "toolbar_icon_bg_opacity"
     private const val KEY_LOGO_ENABLED = "logo_enabled"
     private const val KEY_PANEL_HIDE_ENABLED = "panel_hide_enabled"
+    private const val KEY_SYSTEM_FONT_ENABLED = "system_font_enabled"
+    private const val KEY_TEXT_OFFSET_X = "text_offset_x"
+    private const val KEY_TEXT_OFFSET_Y = "text_offset_y"
     const val DEFAULT_LIGHT_COLOR = 0xBDD4D4D4.toInt()
     const val DEFAULT_DARK_COLOR = 0x40000000
     const val DEFAULT_BLUR_RADIUS = 60
@@ -47,6 +50,9 @@ object WeTypeSettings {
     const val DEFAULT_DISABLE_HOT_UPDATE = true
     const val DEFAULT_LOGO_ENABLED = true
     const val DEFAULT_PANEL_HIDE_ENABLED = true
+    const val DEFAULT_SYSTEM_FONT_ENABLED = false
+    const val DEFAULT_TEXT_OFFSET_X = 0
+    const val DEFAULT_TEXT_OFFSET_Y = 0
 
     private val legacyKeyColorDefaults = mapOf(
         LIGHT_KEY_COLOR_GROUP_ID to 0xFFfcfcfe.toInt(),
@@ -86,7 +92,10 @@ object WeTypeSettings {
         val toolbarIconBgOpacity: Int,
         val disableHotUpdate: Boolean,
         val logoEnabled: Boolean,
-        val panelHideEnabled: Boolean
+        val panelHideEnabled: Boolean,
+        val systemFontEnabled: Boolean,
+        val textOffsetX: Int,
+        val textOffsetY: Int
     )
 
     fun getLightColor(context: Context): Int = readSnapshot(context).lightColor
@@ -161,7 +170,10 @@ object WeTypeSettings {
             appearanceColors = snapshot.appearanceColors,
             disableHotUpdate = snapshot.disableHotUpdate,
             logoEnabled = snapshot.logoEnabled,
-            panelHideEnabled = snapshot.panelHideEnabled
+            panelHideEnabled = snapshot.panelHideEnabled,
+            systemFontEnabled = snapshot.systemFontEnabled,
+            textOffsetX = snapshot.textOffsetX,
+            textOffsetY = snapshot.textOffsetY
         )
     }
 
@@ -182,7 +194,10 @@ object WeTypeSettings {
         appearanceColors: Map<String, Int>,
         disableHotUpdate: Boolean = DEFAULT_DISABLE_HOT_UPDATE,
         logoEnabled: Boolean = DEFAULT_LOGO_ENABLED,
-        panelHideEnabled: Boolean = DEFAULT_PANEL_HIDE_ENABLED
+        panelHideEnabled: Boolean = DEFAULT_PANEL_HIDE_ENABLED,
+        systemFontEnabled: Boolean = DEFAULT_SYSTEM_FONT_ENABLED,
+        textOffsetX: Int = DEFAULT_TEXT_OFFSET_X,
+        textOffsetY: Int = DEFAULT_TEXT_OFFSET_Y
     ) {
         val sanitizedAppearanceColors = WeTypeAppearanceColorGroups.groups.associate { group ->
             group.id to (appearanceColors[group.id] ?: group.defaultColor)
@@ -204,7 +219,10 @@ object WeTypeSettings {
             appearanceColors = sanitizedAppearanceColors,
             disableHotUpdate = disableHotUpdate,
             logoEnabled = logoEnabled,
-            panelHideEnabled = panelHideEnabled
+            panelHideEnabled = panelHideEnabled,
+            systemFontEnabled = systemFontEnabled,
+            textOffsetX = textOffsetX,
+            textOffsetY = textOffsetY
         )
     }
 
@@ -248,6 +266,15 @@ object WeTypeSettings {
     fun isLogoEnabledXposed(): Boolean = readSnapshotXposed().logoEnabled
 
     fun isPanelHideEnabledXposed(): Boolean = readSnapshotXposed().panelHideEnabled
+    fun isSystemFontEnabledXposed(): Boolean = readSnapshotXposed().systemFontEnabled
+    fun getTextOffsetXPxXposed(): Float {
+        val dp = readSnapshotXposed().textOffsetX.toFloat()
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, dp, android.content.res.Resources.getSystem().displayMetrics)
+    }
+    fun getTextOffsetYPxXposed(): Float {
+        val dp = readSnapshotXposed().textOffsetY.toFloat()
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, dp, android.content.res.Resources.getSystem().displayMetrics)
+    }
 
     fun getAppearanceColorXposed(groupId: String): Int =
         readSnapshotXposed().appearanceColors[groupId]
@@ -309,7 +336,10 @@ object WeTypeSettings {
         appearanceColors: Map<String, Int>,
         disableHotUpdate: Boolean,
         logoEnabled: Boolean,
-        panelHideEnabled: Boolean
+        panelHideEnabled: Boolean,
+        systemFontEnabled: Boolean,
+        textOffsetX: Int,
+        textOffsetY: Int
     ) {
         val editor = appPreferences(context)
             .edit()
@@ -340,6 +370,9 @@ object WeTypeSettings {
             .putBoolean(KEY_DISABLE_HOT_UPDATE, disableHotUpdate)
             .putBoolean(KEY_LOGO_ENABLED, logoEnabled)
             .putBoolean(KEY_PANEL_HIDE_ENABLED, panelHideEnabled)
+            .putBoolean(KEY_SYSTEM_FONT_ENABLED, systemFontEnabled)
+            .putInt(KEY_TEXT_OFFSET_X, textOffsetX.coerceIn(-20, 20))
+            .putInt(KEY_TEXT_OFFSET_Y, textOffsetY.coerceIn(-20, 20))
             .putBoolean(KEY_KEY_OPACITY_MIGRATED, true)
             .remove(KEY_KEY_OPACITY)
         WeTypeAppearanceColorGroups.groups.forEach { group ->
@@ -373,7 +406,10 @@ object WeTypeSettings {
             },
             disableHotUpdate = disableHotUpdate,
             logoEnabled = logoEnabled,
-            panelHideEnabled = panelHideEnabled
+            panelHideEnabled = panelHideEnabled,
+            systemFontEnabled = systemFontEnabled,
+            textOffsetX = textOffsetX,
+            textOffsetY = textOffsetY
         )
         synchronized(xposedPrefsLock) {
             xposedPrefsCache.values.forEach { prefs ->
@@ -458,7 +494,10 @@ object WeTypeSettings {
             },
             disableHotUpdate = getBoolean(KEY_DISABLE_HOT_UPDATE, DEFAULT_DISABLE_HOT_UPDATE),
             logoEnabled = getBoolean(KEY_LOGO_ENABLED, DEFAULT_LOGO_ENABLED),
-            panelHideEnabled = getBoolean(KEY_PANEL_HIDE_ENABLED, DEFAULT_PANEL_HIDE_ENABLED)
+            panelHideEnabled = getBoolean(KEY_PANEL_HIDE_ENABLED, DEFAULT_PANEL_HIDE_ENABLED),
+            systemFontEnabled = getBoolean(KEY_SYSTEM_FONT_ENABLED, DEFAULT_SYSTEM_FONT_ENABLED),
+            textOffsetX = getInt(KEY_TEXT_OFFSET_X, DEFAULT_TEXT_OFFSET_X).coerceIn(-20, 20),
+            textOffsetY = getInt(KEY_TEXT_OFFSET_Y, DEFAULT_TEXT_OFFSET_Y).coerceIn(-20, 20)
         )
     }
 
@@ -494,7 +533,10 @@ object WeTypeSettings {
         appearanceColors = WeTypeAppearanceColorGroups.defaultColors(),
         disableHotUpdate = DEFAULT_DISABLE_HOT_UPDATE,
         logoEnabled = DEFAULT_LOGO_ENABLED,
-        panelHideEnabled = DEFAULT_PANEL_HIDE_ENABLED
+        panelHideEnabled = DEFAULT_PANEL_HIDE_ENABLED,
+        systemFontEnabled = DEFAULT_SYSTEM_FONT_ENABLED,
+        textOffsetX = DEFAULT_TEXT_OFFSET_X,
+        textOffsetY = DEFAULT_TEXT_OFFSET_Y
     )
 
     private fun SharedPreferences.containsAnyPersistedSetting(): Boolean {
@@ -513,7 +555,8 @@ object WeTypeSettings {
             contains(KEY_TOOLBAR_ICON_BG_OPACITY) ||
             contains(KEY_DISABLE_HOT_UPDATE) ||
             contains(KEY_LOGO_ENABLED) ||
-            contains(KEY_PANEL_HIDE_ENABLED)
+            contains(KEY_PANEL_HIDE_ENABLED) ||
+            contains(KEY_SYSTEM_FONT_ENABLED)
         ) {
             return true
         }

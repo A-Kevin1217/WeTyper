@@ -48,6 +48,7 @@ final class ActionConfig {
     static final String KEY_UI_LOGO_ENABLED = "ui_logo_enabled";
     static final String KEY_UI_LOGO_COLOR = "ui_logo_color";
     static final String KEY_UI_PANEL_HIDE_ENABLED = "ui_panel_hide_enabled";
+    static final String KEY_UI_SYSTEM_FONT_ENABLED = "ui_system_font_enabled";
     static final String KEY_UI_WINDOW_BLUR_ENABLED = "ui_window_blur_enabled";
     static final String KEY_UI_WINDOW_BLUR_RADIUS = "ui_window_blur_radius";
     static final String KEY_UI_WINDOW_CORNER_RADIUS = "ui_window_corner_radius";
@@ -95,6 +96,7 @@ final class ActionConfig {
     static final boolean DEFAULT_UI_LOGO_ENABLED = true;
     static final int DEFAULT_UI_LOGO_COLOR = DEFAULT_UI_BRAND_COLOR;
     static final boolean DEFAULT_UI_PANEL_HIDE_ENABLED = true;
+    static final boolean DEFAULT_UI_SYSTEM_FONT_ENABLED = false;
     static final boolean DEFAULT_UI_WINDOW_BLUR_ENABLED = true;
     static final int DEFAULT_UI_WINDOW_BLUR_RADIUS = 60;
     static final int DEFAULT_UI_WINDOW_CORNER_RADIUS = 30;

@@ -33,14 +33,24 @@ object ActivationManager {
     
     /**
      * 启动时验证激活状态
-     * 确保激活状态与设备绑定一致
+     * 确保激活状态与设备绑定一致，且激活码未被拉黑
      */
     private fun validateActivationOnStartup(context: Context) {
         if (ActivationService.isActivated(context)) {
             val isValid = ActivationService.validateActivation(context)
             if (!isValid) {
-                // 激活状态无效，清除本地激活数据
                 ActivationService.clearActivation(context)
+                return
+            }
+            // 检查激活码是否被拉黑（网络异常时不影响使用）
+            val licenseKey = ActivationService.getLicenseKey(context)
+            if (licenseKey != null) {
+                kotlinx.coroutines.runBlocking {
+                    val blacklisted = LicenseValidator.isLicenseBlacklisted(context, licenseKey)
+                    if (blacklisted) {
+                        ActivationService.clearActivation(context)
+                    }
+                }
             }
         }
     }

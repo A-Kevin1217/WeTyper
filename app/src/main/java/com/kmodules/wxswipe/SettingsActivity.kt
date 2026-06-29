@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +68,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -507,6 +510,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var activationMessage by remember { mutableStateOf<String?>(null) }
     var activationInput by remember { mutableStateOf("") }
     var showResetAppearanceDialog by remember { mutableStateOf(false) }
+    var showActivationInfoDialog by remember { mutableStateOf(false) }
 
     fun promptActivation() {
         activationMessage = "请先激活后再修改设置"
@@ -658,12 +662,46 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 isActivated = isActivated,
                 feedback = feedback,
                 launcherIconVisible = showLauncherIcon,
-                onActivateClick = { showActivationDialog = true },
+                onActivateClick = {
+                    if (isActivated) {
+                        showActivationInfoDialog = true
+                    } else {
+                        showActivationDialog = true
+                    }
+                },
                 onToggleLauncherIcon = { setLauncherIconVisible(!showLauncherIcon) },
                 onApplyAndReload = { saveSettings(true) },
                 onResetActions = { resetActions() },
                 onResetSwipeLabels = { resetSwipeLabels() }
             )
+        }
+        // 激活信息对话框
+        if (showActivationInfoDialog) {
+            item {
+                val info = ActivationManager.getActivationInfo(context)
+                AlertDialog(
+                    onDismissRequest = { showActivationInfoDialog = false },
+                    title = { M3Text("激活信息", colors.onSurface, 20, FontWeight.SemiBold) },
+                    text = {
+                        Column {
+                            M3Text("状态：已激活 ✅", colors.success, 15)
+                            Spacer(Modifier.height(8.dp))
+                            if (info?.licenseKey != null) {
+                                M3Text("激活码：${info.licenseKey}", colors.onSurface, 14)
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            M3Text("设备ID：${info?.deviceId ?: "未知"}", colors.onSurfaceVariant, 13)
+                            Spacer(Modifier.height(4.dp))
+                            M3Text("激活时间：${ActivationManager.formatTime(info?.activationTime ?: 0)}", colors.onSurfaceVariant, 13)
+                            Spacer(Modifier.height(4.dp))
+                            M3Text("首次安装：${ActivationManager.formatTime(info?.firstInstallTime ?: 0)}", colors.onSurfaceVariant, 13)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton("关闭", colors) { showActivationInfoDialog = false }
+                    }
+                )
+            }
         }
         // 激活码输入对话框
         if (showActivationDialog) {
@@ -834,6 +872,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             SliderPrefRow(prefs, ActionConfig.KEY_UI_KEY_CORNER_RADIUS, "按键圆角", "dp", 0, 40, appearanceResetToken, colors) { saveSettings(false) }
                             M3Divider(colors)
                             SwitchPrefRow(prefs, ActionConfig.KEY_UI_LOGO_ENABLED, "显示左上角 Logo", "关闭后隐藏键盘左上角 P 标", appearanceResetToken, colors) { saveSettings(false) }
+                            M3Divider(colors)
+                            SwitchPrefRow(prefs, ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, "跟随系统字体", "开启后使用系统默认字体代替内置字体", appearanceResetToken, colors) { saveSettings(true) }
                             M3Divider(colors)
                             SliderPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, "候选词左边距", "dp", 0, 64, appearanceResetToken, colors) { saveSettings(false) }
                             M3Divider(colors)
@@ -1832,10 +1872,9 @@ private fun StepperPrefRow(
         max = max,
         colors = colors,
         onValueChange = {
-            if (prefs.edit().putInt(key, it).commit()) {
-                value = it
-                onChanged()
-            }
+            prefs.edit().putInt(key, it).apply()
+            value = it
+            onChanged()
         }
     )
 }
@@ -1863,11 +1902,10 @@ private fun SliderPrefRow(
         max = max,
         colors = colors,
         onValueChange = {
-            if (prefs.edit().putInt(key, it).commit()) {
-                value = it
-                onChanged()
-            }
-        }
+            value = it
+            prefs.edit().putInt(key, it).apply()
+        },
+        onDragEnd = { onChanged() }
     )
 }
 
@@ -1879,7 +1917,8 @@ private fun SliderRow(
     min: Int,
     max: Int,
     colors: M3Palette,
-    onValueChange: (Int) -> Unit
+    onValueChange: (Int) -> Unit,
+    onDragEnd: () -> Unit = {}
 ) {
     val range = (max - min).coerceAtLeast(1)
     val fraction = ((value - min).toFloat() / range).coerceIn(0f, 1f)
@@ -1901,14 +1940,50 @@ private fun SliderRow(
                 Spacer(Modifier.height(3.dp))
                 M3Text(summary, colors.onSurfaceVariant, 13)
             }
+            var showInputDialog by remember { mutableStateOf(false) }
+            var inputText by remember { mutableStateOf("") }
             Box(
                 modifier = Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(colors.primaryContainer.copy(alpha = 0.58f)),
+                    .background(colors.primaryContainer.copy(alpha = 0.58f))
+                    .clickable {
+                        inputText = value.toString()
+                        showInputDialog = true
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 M3Text(value.toString(), colors.onSurfaceVariant, 22, FontWeight.Medium)
+            }
+            if (showInputDialog) {
+                AlertDialog(
+                    onDismissRequest = { showInputDialog = false },
+                    title = { M3Text(title, colors.onSurface, 18, FontWeight.Medium) },
+                    text = {
+                        Column {
+                            M3Text("请输入数值 ($min ~ $max)", colors.onSurfaceVariant, 14)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it.filter { c -> c.isDigit() } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton("确定", colors) {
+                            val parsed = inputText.toIntOrNull()
+                            if (parsed != null) {
+                                onValueChange(parsed.coerceIn(min, max))
+                            }
+                            showInputDialog = false
+                        }
+                    },
+                    dismissButton = {
+                        TextButton("取消", colors) { showInputDialog = false }
+                    }
+                )
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -1918,19 +1993,16 @@ private fun SliderRow(
                 .height(54.dp)
                 .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
                 .pointerInput(min, max, widthPx) {
-                    detectTapGestures { offset ->
-                        onValueChange(valueForOffset(offset.x))
-                    }
-                }
-                .pointerInput(min, max, widthPx) {
-                    detectDragGestures(
+                    detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
                             onValueChange(valueForOffset(offset.x))
                         },
                         onDrag = { change, _ ->
                             onValueChange(valueForOffset(change.position.x))
                             change.consume()
-                        }
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() }
                     )
                 },
             contentAlignment = Alignment.CenterStart
@@ -2190,6 +2262,7 @@ private fun syncPersonalizationPrefs(
         .putInt("candidate_pinyin_left_margin_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN))
         .putInt("toolbar_icon_bg_opacity", prefs.getInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY))
         .putBoolean("panel_hide_enabled", prefs.getBoolean(ActionConfig.KEY_UI_PANEL_HIDE_ENABLED, ActionConfig.DEFAULT_UI_PANEL_HIDE_ENABLED))
+        .putBoolean("system_font_enabled", prefs.getBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED))
         .putBoolean("brand_color_direct", brandColorDirect)
         .putBoolean("candidate_first_color_follow_brand", candidateFirstFollowBrand)
         .putBoolean("logo_enabled", prefs.getBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED))

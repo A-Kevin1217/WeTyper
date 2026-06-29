@@ -23,6 +23,9 @@
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/HookList" />
 
         <activity
             android:name=".SettingsActivity"

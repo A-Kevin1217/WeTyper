@@ -550,16 +550,49 @@ internal object WeTypeResourceHooks {
             val keyDataClass = loadClassOrNull(KEY_DATA_CLASS)
                 ?: error("Failed to load KeyData")
             keyDataClass.getMethod("getBgCorner").hookAfter { param ->
-                // KeyData.getBgCorner() returns a nullable Float; force it to the configured value so
-                // every key (and the host's null-default fallback) uses the same corner radius. The
-                // stored value is the real radius in dp, while bgCorner renders ~10dp smaller than its
-                // value, so we add the offset to make the rendered corner match the dp the user set.
                 val cornerDp = WeTypeSettings.getKeyCornerRadiusXposed()
                 param.result = (cornerDp + KEY_CORNER_BGCORNER_OFFSET).toFloat()
             }
             Log.i("Success: Hook WeType keyboard key corner")
         }.onFailure {
             Log.i("Failed: Hook WeType keyboard key corner")
+            Log.i(it)
+        }
+    }
+
+    fun hookCanvasTextOffset() {
+        runCatching {
+            android.graphics.Canvas::class.java.getMethod(
+                "drawText",
+                String::class.java,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                android.graphics.Paint::class.java
+            ).hookBefore { param ->
+                val offsetX = WeTypeSettings.getTextOffsetXPxXposed()
+                val offsetY = WeTypeSettings.getTextOffsetYPxXposed()
+                if (offsetX == 0f && offsetY == 0f) return@hookBefore
+                param.args[1] = (param.args[1] as Float) + offsetX
+                param.args[2] = (param.args[2] as Float) + offsetY
+            }
+            android.graphics.Canvas::class.java.getMethod(
+                "drawText",
+                CharSequence::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                android.graphics.Paint::class.java
+            ).hookBefore { param ->
+                val offsetX = WeTypeSettings.getTextOffsetXPxXposed()
+                val offsetY = WeTypeSettings.getTextOffsetYPxXposed()
+                if (offsetX == 0f && offsetY == 0f) return@hookBefore
+                param.args[3] = (param.args[3] as Float) + offsetX
+                param.args[4] = (param.args[4] as Float) + offsetY
+            }
+            Log.i("Success: Hook Canvas text offset")
+        }.onFailure {
+            Log.i("Failed: Hook Canvas text offset")
             Log.i(it)
         }
     }
