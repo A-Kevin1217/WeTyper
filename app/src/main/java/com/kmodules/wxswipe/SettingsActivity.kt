@@ -334,7 +334,7 @@ private fun WeTyperSettingsApp(prefs: SharedPreferences) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     val colorScheme = remember(context, dark) {
-        lsposedColorScheme(context, dark)
+        wearExpressiveColorScheme(context, dark)
     }
     val colors = remember(colorScheme, dark) {
         colorScheme.toM3Palette(dark)
@@ -349,12 +349,13 @@ private fun WeTyperSettingsApp(prefs: SharedPreferences) {
     }
 }
 
-private fun lsposedColorScheme(context: Context, dark: Boolean): ColorScheme =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+private fun wearExpressiveColorScheme(context: Context, dark: Boolean): ColorScheme {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
-        materialColorScheme(lsposedFallbackPalette(dark), dark)
+        materialColorScheme(blueFallbackPalette(dark), dark)
     }
+}
 
 private fun materialColorScheme(colors: M3Palette, dark: Boolean) =
     if (dark) {
@@ -374,6 +375,7 @@ private fun materialColorScheme(colors: M3Palette, dark: Boolean) =
             onTertiaryContainer = colors.onPrimaryContainer,
             background = colors.background,
             surface = colors.surface,
+            surfaceContainer = colors.surfaceContainer,
             surfaceVariant = colors.surfaceVariant,
             outline = colors.outline,
             onSurface = colors.onSurface,
@@ -397,6 +399,7 @@ private fun materialColorScheme(colors: M3Palette, dark: Boolean) =
             onTertiaryContainer = colors.onPrimaryContainer,
             background = colors.background,
             surface = colors.surface,
+            surfaceContainer = colors.surfaceContainer,
             surfaceVariant = colors.surfaceVariant,
             outline = colors.outline,
             onSurface = colors.onSurface,
@@ -422,37 +425,37 @@ private fun ColorScheme.toM3Palette(dark: Boolean): M3Palette =
         error = error
     )
 
-private fun lsposedFallbackPalette(dark: Boolean): M3Palette =
+private fun blueFallbackPalette(dark: Boolean): M3Palette =
     if (dark) {
         M3Palette(
-            background = Color(0xFF121212),
-            surface = Color(0xFF1E1E1E),
-            surfaceContainer = Color(0xFF242424),
-            surfaceVariant = Color(0xFF424242),
-            outline = Color(0xFF616161),
-            primary = Color(0xFF90CAF9),
-            onPrimary = Color(0xFF00344F),
-            primaryContainer = Color(0xFF004B73),
-            onPrimaryContainer = Color(0xFFCBE6FF),
-            onSurface = Color(0xFFE6E1E5),
-            onSurfaceVariant = Color(0xFFCAC4D0),
-            success = Color(0xFFA5D6A7),
+            background = Color(0xFF050607),
+            surface = Color(0xFF101316),
+            surfaceContainer = Color(0xFF171B20),
+            surfaceVariant = Color(0xFF263036),
+            outline = Color(0xFF52626B),
+            primary = Color(0xFF8FD8FF),
+            onPrimary = Color(0xFF003547),
+            primaryContainer = Color(0xFF064C62),
+            onPrimaryContainer = Color(0xFFC3ECFF),
+            onSurface = Color(0xFFE9EEF2),
+            onSurfaceVariant = Color(0xFFB9C6CC),
+            success = Color(0xFF9FE2B2),
             error = Color(0xFFFFB4AB)
         )
     } else {
         M3Palette(
-            background = Color(0xFFFFFBFE),
+            background = Color(0xFFF5FAFD),
             surface = Color(0xFFFFFFFF),
-            surfaceContainer = Color(0xFFF3EDF7),
-            surfaceVariant = Color(0xFFE7E0EC),
-            outline = Color(0xFFCAC4D0),
-            primary = Color(0xFF2196F3),
+            surfaceContainer = Color(0xFFEAF3F8),
+            surfaceVariant = Color(0xFFD9E7EF),
+            outline = Color(0xFFB5C7D0),
+            primary = Color(0xFF006A8E),
             onPrimary = Color(0xFFFFFFFF),
-            primaryContainer = Color(0xFFD2E4FF),
-            onPrimaryContainer = Color(0xFF001D36),
-            onSurface = Color(0xFF1C1B1F),
-            onSurfaceVariant = Color(0xFF49454F),
-            success = Color(0xFF2E7D32),
+            primaryContainer = Color(0xFFC3ECFF),
+            onPrimaryContainer = Color(0xFF001F2A),
+            onSurface = Color(0xFF171C20),
+            onSurfaceVariant = Color(0xFF435159),
+            success = Color(0xFF236C3A),
             error = Color(0xFFBA1A1A)
         )
     }
@@ -653,8 +656,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             .fillMaxSize()
             .background(colors.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Header(
@@ -989,7 +992,7 @@ private fun ResetAppearanceDialog(
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton("重置", colors, onConfirm) },
         containerColor = colors.surface,
-        shape = RoundedCornerShape(28.dp)
+        shape = RoundedCornerShape(32.dp)
     )
 }
 
@@ -1037,7 +1040,7 @@ private fun ActivationDialog(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 56.dp),
                 placeholder = { M3Text("请输入激活码", colors.onSurfaceVariant, 16) },
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(24.dp)
             )
             if (message != null) {
                 Spacer(Modifier.height(10.dp))
@@ -1053,7 +1056,7 @@ private fun ActivationDialog(
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton(if (loading) "验证中..." else "激活", colors, onActivate) },
         containerColor = colors.surface,
-        shape = RoundedCornerShape(28.dp)
+        shape = RoundedCornerShape(32.dp)
     )
 }
 
@@ -1073,29 +1076,27 @@ private fun Header(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        shape = RoundedCornerShape(28.dp),
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(36.dp),
         color = colors.surfaceContainer,
-        tonalElevation = 4.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.18f))
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.22f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
                 painter = painterResource(R.drawable.icon),
                 contentDescription = "模块图标",
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                modifier = Modifier.size(52.dp)
             )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                M3Text("WeTyper", colors.onSurface, 28, FontWeight.SemiBold)
+                M3Text("WeTyper", colors.onSurface, 26, FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 ActivationChip(isActivated, colors, onActivateClick)
             }
@@ -1321,11 +1322,11 @@ private fun ActionKeyTile(
         modifier = modifier
             .height(if (compact) 48.dp else 58.dp)
             .clickable { pickerOpen = true },
-        shape = RoundedCornerShape(12.dp),
-        color = colors.surfaceVariant.copy(alpha = 0.32f),
+        shape = RoundedCornerShape(if (compact) 18.dp else 22.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.42f),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.08f))
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.12f))
     ) {
         Column(
             modifier = Modifier
@@ -1458,7 +1459,7 @@ private fun LogoLinkButton(
         modifier = Modifier
             .size(42.dp)
             .clip(CircleShape)
-            .background(colors.surfaceVariant.copy(alpha = 0.38f))
+            .background(colors.surfaceVariant.copy(alpha = 0.48f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1539,7 +1540,7 @@ private fun ContactLinkTile(
 private fun Section(title: String, colors: M3Palette, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 4.dp)
             .animateContentSize()
     ) {
         M3Text(
@@ -1547,7 +1548,7 @@ private fun Section(title: String, colors: M3Palette, content: @Composable Colum
             color = colors.primary,
             sizeSp = 13,
             weight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
+            modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)
         )
         Column(content = content)
     }
@@ -1570,9 +1571,9 @@ private fun LockedSettingsGroup(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = 8.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(colors.surface.copy(alpha = 0.80f))
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(36.dp))
+                    .background(colors.background.copy(alpha = 0.82f))
                     .clickable(onClick = onLockedClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -1608,13 +1609,13 @@ private fun ToolboxItemSurface(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
-        shape = RoundedCornerShape(20.dp),
-        color = if (soft) colors.surfaceVariant.copy(alpha = 0.38f) else colors.surfaceContainer,
-        tonalElevation = if (soft) 0.dp else 2.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = if (soft) colors.surfaceVariant.copy(alpha = 0.34f) else colors.surfaceContainer,
+        tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = if (soft) 0.08f else 0.18f)),
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = if (soft) 0.10f else 0.20f)),
         content = content
     )
 }
@@ -1632,10 +1633,10 @@ private fun DebugField(value: String, onValueChange: (String) -> Unit, colors: M
                 .defaultMinSize(minHeight = 96.dp)
                 .padding(10.dp),
             placeholder = { M3Text("输入调试内容", colors.onSurfaceVariant, 16) },
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.primary.copy(alpha = 0.28f),
-                unfocusedBorderColor = colors.outline.copy(alpha = 0.12f),
+                focusedBorderColor = colors.primary.copy(alpha = 0.40f),
+                unfocusedBorderColor = colors.outline.copy(alpha = 0.16f),
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
                 disabledContainerColor = Color.Transparent
@@ -1747,7 +1748,7 @@ private fun ActionPickerDialog(
         },
         confirmButton = { TextButton("取消", colors, onDismiss) },
         containerColor = colors.surface,
-        shape = RoundedCornerShape(28.dp)
+        shape = RoundedCornerShape(32.dp)
     )
 }
 
@@ -1846,7 +1847,7 @@ private fun TextInputRow(
                 textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                 modifier = Modifier
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(22.dp)
             )
         }
     }
@@ -1946,7 +1947,7 @@ private fun SliderRow(
                 modifier = Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(colors.primaryContainer.copy(alpha = 0.58f))
+                    .background(colors.primaryContainer.copy(alpha = 0.78f))
                     .clickable {
                         inputText = value.toString()
                         showInputDialog = true
@@ -2007,11 +2008,11 @@ private fun SliderRow(
                 },
             contentAlignment = Alignment.CenterStart
         ) {
-            val trackHeight = 40.dp
-            val thumbSize = 36.dp
+            val trackHeight = 42.dp
+            val thumbSize = 38.dp
             val tickCount = 24
             val activeTrack = colors.primaryContainer
-            val inactiveTrack = colors.surfaceVariant
+            val inactiveTrack = colors.surfaceVariant.copy(alpha = 0.86f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2313,6 +2314,8 @@ private fun opacitySliderToAlpha(value: Int): Int {
 private fun FilledButton(text: String, colors: M3Palette, onClick: () -> Unit) {
     MaterialButton(
         onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.primary,
             contentColor = colors.onPrimary
@@ -2324,7 +2327,10 @@ private fun FilledButton(text: String, colors: M3Palette, onClick: () -> Unit) {
 
 @Composable
 private fun TextButton(text: String, colors: M3Palette, onClick: () -> Unit) {
-    MaterialTextButton(onClick = onClick) {
+    MaterialTextButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp)
+    ) {
         M3Text(text, colors.primary, 14, FontWeight.SemiBold)
     }
 }
@@ -2333,7 +2339,8 @@ private fun TextButton(text: String, colors: M3Palette, onClick: () -> Unit) {
 private fun TonalIconButton(text: String, colors: M3Palette, onClick: () -> Unit) {
     FilledTonalIconButton(
         onClick = onClick,
-        modifier = Modifier.size(40.dp)
+        modifier = Modifier.size(44.dp),
+        shape = CircleShape
     ) {
         M3Text(text, colors.onPrimaryContainer, 22, FontWeight.Medium)
     }
