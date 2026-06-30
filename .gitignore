@@ -17,3 +17,4 @@ release/*.jks
 # 排除生成的keystore脚本（包含密码）
 generate-keystore.sh
 create-keystore-simple.sh
+coolapk-screenshots/

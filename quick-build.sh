@@ -52,8 +52,13 @@ fi
 
 print_info "开始快速打包..."
 
-# 清理并构建
-"$GRADLE_CMD" clean assembleRelease
+# 默认增量构建，避免磁盘空间紧张时 clean 后全量重建失败。
+# 需要彻底清理时可手动运行: CLEAN_BUILD=1 ./quick-build.sh
+if [[ "${CLEAN_BUILD:-0}" == "1" ]]; then
+    "$GRADLE_CMD" clean assembleRelease
+else
+    "$GRADLE_CMD" assembleRelease
+fi
 
 # 检查构建结果
 release_apk="app/build/outputs/apk/release/app-release.apk"

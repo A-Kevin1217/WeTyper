@@ -6,6 +6,8 @@ import android.graphics.Outline
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
@@ -28,7 +30,7 @@ import de.robv.android.xposed.XC_MethodHook
 import java.util.WeakHashMap
 
 private const val WETYPE_BLUR_APPLY_MAX_RETRY = 6
-private const val WETYPE_BACKGROUND_SETTLE_RETRY = 3
+private const val WETYPE_BACKGROUND_SETTLE_RETRY = 1
 private const val WETYPE_COLLAPSED_IME_HEIGHT_THRESHOLD_PX = 2
 private const val WETYPE_HARDWARE_VIEW_CLASS_PREFIX = "com.tencent.wetype.plugin.hld.hardware."
 
@@ -107,6 +109,8 @@ private val WETYPE_CANDIDATE_VIEW_CLASSES = setOf(
 )
 
 internal object WeTypeWindowHooks {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private data class WeTypeWindowState(
         var blurApplyToken: Int = 0,
         var blurEligible: Boolean = false,
@@ -327,6 +331,10 @@ internal object WeTypeWindowHooks {
     }
 
     private fun applyWindowBlurWhenReady(inputMethodService: Any, token: Int, attempt: Int) {
+        if (!isMainThread()) {
+            mainHandler.post { applyWindowBlurWhenReady(inputMethodService, token, attempt) }
+            return
+        }
         runCatching {
             val state = getWindowState(inputMethodService)
             if (state.blurApplyToken != token) return
@@ -359,6 +367,10 @@ internal object WeTypeWindowHooks {
 
     private fun scheduleBackgroundSettle(inputMethodService: Any, token: Int, remaining: Int) {
         if (remaining <= 0) return
+        if (!isMainThread()) {
+            mainHandler.post { scheduleBackgroundSettle(inputMethodService, token, remaining) }
+            return
+        }
         runCatching {
             val state = getWindowState(inputMethodService)
             if (state.blurApplyToken != token) return
@@ -399,6 +411,10 @@ internal object WeTypeWindowHooks {
     }
 
     private fun applyWindowCorner(inputMethodService: Any) {
+        if (!isMainThread()) {
+            mainHandler.post { applyWindowCorner(inputMethodService) }
+            return
+        }
         runCatching {
             val state = getWindowState(inputMethodService)
             val softInputWindow = inputMethodService.invokeMethodAs<Any>("getWindow") ?: return
@@ -415,6 +431,10 @@ internal object WeTypeWindowHooks {
         }
 
     private fun onWindowInactive(inputMethodService: Any, removeCarrier: Boolean) {
+        if (!isMainThread()) {
+            mainHandler.post { onWindowInactive(inputMethodService, removeCarrier) }
+            return
+        }
         runCatching {
             val state = getWindowState(inputMethodService)
             state.windowVisible = false
@@ -597,6 +617,8 @@ internal object WeTypeWindowHooks {
         state.inputMethodService = inputMethodService
         return carrier
     }
+
+    private fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
     private fun shouldHideBackground(
         inputMethodService: Any,

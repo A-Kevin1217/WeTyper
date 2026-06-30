@@ -1,4 +1,6 @@
 -keep class com.kevcore.wetyper.HookEntry { *; }
 -keep class com.kevcore.wetyper.StatusReceiver { *; }
 -keep class com.kevcore.wetyper.SettingsActivity { *; }
+-keep class com.xposed.wetypehook.MainHook { *; }
+-keep class com.xposed.wetypehook.wetype.settings.WeTypeSettings { *; }
 -dontwarn de.robv.android.xposed.**

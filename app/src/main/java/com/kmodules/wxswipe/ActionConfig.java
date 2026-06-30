@@ -202,13 +202,6 @@ final class ActionConfig {
         if (keyId == null || !isSupportedActionKey(keyId)) {
             return "none";
         }
-        SharedPreferences direct = hookPrefs;
-        if (direct != null) {
-            String directValue = direct.getString(keyId, null);
-            if (directValue != null) {
-                return normalizeAction(directValue);
-            }
-        }
         ensureXPrefs();
         String value = null;
         if (xPrefs != null) {
@@ -218,6 +211,10 @@ final class ActionConfig {
                 lastReloadMs = now;
             }
             value = xPrefs.getString(keyId, null);
+        }
+        SharedPreferences direct = hookPrefs;
+        if (value == null && direct != null) {
+            value = direct.getString(keyId, null);
         }
         if (value == null) {
             value = DEFAULTS.get(keyId);
@@ -230,52 +227,147 @@ final class ActionConfig {
     }
 
     static boolean pollConfigVersionForHook() {
-        SharedPreferences direct = hookPrefs;
-        if (direct != null) {
-            long now = System.currentTimeMillis();
-            if (now - lastVersionCheckMs < 800L) {
-                return false;
-            }
-            lastVersionCheckMs = now;
-            long version = direct.getLong(KEY_CONFIG_VERSION, 0L);
-            if (lastSeenVersion == Long.MIN_VALUE) {
-                lastSeenVersion = version;
-                lastReloadMs = now;
-                return false;
-            }
-            if (version != lastSeenVersion) {
-                lastSeenVersion = version;
-                lastReloadMs = now;
-                return true;
-            }
-            return false;
-        }
         ensureXPrefs();
-        if (xPrefs == null) {
-            return false;
-        }
         long now = System.currentTimeMillis();
-        if (now - lastVersionCheckMs < 800L) {
+        if (now - lastVersionCheckMs < 5000L) {
             return false;
         }
         lastVersionCheckMs = now;
-        try {
-            xPrefs.reload();
-            long version = xPrefs.getLong(KEY_CONFIG_VERSION, 0L);
-            if (lastSeenVersion == Long.MIN_VALUE) {
-                lastSeenVersion = version;
+
+        Long version = null;
+        if (xPrefs != null) {
+            try {
+                xPrefs.reload();
+                version = xPrefs.getLong(KEY_CONFIG_VERSION, 0L);
                 lastReloadMs = now;
+            } catch (Throwable ignored) {
+                xPrefs = null;
+            }
+        }
+        if (version == null) {
+            SharedPreferences direct = hookPrefs;
+            if (direct == null) {
                 return false;
             }
-            if (version != lastSeenVersion) {
-                lastSeenVersion = version;
-                lastReloadMs = now;
-                return true;
-            }
-        } catch (Throwable ignored) {
-            xPrefs = null;
+            version = direct.getLong(KEY_CONFIG_VERSION, 0L);
+        }
+        if (lastSeenVersion == Long.MIN_VALUE) {
+            lastSeenVersion = version;
+            lastReloadMs = now;
+            return false;
+        }
+        if (version != lastSeenVersion) {
+            lastSeenVersion = version;
+            lastReloadMs = now;
+            return true;
         }
         return false;
+    }
+
+    static boolean hasModuleConfigForHook(String key) {
+        ensureXPrefs();
+        reloadPrefsIfNeeded();
+        if (xPrefs == null) {
+            return false;
+        }
+        try {
+            return xPrefs.contains(key);
+        } catch (Throwable ignored) {
+            xPrefs = null;
+            return false;
+        }
+    }
+
+    static boolean getModuleBooleanForHook(String key, boolean defaultValue) {
+        ensureXPrefs();
+        reloadPrefsIfNeeded();
+        if (xPrefs == null) {
+            return defaultValue;
+        }
+        try {
+            return xPrefs.getBoolean(key, defaultValue);
+        } catch (Throwable ignored) {
+            xPrefs = null;
+            return defaultValue;
+        }
+    }
+
+    static int getModuleIntForHook(String key, int defaultValue) {
+        ensureXPrefs();
+        reloadPrefsIfNeeded();
+        if (xPrefs == null) {
+            return defaultValue;
+        }
+        try {
+            return xPrefs.getInt(key, defaultValue);
+        } catch (Throwable ignored) {
+            xPrefs = null;
+            return defaultValue;
+        }
+    }
+
+    static String getModuleStringForHook(String key, String defaultValue) {
+        ensureXPrefs();
+        reloadPrefsIfNeeded();
+        if (xPrefs == null) {
+            return defaultValue;
+        }
+        try {
+            return xPrefs.getString(key, defaultValue);
+        } catch (Throwable ignored) {
+            xPrefs = null;
+            return defaultValue;
+        }
+    }
+
+    static boolean hasDirectHookConfig(String key) {
+        SharedPreferences direct = hookPrefs;
+        return direct != null && direct.contains(key);
+    }
+
+    static boolean getDirectBooleanForHook(String key, boolean defaultValue) {
+        SharedPreferences direct = hookPrefs;
+        return direct == null ? defaultValue : direct.getBoolean(key, defaultValue);
+    }
+
+    static int getDirectIntForHook(String key, int defaultValue) {
+        SharedPreferences direct = hookPrefs;
+        return direct == null ? defaultValue : direct.getInt(key, defaultValue);
+    }
+
+    static String getDirectStringForHook(String key, String defaultValue) {
+        SharedPreferences direct = hookPrefs;
+        return direct == null ? defaultValue : direct.getString(key, defaultValue);
+    }
+
+    static boolean getBooleanForHook(String key, boolean defaultValue) {
+        if (hasModuleConfigForHook(key)) {
+            return getModuleBooleanForHook(key, defaultValue);
+        }
+        if (hasDirectHookConfig(key)) {
+            return getDirectBooleanForHook(key, defaultValue);
+        }
+        return defaultValue;
+    }
+
+    static int getIntForHook(String key, int defaultValue) {
+        if (hasModuleConfigForHook(key)) {
+            return getModuleIntForHook(key, defaultValue);
+        }
+        if (hasDirectHookConfig(key)) {
+            return getDirectIntForHook(key, defaultValue);
+        }
+        return defaultValue;
+    }
+
+    static String getStringForHook(String key, String defaultValue) {
+        if (hasModuleConfigForHook(key)) {
+            return getModuleStringForHook(key, defaultValue);
+        }
+        if (hasDirectHookConfig(key)) {
+            return getDirectStringForHook(key, defaultValue);
+        }
+        return defaultValue;
     }
 
     static String defaultAction(String keyId) {
@@ -291,60 +383,6 @@ final class ActionConfig {
             }
         }
         return action;
-    }
-
-    static boolean getBooleanForHook(String key, boolean defaultValue) {
-        SharedPreferences direct = hookPrefs;
-        if (direct != null && direct.contains(key)) {
-            return direct.getBoolean(key, defaultValue);
-        }
-        ensureXPrefs();
-        reloadPrefsIfNeeded();
-        if (xPrefs == null) {
-            return defaultValue;
-        }
-        try {
-            return xPrefs.getBoolean(key, defaultValue);
-        } catch (Throwable ignored) {
-            xPrefs = null;
-            return defaultValue;
-        }
-    }
-
-    static int getIntForHook(String key, int defaultValue) {
-        SharedPreferences direct = hookPrefs;
-        if (direct != null && direct.contains(key)) {
-            return direct.getInt(key, defaultValue);
-        }
-        ensureXPrefs();
-        reloadPrefsIfNeeded();
-        if (xPrefs == null) {
-            return defaultValue;
-        }
-        try {
-            return xPrefs.getInt(key, defaultValue);
-        } catch (Throwable ignored) {
-            xPrefs = null;
-            return defaultValue;
-        }
-    }
-
-    static String getStringForHook(String key, String defaultValue) {
-        SharedPreferences direct = hookPrefs;
-        if (direct != null && direct.contains(key)) {
-            return direct.getString(key, defaultValue);
-        }
-        ensureXPrefs();
-        reloadPrefsIfNeeded();
-        if (xPrefs == null) {
-            return defaultValue;
-        }
-        try {
-            return xPrefs.getString(key, defaultValue);
-        } catch (Throwable ignored) {
-            xPrefs = null;
-            return defaultValue;
-        }
     }
 
     static int actionIndex(String action) {

@@ -1,48 +1,59 @@
 package com.kevcore.wetyper;
 
-import com.xposed.wetypehook.MainHook;
-import com.xposed.wetypehook.wetype.settings.WeTypeSettings;
-
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.IXposedHookZygoteInit;
-import de.robv.android.xposed.XSharedPreferences;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Set;
 
 final class PersonalizationDelegate {
     private static final Object LOCK = new Object();
+    private static final String MAIN_HOOK_CLASS = "com.xposed.wetypehook.MainHook";
+    private static final String WETYPE_SETTINGS_CLASS =
+            "com.xposed.wetypehook.wetype.settings.WeTypeSettings";
+    private static final String X_SHARED_PREFERENCES_CLASS =
+            "de.robv.android.xposed.XSharedPreferences";
 
-    private static IXposedHookLoadPackage hook;
-    private static IXposedHookZygoteInit.StartupParam startupParam;
+    private static Object hook;
+    private static Object startupParam;
     private static boolean zygoteCalled;
-    private static XC_LoadPackage.LoadPackageParam lastLoadPackageParam;
+    private static Object lastLoadPackageParam;
+    private static final Set<String> handledPackages = new HashSet<>();
 
     private PersonalizationDelegate() {
     }
 
-    static void initZygote(IXposedHookZygoteInit.StartupParam param) {
+    static void initZygote(Object param) {
         startupParam = param;
         HookEntry.diag("personalization initZygote modulePath="
-                + (param == null ? null : param.modulePath));
-        ensureHookInitialized();
+                + readField(param, "modulePath"));
     }
 
-    static void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
+    static void handleLoadPackage(Object lpparam) {
         if (lpparam == null) {
             return;
         }
-        if (ActionConfig.TARGET_PACKAGE.equals(lpparam.packageName)) {
+        String packageName = readField(lpparam, "packageName");
+        if (ActionConfig.TARGET_PACKAGE.equals(packageName)) {
             lastLoadPackageParam = lpparam;
         }
         if (!shouldRunReferenceHook()) {
             HookEntry.diag("personalization skipped: source hook disabled");
             return;
         }
+        synchronized (LOCK) {
+            if (handledPackages.contains(packageName)) {
+                HookEntry.diag("personalization source hook already installed for " + packageName);
+                return;
+            }
+        }
         logSettingsSnapshot("before-handleLoadPackage");
         try {
-            IXposedHookLoadPackage delegate = ensureHookInitialized();
+            Object delegate = ensureHookInitialized();
             if (delegate != null) {
-                HookEntry.diag("personalization invoking source hook for " + lpparam.packageName);
-                delegate.handleLoadPackage(lpparam);
+                HookEntry.diag("personalization invoking source hook for " + packageName);
+                invokeSingleArg(delegate, "handleLoadPackage", lpparam);
+                synchronized (LOCK) {
+                    handledPackages.add(packageName);
+                }
             }
         } catch (Throwable throwable) {
             HookEntry.diag("personalization source hook failed", throwable);
@@ -53,8 +64,15 @@ final class PersonalizationDelegate {
         HookEntry.diag("personalization reloadSettings begin");
         clearReferenceSnapshot();
         logSettingsSnapshot("reloadSettings");
-        if (lastLoadPackageParam != null && shouldRunReferenceHook()) {
+        if (lastLoadPackageParam != null && shouldRunReferenceHook()
+                && !hasInstalledFor(ActionConfig.TARGET_PACKAGE)) {
             handleLoadPackage(lastLoadPackageParam);
+        }
+    }
+
+    private static boolean hasInstalledFor(String packageName) {
+        synchronized (LOCK) {
+            return handledPackages.contains(packageName);
         }
     }
 
@@ -71,21 +89,26 @@ final class PersonalizationDelegate {
 
     static void clearReferenceSnapshot() {
         try {
-            WeTypeSettings.INSTANCE.initXposed();
+            Object instance = Class.forName(WETYPE_SETTINGS_CLASS).getField("INSTANCE").get(null);
+            instance.getClass().getMethod("initXposed").invoke(instance);
         } catch (Throwable throwable) {
             HookEntry.diag("personalization clear source snapshot failed", throwable);
         }
     }
 
-    private static IXposedHookLoadPackage ensureHookInitialized() {
+    private static Object ensureHookInitialized() {
         synchronized (LOCK) {
             if (hook != null) {
                 return hook;
             }
-            MainHook directHook = new MainHook();
+            Object directHook = newInstance(MAIN_HOOK_CLASS);
             if (!zygoteCalled && startupParam != null) {
                 zygoteCalled = true;
-                directHook.initZygote(startupParam);
+                try {
+                    invokeSingleArg(directHook, "initZygote", startupParam);
+                } catch (Exception exception) {
+                    throw new IllegalStateException("Unable to invoke MainHook.initZygote", exception);
+                }
                 HookEntry.diag("personalization initZygote invoked with module apk");
             }
             hook = directHook;
@@ -101,19 +124,74 @@ final class PersonalizationDelegate {
 
     private static void logSettingsSnapshot(String stage, String packageName) {
         try {
-            XSharedPreferences prefs = new XSharedPreferences(packageName, ActionConfig.PERSONALIZATION_PREFS_NAME);
-            prefs.reload();
+            Object prefs = Class.forName(X_SHARED_PREFERENCES_CLASS)
+                    .getConstructor(String.class, String.class)
+                    .newInstance(packageName, ActionConfig.PERSONALIZATION_PREFS_NAME);
+            prefs.getClass().getMethod("reload").invoke(prefs);
             HookEntry.diag("personalization prefs " + stage
                     + " package=" + packageName
-                    + " appearance_enabled=" + prefs.getBoolean("appearance_enabled", false)
-                    + " light_color=" + prefs.getInt("light_color", Integer.MIN_VALUE)
-                    + " dark_color=" + prefs.getInt("dark_color", Integer.MIN_VALUE)
-                    + " corner_radius=" + prefs.getInt("corner_radius", Integer.MIN_VALUE)
-                    + " key_corner_radius=" + prefs.getInt("key_corner_radius", Integer.MIN_VALUE)
-                    + " panel_hide_enabled=" + prefs.getBoolean("panel_hide_enabled", true)
-                    + " logo_enabled=" + prefs.getBoolean("logo_enabled", true));
+                    + " appearance_enabled=" + getBoolean(prefs, "appearance_enabled", false)
+                    + " light_color=" + getInt(prefs, "light_color", Integer.MIN_VALUE)
+                    + " dark_color=" + getInt(prefs, "dark_color", Integer.MIN_VALUE)
+                    + " corner_radius=" + getInt(prefs, "corner_radius", Integer.MIN_VALUE)
+                    + " key_corner_radius=" + getInt(prefs, "key_corner_radius", Integer.MIN_VALUE)
+                    + " panel_hide_enabled=" + getBoolean(prefs, "panel_hide_enabled", true)
+                    + " logo_enabled=" + getBoolean(prefs, "logo_enabled", true));
         } catch (Throwable throwable) {
             HookEntry.diag("personalization prefs " + stage + " read failed package=" + packageName, throwable);
         }
+    }
+
+    private static Object newInstance(String className) {
+        try {
+            return Class.forName(className).getConstructor().newInstance();
+        } catch (Throwable throwable) {
+            throw new IllegalStateException("Unable to create " + className, throwable);
+        }
+    }
+
+    private static void invokeSingleArg(Object receiver, String methodName, Object arg) throws Exception {
+        Method fallback = null;
+        for (Method method : receiver.getClass().getMethods()) {
+            if (!methodName.equals(method.getName()) || method.getParameterTypes().length != 1) {
+                continue;
+            }
+            if (arg == null || method.getParameterTypes()[0].isAssignableFrom(arg.getClass())) {
+                method.invoke(receiver, arg);
+                return;
+            }
+            fallback = method;
+        }
+        if (fallback != null) {
+            fallback.invoke(receiver, arg);
+            return;
+        }
+        throw new NoSuchMethodException(receiver.getClass().getName() + "." + methodName);
+    }
+
+    private static String readField(Object receiver, String fieldName) {
+        if (receiver == null) {
+            return null;
+        }
+        try {
+            Object value = receiver.getClass().getField(fieldName).get(receiver);
+            return value == null ? null : String.valueOf(value);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean getBoolean(Object prefs, String key, boolean defaultValue) throws Exception {
+        Object value = prefs.getClass()
+                .getMethod("getBoolean", String.class, boolean.class)
+                .invoke(prefs, key, defaultValue);
+        return value instanceof Boolean ? (Boolean) value : defaultValue;
+    }
+
+    private static int getInt(Object prefs, String key, int defaultValue) throws Exception {
+        Object value = prefs.getClass()
+                .getMethod("getInt", String.class, int.class)
+                .invoke(prefs, key, defaultValue);
+        return value instanceof Integer ? (Integer) value : defaultValue;
     }
 }

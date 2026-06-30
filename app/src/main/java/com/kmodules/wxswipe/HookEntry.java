@@ -83,6 +83,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return;
         }
         log("loaded " + lpparam.packageName);
+        PersonalizationDelegate.handleLoadPackage(lpparam);
         ClassCatalog catalog = ClassCatalog.from(
                 lpparam.appInfo == null ? null : lpparam.appInfo.sourceDir,
                 lpparam.appInfo == null ? null : lpparam.appInfo.splitSourceDirs,
@@ -258,7 +259,6 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleExactQwertyMove(Object keyboard, Object key, MotionEvent event) {
-        pollConfigVersion();
         if (event == null || event.getActionMasked() != MotionEvent.ACTION_MOVE) {
             return false;
         }
@@ -280,7 +280,6 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleDynamicT9LikeMove(Object keyboard, Object t9Arg) {
-        pollConfigVersion();
         MotionEvent event = getT9LikeMotionEvent(t9Arg);
         if (event == null) {
             return false;
@@ -1148,9 +1147,13 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                     if (exactHookInstalled || !isKeyboardView(view)) {
                         return;
                     }
-                    pollConfigVersion();
                     MotionEvent event = (MotionEvent) param.args[0];
                     int action = event.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN
+                            || action == MotionEvent.ACTION_UP
+                            || action == MotionEvent.ACTION_POINTER_UP) {
+                        pollConfigVersion();
+                    }
                     if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
                         int pointerId = event.getPointerId(event.getActionIndex());
                         if (handleActionUpBeforeOriginal(view, event, pointerId)) {
@@ -1448,6 +1451,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static void pollConfigVersion() {
         if (ActionConfig.pollConfigVersionForHook()) {
             InputMethodService service = imeService;
+            if (PersonalizationDelegate.shouldRunReferenceHook()) {
+                PersonalizationDelegate.reloadSettings();
+            } else {
+                PersonalizationDelegate.clearReferenceSnapshot();
+            }
             if (service != null) {
                 invalidateImeWindow(service);
                 sendActivationHeartbeat(service, "config version polled");
