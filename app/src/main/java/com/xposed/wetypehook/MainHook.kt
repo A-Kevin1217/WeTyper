@@ -469,8 +469,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             clazz.getMethod("isXiaoAiEnable").hookReturnConstant(false)
         }.onFailure {
             installedHookTokens.remove(token)
-            Log.i("Failed:Hook method isXiaoAiEnable")
-            Log.i(it)
+            logOptionalHookFailure("isXiaoAiEnable", clazz.name, it)
         }
     }
 
@@ -565,9 +564,17 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 .hookReturnConstant(null)
         }.onFailure {
             installedHookTokens.remove(token)
-            Log.i("Failed:Hook method deleteNotSupportIme")
-            Log.i(it)
+            logOptionalHookFailure("deleteNotSupportIme", className, it)
         }
+    }
+
+    private fun logOptionalHookFailure(hookName: String, ownerName: String, throwable: Throwable) {
+        if (throwable is ClassNotFoundException || throwable is NoSuchMethodException) {
+            Log.i("Skip: optional hook $hookName unavailable in $ownerName: ${throwable.message}")
+            return
+        }
+        Log.i("Failed:Hook method $hookName")
+        Log.i(throwable)
     }
 
     private fun startPermissionHook() {
