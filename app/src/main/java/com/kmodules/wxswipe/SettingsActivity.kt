@@ -252,6 +252,9 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
         }
+        if (migrateActionDefaults(prefs, editor)) {
+            changed = true
+        }
         if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_ENABLED)) {
             editor.putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)
             changed = true
@@ -360,6 +363,30 @@ class SettingsActivity : ComponentActivity() {
             changed = true
         }
         if (changed) editor.commit()
+    }
+
+    private fun migrateActionDefaults(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
+        val versionKey = "swipe_action_defaults_version"
+        val currentVersion = prefs.getInt(versionKey, 0)
+        if (currentVersion >= 1) return false
+        var changed = false
+
+        fun updateOldDefaultAction(keyId: String, oldAction: String, newAction: String) {
+            if (prefs.getString(keyId, null) == oldAction) {
+                editor.putString(keyId, newAction)
+                changed = true
+            }
+        }
+
+        updateOldDefaultAction("S2_key_c", "copyall", ActionConfig.defaultAction("S2_key_c"))
+        updateOldDefaultAction("S2_key_x", "cutall", ActionConfig.defaultAction("S2_key_x"))
+        updateOldDefaultAction("S1_key_4", "copyall", ActionConfig.defaultAction("S1_key_4"))
+        updateOldDefaultAction("S1_key_5", "cutall", ActionConfig.defaultAction("S1_key_5"))
+        editor.putInt(versionKey, 1)
+        if (changed) {
+            editor.putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
+        }
+        return true
     }
 
     private fun migrateAppearanceDefaults(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
@@ -955,6 +982,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var showWallpaperUrlDialog by remember { mutableStateOf(false) }
     var wallpaperUrlInput by remember { mutableStateOf("") }
     var wallpaperUrlTarget by remember { mutableStateOf(WallpaperTarget.MAIN) }
+    var updatePrompt by remember { mutableStateOf<UpdateController.CheckResult?>(null) }
     var windowAppearanceExpanded by remember { mutableStateOf(false) }
     var backgroundAppearanceExpanded by remember { mutableStateOf(false) }
     var candidateAppearanceExpanded by remember { mutableStateOf(false) }
@@ -972,6 +1000,19 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         promptActivation()
         Toast.makeText(context, "请先激活后再修改设置", Toast.LENGTH_SHORT).show()
         return false
+    }
+
+    fun openUpdateUrl(updateInfo: UpdateController.UpdateInfo) {
+        val url = updateInfo.downloadUrl.trim()
+        if (url.isBlank()) {
+            Toast.makeText(context, "更新链接为空", Toast.LENGTH_SHORT).show()
+            return
+        }
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, "无法打开更新链接", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun bump(editor: SharedPreferences.Editor): SharedPreferences.Editor {
@@ -1404,6 +1445,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        when (val result = UpdateController.checkForUpdate(context)) {
+            is UpdateController.CheckResult.ForceUpdate,
+            is UpdateController.CheckResult.OptionalUpdate -> updatePrompt = result
+            else -> Unit
+        }
+    }
+
     if (showLogoUrlDialog) {
         AlertDialog(
             onDismissRequest = { showLogoUrlDialog = false },
@@ -1452,6 +1501,29 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             dismissButton = { TextButton("取消", colors) { showWallpaperUrlDialog = false } },
             containerColor = colors.surface,
             shape = RoundedCornerShape(32.dp)
+        )
+    }
+
+    updatePrompt?.let { prompt ->
+        val forceUpdate = prompt is UpdateController.CheckResult.ForceUpdate
+        val updateInfo = when (prompt) {
+            is UpdateController.CheckResult.ForceUpdate -> prompt.updateInfo
+            is UpdateController.CheckResult.OptionalUpdate -> prompt.updateInfo
+            else -> return@let
+        }
+        UpdateDialog(
+            colors = colors,
+            forceUpdate = forceUpdate,
+            currentVersionName = UpdateController.currentVersionName(context),
+            currentVersionCode = UpdateController.currentVersionCode(context),
+            updateInfo = updateInfo,
+            onDismiss = {
+                if (!forceUpdate) updatePrompt = null
+            },
+            onUpdate = {
+                openUpdateUrl(updateInfo)
+                if (!forceUpdate) updatePrompt = null
+            }
         )
     }
 
@@ -1765,10 +1837,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     saveSettings(false)
                                 }
                                 M3Divider(colors)
-                                StepperRow("按下强度", "当前 ${hapticDownStrength}/255", hapticDownStrength, 1, 255, colors) {
+                                SliderRow("按下强度", "当前 ${hapticDownStrength}/255", hapticDownStrength, 1, 255, colors, onValueChange = {
                                     hapticDownStrength = it
+                                }, onDragEnd = {
                                     saveSettings(false)
-                                }
+                                })
                             }
                             M3Divider(colors)
                             HapticModeRow("抬起震动", hapticUpMode, colors) {
@@ -2456,6 +2529,79 @@ private fun ActivationDialog(
         },
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton(if (loading) "验证中..." else "激活", colors, onActivate) },
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(32.dp)
+    )
+}
+
+@Composable
+private fun UpdateDialog(
+    colors: M3Palette,
+    forceUpdate: Boolean,
+    currentVersionName: String,
+    currentVersionCode: Long,
+    updateInfo: UpdateController.UpdateInfo,
+    onDismiss: () -> Unit,
+    onUpdate: () -> Unit
+) {
+    val latestLabel = updateInfo.latestVersionName.ifBlank {
+        updateInfo.latestVersionCode.takeIf { it > 0 }?.toString().orEmpty()
+    }
+    val currentLabel = currentVersionName.ifBlank { currentVersionCode.toString() }
+    AlertDialog(
+        onDismissRequest = {
+            if (!forceUpdate) onDismiss()
+        },
+        title = {
+            M3Text(
+                text = if (forceUpdate) "需要更新" else "发现新版本",
+                color = colors.onSurface,
+                sizeSp = 20,
+                weight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                M3Text(
+                    text = "当前版本：$currentLabel",
+                    color = colors.onSurfaceVariant,
+                    sizeSp = 13
+                )
+                if (latestLabel.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    M3Text(
+                        text = "最新版本：$latestLabel",
+                        color = colors.onSurface,
+                        sizeSp = 14,
+                        weight = FontWeight.Medium
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                M3Text(
+                    text = updateInfo.message.ifBlank {
+                        if (forceUpdate) "当前版本已不再支持，请更新后继续使用。" else "新版本已可用。"
+                    },
+                    color = if (forceUpdate) colors.error else colors.onSurfaceVariant,
+                    sizeSp = 13,
+                    maxLines = 4
+                )
+                if (updateInfo.changelog.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    M3Text(
+                        text = updateInfo.changelog,
+                        color = colors.onSurfaceVariant,
+                        sizeSp = 13,
+                        maxLines = 10
+                    )
+                }
+            }
+        },
+        dismissButton = if (forceUpdate) null else {
+            { TextButton("稍后", colors, onDismiss) }
+        },
+        confirmButton = {
+            FilledButton("立即更新", colors, onUpdate)
+        },
         containerColor = colors.surface,
         shape = RoundedCornerShape(32.dp)
     )

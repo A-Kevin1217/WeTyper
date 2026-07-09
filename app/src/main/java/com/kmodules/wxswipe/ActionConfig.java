@@ -245,9 +245,9 @@ final class ActionConfig {
     static final String[][] ACTIONS = {
             {"none", "无"},
             {"copy", "复制"},
-            {"copyall", "复制"},
+            {"copyall", "全复制"},
             {"cut", "剪切"},
-            {"cutall", "剪切"},
+            {"cutall", "全剪切"},
             {"paste", "粘贴"},
             {"selectbefore", "选前"},
             {"selectafter", "选后"},
@@ -382,11 +382,11 @@ final class ActionConfig {
     private static final Map<String, String> DEFAULTS = new LinkedHashMap<>();
 
     static {
-        DEFAULTS.put("S2_key_c", "copyall");
-        DEFAULTS.put("S2_key_x", "cutall");
+        DEFAULTS.put("S2_key_c", "copy");
+        DEFAULTS.put("S2_key_x", "cut");
         DEFAULTS.put("S2_key_v", "paste");
-        DEFAULTS.put("S1_key_4", "copyall");
-        DEFAULTS.put("S1_key_5", "cutall");
+        DEFAULTS.put("S1_key_4", "copy");
+        DEFAULTS.put("S1_key_5", "cut");
         DEFAULTS.put("S1_key_6", "paste");
     }
 

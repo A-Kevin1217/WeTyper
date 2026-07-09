@@ -13,12 +13,18 @@ object UpdateController {
     suspend fun checkForUpdate(context: Context): CheckResult = withContext(Dispatchers.IO) {
         runCatching {
             val updateInfo = fetchUpdateInfo()
+            val currentVersionCode = currentVersionCode(context)
             if (!updateInfo.enabled) {
                 CheckResult.UpToDate
-            } else if (currentVersionCode(context) < updateInfo.minSupportedVersionCode.toLong()) {
+            } else if (currentVersionCode < updateInfo.minSupportedVersionCode.toLong()) {
+                CheckResult.ForceUpdate(updateInfo)
+            } else if (updateInfo.forceUpdate &&
+                updateInfo.latestVersionCode > 0 &&
+                currentVersionCode < updateInfo.latestVersionCode.toLong()
+            ) {
                 CheckResult.ForceUpdate(updateInfo)
             } else if (updateInfo.latestVersionCode > 0 &&
-                currentVersionCode(context) < updateInfo.latestVersionCode.toLong()
+                currentVersionCode < updateInfo.latestVersionCode.toLong()
             ) {
                 CheckResult.OptionalUpdate(updateInfo)
             } else {
@@ -52,6 +58,16 @@ object UpdateController {
         }
         return UpdateInfo(
             enabled = json.optBoolean("enabled", true),
+            forceUpdate = json.optBoolean(
+                "forceUpdate",
+                json.optBoolean(
+                    "force",
+                    json.optBoolean(
+                        "mandatory",
+                        json.optBoolean("required", false)
+                    )
+                )
+            ),
             minSupportedVersionCode = json.optInt(
                 "minSupportedVersionCode",
                 json.optInt("minVersionCode", 0)
@@ -78,6 +94,7 @@ object UpdateController {
 
     data class UpdateInfo(
         val enabled: Boolean,
+        val forceUpdate: Boolean,
         val minSupportedVersionCode: Int,
         val latestVersionCode: Int,
         val latestVersionName: String,
