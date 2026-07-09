@@ -5,12 +5,26 @@ import android.content.res.AssetManager
 import android.content.res.ColorStateList
 import android.content.res.Resources
 import android.content.res.TypedArray
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.util.TypedValue
+import android.util.Xml
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -21,6 +35,7 @@ import com.xposed.wetypehook.xposed.findMethod
 import com.xposed.wetypehook.xposed.getObjectAs
 import com.xposed.wetypehook.xposed.hookAfter
 import com.xposed.wetypehook.xposed.hookBefore
+import com.xposed.wetypehook.xposed.hookReplace
 import com.xposed.wetypehook.xposed.hookReturnConstant
 import com.xposed.wetypehook.xposed.invokeMethodAs
 import com.xposed.wetypehook.xposed.loadClassOrNull
@@ -30,22 +45,36 @@ import com.xposed.wetypehook.wetype.settings.WeTypeAppearanceColorGroups
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_KEY_BORDER_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_FUNCTION_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_BORDER_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_COLOR_GROUP_ID
+import java.io.File
+import java.io.FileOutputStream
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
+import de.robv.android.xposed.XposedBridge
 
 internal object WeTypeResourceHooks {
     private const val WETYPE_RESOURCE_PACKAGE = "com.tencent.wetype"
     private const val WETYPE_DRAWABLE_R_CLASS = "com.tencent.wetype.plugin.hld.r"
+    private const val WETYPE_COLOR_R_CLASS = "com.tencent.wetype.plugin.hld.p"
     private const val WETYPE_ATTR_R_CLASS = "com.tencent.wetype.plugin.hld.o"
     private const val WETYPE_ID_R_CLASS = "com.tencent.wetype.plugin.hld.s"
     private const val KEY_DATA_CLASS =
         "com.tencent.wetype.plugin.hld.keyboard.selfdraw.bean.KeyData"
+    private const val WETYPE_KEYBOARD_SELFDRAW_PREFIX =
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw."
+    private const val WETYPE_FLOAT_KEY_POPUP_CLASS = "com.tencent.wetype.plugin.hld.floatview.f"
+    private const val WETYPE_SYMBOL_SELECTOR_FLOAT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.floatview.q"
+    private const val WETYPE_RESOURCE_DIAG_TAG = "WeTyperDiag"
     // KeyData.bgCorner renders ~10dp smaller than its numeric value; offset the stored dp radius.
     private const val KEY_CORNER_BGCORNER_OFFSET = 10
-
-    // Faint hairline alpha applied to the host key border color (mirrors the legacy flat look).
-    private const val KEY_BORDER_ALPHA = 0x20
+    private const val KEY_NEAR_TRANSPARENT_ALPHA = 1
 
     // Background opacity fraction applied to the synthesized logo drawable. Dark logo variants use a
     // much lighter background so the white backing circle stays subtle against dark keyboards.
@@ -57,14 +86,18 @@ internal object WeTypeResourceHooks {
         "com.tencent.wetype.plugin.hld.candidate.b\$a"
     private const val CANDIDATE_ITEM_ROOT_CLASS =
         "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView\$f"
+    private const val CANDIDATE_MODEL_CLASS =
+        "com.tencent.wetype.plugin.hld.candidate.b"
     private const val CANDIDATE_PINYIN_CONTAINER_ACCESSOR_CLASS =
         "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView\$d2"
     private val SETTING_OPAQUE_BACKGROUND_VIEW_CLASSES = listOf(
-        "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView",
-        "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingCustomToolbarView"
+        "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView"
     )
 
     private val typedArrayAttributeCache = Collections.synchronizedMap(
+        WeakHashMap<TypedArray, IntArray>()
+    )
+    private val keyTypedArrayAttributeCache = Collections.synchronizedMap(
         WeakHashMap<TypedArray, IntArray>()
     )
     private val resourcePackageCache = Collections.synchronizedMap(
@@ -73,15 +106,54 @@ internal object WeTypeResourceHooks {
     private val candidatePinyinMarginListeners = Collections.synchronizedMap(
         WeakHashMap<View, View.OnLayoutChangeListener>()
     )
+    private val candidatePinyinBaseTopPaddingPx = Collections.synchronizedMap(
+        WeakHashMap<View, Int>()
+    )
+    private val candidatePinyinBaseBottomPaddingPx = Collections.synchronizedMap(
+        WeakHashMap<View, Int>()
+    )
+    @Volatile
+    private var candidateBackgroundCornerCacheDp: Float = Float.NaN
+    @Volatile
+    private var candidateBackgroundCornerCachePx: Float = 0f
     private val candidateItemRootBaseLeftPaddingPx = Collections.synchronizedMap(
         WeakHashMap<Any, Int>()
     )
+    private val customLogoSetDepth = object : ThreadLocal<Boolean>() {
+        override fun initialValue(): Boolean = false
+    }
+    private val customLogoTintDepth = object : ThreadLocal<Boolean>() {
+        override fun initialValue(): Boolean = false
+    }
+    @Volatile
+    private var toolbarLogoViewId: Int? = null
+    private val firstCandidateTextDrawDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
+    private val candidateTextDrawDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
+    private val candidateTextDrawContext = object : ThreadLocal<Context?>() {
+        override fun initialValue(): Context? = null
+    }
+    @Volatile
+    private var firstCandidateTypefaceHookInstalled = false
+    @Volatile
+    private var candidateTextColorHookInstalled = false
+    @Volatile
+    private var transparentKeyDrawHookInstalled = false
     private val appearanceColorParamsLock = Any()
     private val hsvScratchThreadLocal = object : ThreadLocal<FloatArray>() {
         override fun initialValue(): FloatArray = FloatArray(3)
     }
     private val fontReplacementGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
+    }
+    private val candidateBackgroundDrawDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
+    private val candidateBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
     private val replacementFontBuilders = Collections.synchronizedMap(
         WeakHashMap<Typeface.Builder, Boolean>()
@@ -101,10 +173,123 @@ internal object WeTypeResourceHooks {
         val deltaValue: Float = 0f
     )
 
+    private class IntrinsicLogoDrawable(
+        private val source: Drawable,
+        private val fallbackSizePx: Int
+    ) : Drawable() {
+        init {
+            source.callback = object : Callback {
+                override fun invalidateDrawable(who: Drawable) {
+                    invalidateSelf()
+                }
+
+                override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+                    scheduleSelf(what, `when`)
+                }
+
+                override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+                    unscheduleSelf(what)
+                }
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (source.bounds != bounds) {
+                source.bounds = bounds
+            }
+            source.draw(canvas)
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            source.bounds = bounds
+        }
+
+        override fun setAlpha(alpha: Int) {
+            source.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            source.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+        override fun getIntrinsicWidth(): Int =
+            source.intrinsicWidth.takeIf { it > 0 } ?: fallbackSizePx
+
+        override fun getIntrinsicHeight(): Int =
+            source.intrinsicHeight.takeIf { it > 0 } ?: fallbackSizePx
+    }
+
+    private class CustomToolbarLogoDrawable(
+        private val source: Drawable,
+        val identity: String,
+        private val fallbackSizePx: Int
+    ) : Drawable() {
+        init {
+            source.callback = object : Callback {
+                override fun invalidateDrawable(who: Drawable) {
+                    invalidateSelf()
+                }
+
+                override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+                    scheduleSelf(what, `when`)
+                }
+
+                override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+                    unscheduleSelf(what)
+                }
+            }
+            startAnimation()
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (source.bounds != bounds) {
+                source.bounds = bounds
+            }
+            source.draw(canvas)
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            source.bounds = bounds
+        }
+
+        override fun setAlpha(alpha: Int) {
+            source.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            source.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+        override fun getIntrinsicWidth(): Int =
+            source.intrinsicWidth.takeIf { it > 0 } ?: fallbackSizePx
+
+        override fun getIntrinsicHeight(): Int =
+            source.intrinsicHeight.takeIf { it > 0 } ?: fallbackSizePx
+
+        fun startAnimation() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                source is android.graphics.drawable.AnimatedImageDrawable
+            ) {
+                source.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+            }
+            (source as? Animatable)?.start()
+        }
+    }
+
     fun hookFont(
         fontAsset: String,
         moduleFontAsset: String,
-        getReplacementTypeface: () -> Typeface
+        getReplacementTypeface: () -> Typeface?
     ) {
         runCatching {
             Typeface::class.java.getDeclaredMethod(
@@ -119,7 +304,8 @@ internal object WeTypeResourceHooks {
                 }
                 fontReplacementGuard.set(true)
                 try {
-                    param.result = getReplacementTypeface()
+                    val replacement = getReplacementTypeface() ?: return@hookBefore
+                    param.result = replacement
                 } finally {
                     fontReplacementGuard.set(false)
                 }
@@ -146,12 +332,14 @@ internal object WeTypeResourceHooks {
                         if (replacementFontBuilders[builder] != true) return@hookBefore
                         fontReplacementGuard.set(true)
                         try {
-                            param.result = getReplacementTypeface()
+                            val replacement = getReplacementTypeface() ?: return@hookBefore
+                            param.result = replacement
                         } finally {
                             fontReplacementGuard.set(false)
                         }
                     }
             }
+            hookFirstCandidateTextTypeface(getReplacementTypeface)
             Log.i("Success: Hook WeType font replacement")
         }.onFailure {
             Log.i("Failed: Hook WeType font replacement")
@@ -159,14 +347,107 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun hookFirstCandidateTextTypeface(getReplacementTypeface: () -> Typeface?) {
+        if (firstCandidateTypefaceHookInstalled) return
+        firstCandidateTypefaceHookInstalled = true
+        runCatching {
+            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
+                ?: error("Failed to load candidate self view")
+            var guardCount = 0
+            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.returnType == Void.TYPE &&
+                        method.parameterTypes.size == 3 &&
+                        method.parameterTypes[0] == Context::class.java &&
+                        method.parameterTypes[1] == android.graphics.Canvas::class.java &&
+                        method.parameterTypes[2] == android.graphics.Rect::class.java &&
+                        (method.name == "P" || method.name == "J" || method.name == "c")
+                }
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore { param ->
+                        if (!isFirstCandidateSelfDrawItem(param.thisObject)) return@hookBefore
+                        firstCandidateTextDrawDepth.set((firstCandidateTextDrawDepth.get() ?: 0) + 1)
+                    }
+                    method.hookAfter {
+                        val currentDepth = firstCandidateTextDrawDepth.get() ?: return@hookAfter
+                        val depth = (currentDepth - 1).coerceAtLeast(0)
+                        if (depth == 0) {
+                            firstCandidateTextDrawDepth.remove()
+                        } else {
+                            firstCandidateTextDrawDepth.set(depth)
+                        }
+                    }
+                    guardCount++
+                }
+            if (guardCount <= 0) error("Failed to find first candidate text draw methods")
+
+            Canvas::class.java.declaredMethods
+                .filter(::isCanvasTextDrawMethod)
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore { param ->
+                        if ((firstCandidateTextDrawDepth.get() ?: 0) <= 0) return@hookBefore
+                        val paint = findPaintArg(param.args) ?: return@hookBefore
+                        val replacement = getReplacementTypeface() ?: return@hookBefore
+                        if (paint.typeface === replacement) return@hookBefore
+                        param.setObjectExtra("wetyper_original_first_candidate_typeface_has", true)
+                        param.setObjectExtra("wetyper_original_first_candidate_typeface", paint.typeface)
+                        paint.typeface = replacement
+                    }
+                    method.hookAfter { param ->
+                        if ((firstCandidateTextDrawDepth.get() ?: 0) <= 0) return@hookAfter
+                        val paint = findPaintArg(param.args) ?: return@hookAfter
+                        if (param.getObjectExtra("wetyper_original_first_candidate_typeface_has") == true) {
+                            paint.typeface = param.getObjectExtra("wetyper_original_first_candidate_typeface") as? Typeface
+                        }
+                    }
+                }
+            Log.i("Success: Hook first candidate text typeface guard count=$guardCount")
+        }.onFailure {
+            firstCandidateTypefaceHookInstalled = false
+            Log.i("Failed: Hook first candidate text typeface")
+            Log.i(it)
+        }
+    }
+
+    private fun isCanvasTextDrawMethod(method: java.lang.reflect.Method): Boolean {
+        val name = method.name
+        if (name != "drawText" && name != "drawTextRun") return false
+        val params = method.parameterTypes
+        return params.isNotEmpty() && params.last() == Paint::class.java
+    }
+
+    private fun findPaintArg(args: Array<Any?>?): Paint? {
+        args ?: return null
+        for (index in args.indices.reversed()) {
+            val value = args[index]
+            if (value is Paint) return value
+        }
+        return null
+    }
+
     private fun shouldReplaceWeTypeFont(
         requestedAsset: String,
         fontAsset: String,
         moduleFontAsset: String
     ): Boolean {
-        return requestedAsset == fontAsset ||
+        if (requestedAsset == fontAsset ||
             requestedAsset == moduleFontAsset ||
             requestedAsset.endsWith("/$moduleFontAsset")
+        ) {
+            return true
+        }
+        val normalized = requestedAsset.trimStart('/')
+        val lower = normalized.lowercase()
+        val isHostFont = lower.startsWith("fonts/") &&
+            (lower.endsWith(".ttf") || lower.endsWith(".otf"))
+        if (!isHostFont) return false
+        // The 123/function-key labels in current WeType builds are loaded from DIN/other font
+        // assets instead of WE-Regular. Only broaden replacement when the user explicitly
+        // requests system/custom fonts; otherwise keep all original host font assets untouched.
+        return WeTypeSettings.isSystemFontEnabledXposed() || WeTypeSettings.isCustomFontEnabledXposed()
     }
 
 
@@ -483,10 +764,20 @@ internal object WeTypeResourceHooks {
                     // special keys such as backspace/"123"/symbols -> "grey"). These are what the
                     // keyboard JSON references via @attr/?attr and are resolved through
                     // Resources.Theme.resolveAttribute.
-                    "ime_color_btn_white_bg" to KeyAttrRole.Fill,
-                    "ime_color_btn_grey_bg" to KeyAttrRole.Fill,
+                    "ime_color_btn_white_bg" to KeyAttrRole.NormalFill,
+                    "ime_color_btn_grey_bg" to KeyAttrRole.FunctionFill,
+                    "ime_color_btn_green_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_brand_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_theme_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_enter_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_send_bg" to KeyAttrRole.SendFill,
                     "ime_color_btn_white_shadow" to KeyAttrRole.Shadow,
                     "ime_color_btn_grey_shadow" to KeyAttrRole.Shadow,
+                    "ime_color_btn_green_shadow" to KeyAttrRole.Shadow,
+                    "ime_color_btn_brand_shadow" to KeyAttrRole.Shadow,
+                    "ime_color_btn_theme_shadow" to KeyAttrRole.Shadow,
+                    "ime_color_btn_enter_shadow" to KeyAttrRole.Shadow,
+                    "ime_color_btn_send_shadow" to KeyAttrRole.Shadow,
                     // Dark-mode key shadow: the layout color arrays use this shared black-50%
                     // attribute as their dark slot for both white and grey keys. It is referenced
                     // exclusively by key shadowColor entries (verified: no code/other-resource use),
@@ -494,21 +785,46 @@ internal object WeTypeResourceHooks {
                     "UN_BW_0_Alpha_0_5" to KeyAttrRole.Shadow,
                     "ime_color_btn_white_border" to KeyAttrRole.Border,
                     "ime_color_btn_grey_border" to KeyAttrRole.Border,
+                    "ime_color_btn_green_border" to KeyAttrRole.Border,
+                    "ime_color_btn_brand_border" to KeyAttrRole.Border,
+                    "ime_color_btn_theme_border" to KeyAttrRole.Border,
+                    "ime_color_btn_enter_border" to KeyAttrRole.Border,
+                    "ime_color_btn_send_border" to KeyAttrRole.Border,
                     // Programmatically-styled keys (e.g. caps lock / enter / separator) that read the
                     // key colors directly instead of from the layout JSON.
-                    "ime_key_white_color" to KeyAttrRole.Fill,
-                    "ime_key_grey_color" to KeyAttrRole.Fill,
+                    "ime_key_white_color" to KeyAttrRole.NormalFill,
+                    "ime_key_grey_color" to KeyAttrRole.FunctionFill,
+                    "ime_key_green_color" to KeyAttrRole.SendFill,
+                    "ime_key_brand_color" to KeyAttrRole.SendFill,
+                    "ime_key_theme_color" to KeyAttrRole.SendFill,
+                    "ime_key_enter_color" to KeyAttrRole.SendFill,
+                    "ime_key_send_color" to KeyAttrRole.SendFill,
                     "ime_key_white_shadow_color" to KeyAttrRole.Shadow,
                     "ime_key_grey_shadow_color" to KeyAttrRole.Shadow,
+                    "ime_key_green_shadow_color" to KeyAttrRole.Shadow,
+                    "ime_key_brand_shadow_color" to KeyAttrRole.Shadow,
+                    "ime_key_theme_shadow_color" to KeyAttrRole.Shadow,
+                    "ime_key_enter_shadow_color" to KeyAttrRole.Shadow,
+                    "ime_key_send_shadow_color" to KeyAttrRole.Shadow,
                     "ime_key_white_border_color" to KeyAttrRole.Border,
-                    "ime_key_grey_border_color" to KeyAttrRole.Border
+                    "ime_key_grey_border_color" to KeyAttrRole.Border,
+                    "ime_key_green_border_color" to KeyAttrRole.Border,
+                    "ime_key_brand_border_color" to KeyAttrRole.Border,
+                    "ime_key_theme_border_color" to KeyAttrRole.Border,
+                    "ime_key_enter_border_color" to KeyAttrRole.Border,
+                    "ime_key_send_border_color" to KeyAttrRole.Border
                 ),
                 WETYPE_ATTR_R_CLASS,
+                WETYPE_COLOR_R_CLASS,
                 WETYPE_ID_R_CLASS
             )
-            check(keyAttrRoles.values.any { it == KeyAttrRole.Fill }) {
+            check(keyAttrRoles.values.any { it == KeyAttrRole.NormalFill || it == KeyAttrRole.FunctionFill }) {
                 "Failed to resolve key background theme attributes"
             }
+
+            hookKeyThemeStyledAttributes(keyAttrRoles)
+            hookKeyColorValueAccess(keyAttrRoles)
+            hookTransparentKeyBackgroundDrawSkip()
 
             Resources.Theme::class.java.getMethod(
                 "resolveAttribute",
@@ -521,12 +837,7 @@ internal object WeTypeResourceHooks {
                 val role = keyAttrRoles[attrResId] ?: return@hookAfter
                 val outValue = param.args[1] as? TypedValue ?: return@hookAfter
                 val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
-                val replacement = when (role) {
-                    KeyAttrRole.Fill -> resolveKeyColor(theme)
-                    KeyAttrRole.Shadow -> Color.TRANSPARENT
-                    // Keep a faint hairline using the host's own border hue at low opacity.
-                    KeyAttrRole.Border -> withForcedAlpha(outValue.data, KEY_BORDER_ALPHA)
-                }
+                val replacement = resolveKeyReplacement(theme.resources, role)
                 applyColorToTypedValue(outValue, replacement)
             }
 
@@ -537,7 +848,231 @@ internal object WeTypeResourceHooks {
         }
     }
 
-    private enum class KeyAttrRole { Fill, Shadow, Border }
+    private enum class KeyAttrRole { NormalFill, FunctionFill, SendFill, Shadow, Border }
+
+    private fun hookTransparentKeyBackgroundDrawSkip() {
+        if (transparentKeyDrawHookInstalled) return
+        transparentKeyDrawHookInstalled = true
+        runCatching {
+            Canvas::class.java.getMethod(
+                "drawRoundRect",
+                RectF::class.java,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Paint::class.java
+            ).hookBefore { param ->
+                val paint = param.args.getOrNull(3) as? Paint ?: return@hookBefore
+                if (!shouldSkipTransparentKeyShapeDraw(paint)) return@hookBefore
+                param.result = null
+            }
+            Canvas::class.java.getMethod(
+                "drawRoundRect",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Paint::class.java
+            ).hookBefore { param ->
+                val paint = param.args.getOrNull(6) as? Paint ?: return@hookBefore
+                if (!shouldSkipTransparentKeyShapeDraw(paint)) return@hookBefore
+                param.result = null
+            }
+            Canvas::class.java.getMethod(
+                "drawRect",
+                Rect::class.java,
+                Paint::class.java
+            ).hookBefore { param ->
+                val paint = param.args.getOrNull(1) as? Paint ?: return@hookBefore
+                if (!shouldSkipTransparentKeyShapeDraw(paint)) return@hookBefore
+                param.result = null
+            }
+            Canvas::class.java.getMethod(
+                "drawRect",
+                RectF::class.java,
+                Paint::class.java
+            ).hookBefore { param ->
+                val paint = param.args.getOrNull(1) as? Paint ?: return@hookBefore
+                if (!shouldSkipTransparentKeyShapeDraw(paint)) return@hookBefore
+                param.result = null
+            }
+            Canvas::class.java.getMethod(
+                "drawRect",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Paint::class.java
+            ).hookBefore { param ->
+                val paint = param.args.getOrNull(4) as? Paint ?: return@hookBefore
+                if (!shouldSkipTransparentKeyShapeDraw(paint)) return@hookBefore
+                param.result = null
+            }
+            Log.i("Success: Hook transparent key background draw skip")
+        }.onFailure {
+            transparentKeyDrawHookInstalled = false
+            Log.i("Failed: Hook transparent key background draw skip")
+            Log.i(it)
+        }
+    }
+
+    private fun shouldSkipTransparentKeyShapeDraw(paint: Paint): Boolean {
+        if (!isKeyboardSelfDrawStack()) return false
+        if (Color.alpha(paint.color) > KEY_NEAR_TRANSPARENT_ALPHA) return false
+        return paint.style == Paint.Style.FILL || paint.style == Paint.Style.FILL_AND_STROKE
+    }
+
+    private fun isKeyboardSelfDrawStack(): Boolean =
+        Thread.currentThread().stackTrace.any { element ->
+            element.className?.startsWith(WETYPE_KEYBOARD_SELFDRAW_PREFIX) == true
+        }
+
+    private fun hookKeyThemeStyledAttributes(keyAttrRoles: Map<Int, KeyAttrRole>) {
+        fun rememberIfNeeded(theme: Resources.Theme?, typedArray: TypedArray?, attrs: IntArray?) {
+            if (theme == null || typedArray == null || attrs == null) return
+            val resources = theme.resources
+            if (attrs.any { attrResId -> attrResId in keyAttrRoles && isWeTypeResource(resources, attrResId) }) {
+                keyTypedArrayAttributeCache[typedArray] = attrs.copyOf()
+            }
+        }
+
+        runCatching {
+            Resources.Theme::class.java.getMethod("obtainStyledAttributes", IntArray::class.java)
+                .hookAfter { param ->
+                    rememberIfNeeded(
+                        param.thisObject as? Resources.Theme,
+                        param.result as? TypedArray,
+                        param.args.getOrNull(0) as? IntArray
+                    )
+                }
+        }
+        runCatching {
+            Resources.Theme::class.java.getMethod(
+                "obtainStyledAttributes",
+                Int::class.javaPrimitiveType,
+                IntArray::class.java
+            ).hookAfter { param ->
+                rememberIfNeeded(
+                    param.thisObject as? Resources.Theme,
+                    param.result as? TypedArray,
+                    param.args.getOrNull(1) as? IntArray
+                )
+            }
+        }
+        runCatching {
+            Resources.Theme::class.java.getMethod(
+                "obtainStyledAttributes",
+                android.util.AttributeSet::class.java,
+                IntArray::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).hookAfter { param ->
+                rememberIfNeeded(
+                    param.thisObject as? Resources.Theme,
+                    param.result as? TypedArray,
+                    param.args.getOrNull(1) as? IntArray
+                )
+            }
+        }
+    }
+
+    private fun hookKeyColorValueAccess(keyAttrRoles: Map<Int, KeyAttrRole>) {
+        fun replacementFor(resources: Resources, resId: Int): Int? {
+            val role = keyAttrRoles[resId] ?: return null
+            if (!isWeTypeResource(resources, resId)) return null
+            return resolveKeyReplacement(resources, role)
+        }
+
+        fun replacementForTypedArray(typedArray: TypedArray, index: Int): Int? {
+            val resourceId = typedArray.getResourceId(index, 0)
+            if (resourceId != 0) {
+                replacementFor(typedArray.resources, resourceId)?.let { return it }
+            }
+            val attrs = keyTypedArrayAttributeCache[typedArray] ?: return null
+            val attrResId = attrs.getOrNull(index) ?: return null
+            val role = keyAttrRoles[attrResId] ?: return null
+            if (!isWeTypeResource(typedArray.resources, attrResId)) return null
+            return resolveKeyReplacement(typedArray.resources, role)
+        }
+
+        Resources::class.java.getMethod("getColor", Int::class.javaPrimitiveType)
+            .hookAfter { param ->
+                val resources = param.thisObject as? Resources ?: return@hookAfter
+                val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
+                replacementFor(resources, resId)?.also { param.result = it }
+            }
+        Resources::class.java.getMethod(
+            "getColor",
+            Int::class.javaPrimitiveType,
+            Resources.Theme::class.java
+        ).hookAfter { param ->
+            val resources = param.thisObject as? Resources ?: return@hookAfter
+            val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
+            replacementFor(resources, resId)?.also { param.result = it }
+        }
+        Resources::class.java.getMethod("getColorStateList", Int::class.javaPrimitiveType)
+            .hookAfter { param ->
+                val resources = param.thisObject as? Resources ?: return@hookAfter
+                val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
+                replacementFor(resources, resId)?.also { param.result = ColorStateList.valueOf(it) }
+            }
+        Resources::class.java.getMethod(
+            "getColorStateList",
+            Int::class.javaPrimitiveType,
+            Resources.Theme::class.java
+        ).hookAfter { param ->
+            val resources = param.thisObject as? Resources ?: return@hookAfter
+            val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
+            replacementFor(resources, resId)?.also { param.result = ColorStateList.valueOf(it) }
+        }
+        Resources::class.java.getMethod(
+            "getValue",
+            Int::class.javaPrimitiveType,
+            TypedValue::class.java,
+            Boolean::class.javaPrimitiveType
+        ).hookAfter { param ->
+            val resources = param.thisObject as? Resources ?: return@hookAfter
+            val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
+            val outValue = param.args.getOrNull(1) as? TypedValue ?: return@hookAfter
+            replacementFor(resources, resId)?.also { applyColorToTypedValue(outValue, it) }
+        }
+        TypedArray::class.java.getMethod(
+            "getColor",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        ).hookAfter { param ->
+            val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
+            val index = param.args.getOrNull(0) as? Int ?: return@hookAfter
+            replacementForTypedArray(typedArray, index)?.also { param.result = it }
+        }
+        TypedArray::class.java.getMethod("getColorStateList", Int::class.javaPrimitiveType)
+            .hookAfter { param ->
+                val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
+                val index = param.args.getOrNull(0) as? Int ?: return@hookAfter
+                replacementForTypedArray(typedArray, index)?.also {
+                    param.result = ColorStateList.valueOf(it)
+                }
+            }
+        TypedArray::class.java.getMethod(
+            "getValue",
+            Int::class.javaPrimitiveType,
+            TypedValue::class.java
+        ).hookAfter { param ->
+            if (param.result != true) return@hookAfter
+            val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
+            val index = param.args.getOrNull(0) as? Int ?: return@hookAfter
+            val outValue = param.args.getOrNull(1) as? TypedValue ?: return@hookAfter
+            replacementForTypedArray(typedArray, index)?.also { applyColorToTypedValue(outValue, it) }
+        }
+        TypedArray::class.java.getMethod("peekValue", Int::class.javaPrimitiveType)
+            .hookAfter { param ->
+                val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
+                val index = param.args.getOrNull(0) as? Int ?: return@hookAfter
+                val outValue = param.result as? TypedValue ?: return@hookAfter
+                replacementForTypedArray(typedArray, index)?.also { applyColorToTypedValue(outValue, it) }
+            }
+    }
 
     /**
      * Overrides the per-key background corner radius. The host reads [KeyData.bgCorner] (a design-unit
@@ -559,6 +1094,120 @@ internal object WeTypeResourceHooks {
             Log.i(it)
         }
     }
+
+    /**
+     * Applies the configured key radius to the pressed-key / long-press popup background.
+     * The rounded lower half that covers the key is drawn from `floatview.f`; keeping this hook
+     * scoped to that class matches the host's single hard-coded corner constant.
+     */
+    fun hookFloatingKeyPopupCorner() {
+        runCatching {
+            GradientDrawable::class.java.getMethod(
+                "setCornerRadius",
+                Float::class.javaPrimitiveType
+            ).hookBefore { param ->
+                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
+                param.args[0] = resolveFloatingKeyPopupBottomCornerPx()
+            }
+            GradientDrawable::class.java.getMethod(
+                "setCornerRadii",
+                FloatArray::class.java
+            ).hookBefore { param ->
+                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
+                val topRadius = resolveSymbolSelectorCornerRadiusPx()
+                val bottomRadius = resolveFloatingKeyPopupBottomCornerPx()
+                param.args[0] = floatArrayOf(
+                    topRadius, topRadius,
+                    topRadius, topRadius,
+                    bottomRadius, bottomRadius,
+                    bottomRadius, bottomRadius
+                )
+            }
+            hookFloatingKeyPopupDimenConfigCorner()
+            hookFloatingKeyPopupCanvasCorner()
+            Log.i("Success: Hook WeType floating key popup background corner")
+        }.onFailure {
+            Log.i("Failed: Hook WeType floating key popup background corner")
+            Log.i(it)
+        }
+    }
+
+    private fun hookFloatingKeyPopupDimenConfigCorner() {
+        runCatching {
+            val configClass = loadClassOrNull(WETYPE_FLOAT_KEY_POPUP_CLASS)
+                ?: error("Failed to load float view dimen config")
+            listOf("i", "j").forEach { methodName ->
+                configClass.getMethod(methodName).hookAfter { param ->
+                    param.result = resolvePopupInnerCornerRadiusPx(param.thisObject)
+                }
+            }
+        }.onFailure {
+            Log.i("Failed: Hook WeType floating key popup dimen corner")
+            Log.i(it)
+        }
+    }
+
+    private fun resolvePopupInnerCornerRadiusPx(config: Any?): Float {
+        val configuredRadius = resolveFloatingKeyPopupBottomCornerPx()
+        val outerRadius = runCatching {
+            config?.invokeMethodAs<Float>("h")
+        }.getOrNull()
+        return outerRadius?.let { configuredRadius.coerceAtMost(it) } ?: configuredRadius
+    }
+
+    private fun hookFloatingKeyPopupCanvasCorner() {
+        runCatching {
+            Canvas::class.java.getMethod(
+                "drawRoundRect",
+                RectF::class.java,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Paint::class.java
+            ).hookBefore { param ->
+                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
+                val radius = resolveFloatingKeyPopupBottomCornerPx()
+                param.args[1] = radius
+                param.args[2] = radius
+            }
+            Canvas::class.java.getMethod(
+                "drawRoundRect",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Paint::class.java
+            ).hookBefore { param ->
+                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
+                val radius = resolveFloatingKeyPopupBottomCornerPx()
+                param.args[4] = radius
+                param.args[5] = radius
+            }
+        }.onFailure {
+            Log.i("Failed: Hook WeType floating key popup canvas corner fallback")
+            Log.i(it)
+        }
+    }
+
+    private fun isFloatKeyPopupBackgroundStack(): Boolean =
+        Thread.currentThread().stackTrace.any { element ->
+            element.className == WETYPE_FLOAT_KEY_POPUP_CLASS
+        }
+
+    private fun resolveSymbolSelectorCornerRadiusPx(): Float =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            (WeTypeSettings.getKeyCornerRadiusXposed() + KEY_CORNER_BGCORNER_OFFSET).toFloat(),
+            Resources.getSystem().displayMetrics
+        )
+
+    private fun resolveFloatingKeyPopupBottomCornerPx(): Float =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            WeTypeSettings.getKeyCornerRadiusXposed().toFloat(),
+            Resources.getSystem().displayMetrics
+        )
 
     fun hookCanvasTextOffset() {
         runCatching {
@@ -597,12 +1246,73 @@ internal object WeTypeResourceHooks {
         }
     }
 
-    private fun resolveKeyColor(theme: Resources.Theme): Int {        val isDarkMode = theme.resources.configuration.uiMode and
+    private fun resolveKeyColor(theme: Resources.Theme, role: KeyAttrRole): Int {
+        return resolveKeyColor(theme.resources, role)
+    }
+
+    private fun resolveKeyColor(resources: Resources, role: KeyAttrRole): Int {
+        val isDarkMode = resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val groupId = if (isDarkMode) DARK_KEY_COLOR_GROUP_ID else LIGHT_KEY_COLOR_GROUP_ID
+        val groupId = when (role) {
+            KeyAttrRole.NormalFill -> if (isDarkMode) DARK_KEY_COLOR_GROUP_ID else LIGHT_KEY_COLOR_GROUP_ID
+            KeyAttrRole.FunctionFill -> if (isDarkMode) DARK_FUNCTION_KEY_COLOR_GROUP_ID else LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
+            KeyAttrRole.SendFill -> if (isDarkMode) DARK_SEND_KEY_COLOR_GROUP_ID else LIGHT_SEND_KEY_COLOR_GROUP_ID
+            KeyAttrRole.Shadow,
+            KeyAttrRole.Border -> if (isDarkMode) DARK_KEY_COLOR_GROUP_ID else LIGHT_KEY_COLOR_GROUP_ID
+        }
         return WeTypeSettings.getAppearanceColorXposed(groupId)
     }
+
+    private fun resolveKeyBorderColor(theme: Resources.Theme): Int {
+        return resolveKeyBorderColor(theme.resources)
+    }
+
+    private fun resolveKeyBorderColor(resources: Resources): Int {
+        val isDarkMode = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val groupId = if (isDarkMode) {
+            DARK_KEY_BORDER_COLOR_GROUP_ID
+        } else {
+            LIGHT_KEY_BORDER_COLOR_GROUP_ID
+        }
+        return WeTypeSettings.getAppearanceColorXposed(groupId)
+    }
+
+    private fun resolveKeyReplacement(resources: Resources, role: KeyAttrRole): Int =
+        normalizeTransparentKeyColorForHost(
+            resources,
+            role,
+            when (role) {
+            KeyAttrRole.NormalFill,
+            KeyAttrRole.FunctionFill,
+            KeyAttrRole.SendFill -> resolveKeyColor(resources, role)
+            KeyAttrRole.Shadow -> Color.TRANSPARENT
+            KeyAttrRole.Border -> resolveKeyBorderColor(resources)
+            }
+        )
+
+    private fun normalizeTransparentKeyColorForHost(
+        resources: Resources,
+        role: KeyAttrRole,
+        color: Int
+    ): Int {
+        if (Color.alpha(color) != 0) return color
+        val rgb = color and 0x00FFFFFF
+        val fallbackRgb = when {
+            rgb != 0 -> rgb
+            role == KeyAttrRole.Shadow -> 0x000000
+            isDarkMode(resources) -> 0x474747
+            else -> 0xFFFFFF
+        }
+        return (KEY_NEAR_TRANSPARENT_ALPHA shl 24) or fallbackRgb
+    }
+
+    private fun isDarkMode(resources: Resources): Boolean =
+        resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     private fun applyColorToTypedValue(outValue: TypedValue, color: Int) {
         outValue.type = if (Color.alpha(color) == 0xFF) {
@@ -617,6 +1327,7 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCandidateSpecialTextColor() {
+        hookCandidateCanvasTextColor()
         runCatching {
             val candidateWithExtraCompanionClass =
                 loadClassOrNull(CANDIDATE_WITH_EXTRA_COMPANION_CLASS)
@@ -627,7 +1338,8 @@ internal object WeTypeResourceHooks {
                     parameterTypes[0] == Int::class.javaPrimitiveType &&
                     returnType == Int::class.javaPrimitiveType
             }.hookAfter { param ->
-                param.result = WeTypeSettings.getAppearanceColorXposed("theme_color")
+                param.result = currentWeTypeCandidateTextColor()
+                    ?: WeTypeSettings.getAppearanceColorXposed("theme_color")
             }
             Log.i("Success: Hook candidate special text color")
         }.onFailure {
@@ -636,7 +1348,135 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun hookCandidateCanvasTextColor() {
+        if (candidateTextColorHookInstalled) return
+        candidateTextColorHookInstalled = true
+        runCatching {
+            hookCandidateTextDrawGuard()
+            Canvas::class.java.declaredMethods
+                .filter(::isCanvasTextDrawMethod)
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore { param ->
+                        val color = currentWeTypeCandidateTextColor() ?: return@hookBefore
+                        val paint = findPaintArg(param.args) ?: return@hookBefore
+                        param.setObjectExtra("wetyper_original_candidate_text_color", paint.color)
+                        paint.color = color
+                    }
+                    method.hookAfter { param ->
+                        val original = param.getObjectExtra("wetyper_original_candidate_text_color") as? Int
+                            ?: return@hookAfter
+                        findPaintArg(param.args)?.color = original
+                    }
+                }
+            Log.i("Success: Hook candidate canvas text color")
+        }.onFailure {
+            candidateTextColorHookInstalled = false
+            Log.i("Failed: Hook candidate canvas text color")
+            Log.i(it)
+        }
+    }
+
+    private fun hookCandidateTextDrawGuard() {
+        val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
+            ?: error("Failed to load candidate self view")
+        var hookCount = 0
+        generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .filter { method ->
+                method.returnType == Void.TYPE &&
+                    method.parameterTypes.size == 3 &&
+                    method.parameterTypes[0] == Context::class.java &&
+                    method.parameterTypes[1] == Canvas::class.java &&
+                    method.parameterTypes[2] == Rect::class.java
+            }
+            .forEach { method ->
+                method.isAccessible = true
+                method.hookBefore { param ->
+                    val context = param.args.getOrNull(0) as? Context
+                    param.setObjectExtra(
+                        "wetyper_previous_candidate_text_context",
+                        candidateTextDrawContext.get()
+                    )
+                    candidateTextDrawContext.set(context)
+                    candidateTextDrawDepth.set((candidateTextDrawDepth.get() ?: 0) + 1)
+                }
+                method.hookAfter { param ->
+                    val currentDepth = candidateTextDrawDepth.get() ?: return@hookAfter
+                    val depth = (currentDepth - 1).coerceAtLeast(0)
+                    val previousContext =
+                        param.getObjectExtra("wetyper_previous_candidate_text_context") as? Context
+                    if (depth == 0) {
+                        candidateTextDrawDepth.remove()
+                        candidateTextDrawContext.set(previousContext)
+                        if (previousContext == null) candidateTextDrawContext.remove()
+                    } else {
+                        candidateTextDrawDepth.set(depth)
+                        candidateTextDrawContext.set(previousContext)
+                    }
+                }
+                hookCount++
+            }
+        if (hookCount <= 0) error("Failed to find candidate text draw guard methods")
+    }
+
+    private fun currentWeTypeCandidateTextColor(): Int? {
+        val context = if ((candidateTextDrawDepth.get() ?: 0) > 0) {
+            candidateTextDrawContext.get()
+        } else {
+            null
+        }
+        if (context != null) {
+            return WeTypeSettings.getCandidateTextColorXposed(context)
+        }
+        if (!isCandidateDrawingStack()) return null
+        return WeTypeSettings.getCandidateTextColorXposed(isSystemDarkMode())
+    }
+
+    private fun isCandidateDrawingStack(): Boolean =
+        Thread.currentThread().stackTrace.any { element ->
+            element.className?.startsWith("com.tencent.wetype.plugin.hld.candidate.") == true
+        }
+
+    private fun isSystemDarkMode(): Boolean =
+        Resources.getSystem().configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
     fun hookCandidateBackgroundCorner() {
+        hookCandidateBackgroundCornerField()
+        hookCandidateBackgroundDrawReplacement()
+        hookCandidateBackgroundDrawGuard()
+        hookCandidateBackgroundDrawableCorner()
+        hookCandidateBackgroundCanvasCorner()
+        runCatching {
+            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
+                ?: error("Failed to load candidate self view")
+            var hookCount = 0
+            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.name == "g" &&
+                        method.parameterTypes.size == 3 &&
+                        (method.returnType == Int::class.javaPrimitiveType || method.returnType == Integer::class.java)
+                }
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookAfter { param ->
+                        if (isFirstCandidateSelfDrawItem(param.thisObject)) {
+                            param.result = resolveCandidateBackgroundCornerRadiusPx().roundToInt()
+                        }
+                    }
+                    hookCount++
+                }
+            Log.i("Success: Hook candidate background corner fallback count=$hookCount")
+        }.onFailure {
+            Log.i("Failed: Hook candidate background corner fallback")
+            Log.i(it)
+        }
+    }
+
+    private fun hookCandidateBackgroundCornerField() {
         runCatching {
             val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
                 ?: error("Failed to load candidate self view")
@@ -644,23 +1484,367 @@ internal object WeTypeResourceHooks {
                 .mapNotNull { clazz ->
                     runCatching { clazz.getDeclaredField("g") }.getOrNull()
                 }
-                .firstOrNull()
+                .firstOrNull { field ->
+                    field.type == Int::class.javaPrimitiveType ||
+                        field.type == Integer::class.java
+                }
                 ?.also { it.isAccessible = true }
                 ?: error("Failed to find candidate corner field g")
 
-            candidateViewClass.declaredMethods
-                .filter { it.name == "e" && it.parameterTypes.size == 3 }
-                .forEach { method ->
-                    method.hookBefore { param ->
-                        val radius = WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
-                        cornerField.setInt(param.thisObject, radius)
-                    }
+            var hookCount = 0
+            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.name == "e" &&
+                        method.returnType == Void.TYPE &&
+                        method.parameterTypes.size == 3 &&
+                        method.parameterTypes[0] == Context::class.java &&
+                        method.parameterTypes[1] == Canvas::class.java &&
+                        method.parameterTypes[2] == Rect::class.java
                 }
-            Log.i("Success: Hook candidate background corner")
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore { param ->
+                        cornerField.setInt(
+                            param.thisObject,
+                            WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
+                        )
+                    }
+                    hookCount++
+                }
+            if (hookCount <= 0) error("Failed to find candidate background draw method e")
+            Log.i("Success: Hook candidate background corner field count=$hookCount")
         }.onFailure {
-            Log.i("Failed: Hook candidate background corner")
+            Log.i("Failed: Hook candidate background corner field")
             Log.i(it)
         }
+    }
+
+    private fun hookCandidateBackgroundDrawReplacement() {
+        runCatching {
+            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
+                ?: error("Failed to load candidate self view")
+            val publicDraw = findCandidateDrawMethod(candidateViewClass, "P", requirePrivate = false)
+            if (publicDraw != null) {
+                publicDraw.hookReplace { param ->
+                    if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                        return@hookReplace invokeOriginalCandidateDraw(param)
+                    }
+                    val context = param.args.getOrNull(0) as? Context
+                    val canvas = param.args.getOrNull(1) as? Canvas
+                    val rect = param.args.getOrNull(2) as? Rect
+                    drawCandidateBackground(param.thisObject, context, canvas, rect)
+                    callCandidateDrawStage(param.thisObject, "J", context, canvas, rect)
+                    callCandidateDrawStage(param.thisObject, "c", context, canvas, rect)
+                    null
+                }
+                Log.i("Success: Hook candidate background public draw replacement")
+                return@runCatching
+            }
+
+            val privateDraw = findCandidateDrawMethod(candidateViewClass, "e", requirePrivate = true)
+                ?: error("Failed to find candidate background draw method")
+            privateDraw.hookReplace { param ->
+                if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                    return@hookReplace invokeOriginalCandidateDraw(param)
+                }
+                val context = param.args.getOrNull(0) as? Context
+                val canvas = param.args.getOrNull(1) as? Canvas
+                val rect = param.args.getOrNull(2) as? Rect
+                drawCandidateBackground(param.thisObject, context, canvas, rect)
+                null
+            }
+            Log.i("Success: Hook candidate background private draw replacement")
+        }.onFailure {
+            Log.i("Failed: Hook candidate background draw replacement")
+            Log.i(it)
+        }
+    }
+
+    private fun findCandidateDrawMethod(
+        candidateViewClass: Class<*>,
+        methodName: String,
+        requirePrivate: Boolean
+    ): java.lang.reflect.Method? =
+        generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { method ->
+                method.name == methodName &&
+                    method.returnType == Void.TYPE &&
+                    method.parameterTypes.size == 3 &&
+                    method.parameterTypes[0] == Context::class.java &&
+                    method.parameterTypes[1] == Canvas::class.java &&
+                    method.parameterTypes[2] == Rect::class.java &&
+                    (!requirePrivate || Modifier.isPrivate(method.modifiers))
+            }
+            ?.apply { isAccessible = true }
+
+    private fun invokeOriginalCandidateDraw(param: XC_MethodHook.MethodHookParam): Any? =
+        runCatching {
+            XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args)
+        }.onFailure {
+            Log.i("Failed: Invoke original candidate draw")
+            Log.i(it)
+        }.getOrNull()
+
+    private fun callCandidateDrawStage(
+        candidateView: Any?,
+        methodName: String,
+        context: Context?,
+        canvas: Canvas?,
+        rect: Rect?
+    ) {
+        if (candidateView == null || context == null || canvas == null || rect == null) return
+        runCatching {
+            candidateView.invokeMethodAs<Any?>(methodName, context, canvas, rect)
+        }.onFailure {
+            Log.i("Failed: Call candidate draw stage $methodName")
+            Log.i(it)
+        }
+    }
+
+    private fun drawCandidateBackground(
+        candidateView: Any?,
+        context: Context?,
+        canvas: Canvas?,
+        parentRect: Rect?
+    ) {
+        if (candidateView == null || canvas == null || parentRect == null) return
+        if (!isFirstCandidateSelfDrawItem(candidateView)) return
+        val color = configuredCandidateBackgroundColor(candidateView, context)
+        if (Color.alpha(color) == 0) return
+        val rect = candidateBackgroundRect(candidateView, parentRect)
+        if (rect.isEmpty) return
+        candidateBackgroundPaint.color = color
+        val radius = resolveCandidateBackgroundCornerRadiusPx()
+        canvas.drawRoundRect(RectF(rect), radius, radius, candidateBackgroundPaint)
+    }
+
+    private fun configuredCandidateBackgroundColor(candidateView: Any, context: Context?): Int {
+        val originalColor = runCatching {
+            candidateView.invokeMethodAs<Int>("g")
+        }.getOrNull()
+        if (originalColor != null && Color.alpha(originalColor) == 0) {
+            return originalColor
+        }
+        val candidateContext = context
+            ?: runCatching { candidateView.invokeMethodAs<Context>("k") }.getOrNull()
+            ?: runCatching { candidateView.invokeMethodAs<View>("t")?.context }.getOrNull()
+        val customColor = candidateContext
+            ?.let { WeTypeSettings.getCandidateBackgroundColorXposed(it) }
+            ?.takeIf { Color.alpha(it) != 0 }
+        val baseColor = customColor ?: originalColor ?: Color.TRANSPARENT
+        if (Color.alpha(baseColor) == 0) return baseColor
+        return withForcedAlpha(
+            baseColor,
+            candidateContext?.let { WeTypeSettings.getCandidateBackgroundAlphaXposed(it) }
+                ?: WeTypeSettings.getCandidateBackgroundAlphaXposed()
+        )
+    }
+
+    private fun candidateBackgroundRect(candidateView: Any, parentRect: Rect): Rect {
+        return runCatching {
+            candidateView.invokeMethodAs<Rect>("v", parentRect)
+        }.getOrNull()?.let(::Rect) ?: Rect(parentRect)
+    }
+
+    private fun hookCandidateBackgroundDrawGuard() {
+        runCatching {
+            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
+                ?: error("Failed to load candidate self view")
+            var hookCount = 0
+            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.returnType == Void.TYPE &&
+                        method.parameterTypes.size == 3 &&
+                        method.parameterTypes[0] == android.content.Context::class.java &&
+                        method.parameterTypes[1] == android.graphics.Canvas::class.java &&
+                        method.parameterTypes[2] == android.graphics.Rect::class.java &&
+                        method.name == "e"
+                }
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore { param ->
+                        if (!isFirstCandidateSelfDrawItem(param.thisObject)) return@hookBefore
+                        candidateBackgroundDrawDepth.set((candidateBackgroundDrawDepth.get() ?: 0) + 1)
+                    }
+                    method.hookAfter {
+                        val currentDepth = candidateBackgroundDrawDepth.get() ?: return@hookAfter
+                        val depth = (currentDepth - 1).coerceAtLeast(0)
+                        if (depth == 0) {
+                            candidateBackgroundDrawDepth.remove()
+                        } else {
+                            candidateBackgroundDrawDepth.set(depth)
+                        }
+                    }
+                    hookCount++
+                }
+            if (hookCount <= 0) error("Failed to find candidate background draw method")
+            Log.i("Success: Hook candidate background draw guard count=$hookCount")
+        }.onFailure {
+            Log.i("Failed: Hook candidate background draw guard")
+            Log.i(it)
+        }
+    }
+
+    private fun hookCandidateBackgroundDrawableCorner() {
+        runCatching {
+            GradientDrawable::class.java.getMethod(
+                "setCornerRadius",
+                Float::class.javaPrimitiveType
+            ).hookBefore { param ->
+                if (!isCandidateBackgroundDrawActive()) return@hookBefore
+                param.args[0] = resolveCandidateBackgroundCornerRadiusPx()
+            }
+            GradientDrawable::class.java.getMethod(
+                "setCornerRadii",
+                FloatArray::class.java
+            ).hookBefore { param ->
+                if (!isCandidateBackgroundDrawActive()) return@hookBefore
+                val radius = resolveCandidateBackgroundCornerRadiusPx()
+                param.args[0] = FloatArray(8) { radius }
+            }
+        }.onFailure {
+            Log.i("Failed: Hook candidate background drawable corner fallback")
+            Log.i(it)
+        }
+    }
+
+    private fun hookCandidateBackgroundCanvasCorner() {
+        runCatching {
+            android.graphics.Canvas::class.java.getMethod(
+                "drawRoundRect",
+                android.graphics.RectF::class.java,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                android.graphics.Paint::class.java
+            ).hookBefore { param ->
+                if (!isCandidateBackgroundDrawActive()) return@hookBefore
+                val radius = resolveCandidateBackgroundCornerRadiusPx()
+                param.args[1] = radius
+                param.args[2] = radius
+            }
+            android.graphics.Canvas::class.java.getMethod(
+                "drawRoundRect",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                android.graphics.Paint::class.java
+            ).hookBefore { param ->
+                if (!isCandidateBackgroundDrawActive()) return@hookBefore
+                val radius = resolveCandidateBackgroundCornerRadiusPx()
+                param.args[4] = radius
+                param.args[5] = radius
+            }
+        }.onFailure {
+            Log.i("Failed: Hook candidate background canvas corner fallback")
+            Log.i(it)
+        }
+    }
+
+    private fun isCandidateBackgroundDrawActive(): Boolean =
+        (candidateBackgroundDrawDepth.get() ?: 0) > 0
+
+    private fun isFirstCandidateSelfDrawItem(candidateView: Any?): Boolean =
+        findCandidateItemRoot(candidateView)?.let(::isFirstCandidateItemRoot) == true
+
+    private fun findCandidateItemRoot(candidateView: Any?): Any? {
+        var current = candidateView ?: return null
+        repeat(8) {
+            candidateItemPosition(current)?.let {
+                return current
+            }
+            val parent = findCandidateSelfDrawParent(current) ?: return null
+            if (parent === current) return null
+            current = parent
+        }
+        return null
+    }
+
+    private fun isFirstCandidateItemRoot(itemRoot: Any?): Boolean {
+        itemRoot ?: return false
+        return candidateItemPosition(itemRoot) == 0 &&
+            isNormalCandidateItemRoot(itemRoot) &&
+            (isCandidateContainerItemRoot(itemRoot) || itemRoot.javaClass.name == CANDIDATE_ITEM_ROOT_CLASS)
+    }
+
+    private fun isNormalCandidateItemRoot(itemRoot: Any): Boolean {
+        val holder = runCatching { itemRoot.invokeMethodAs<Any>("p0") }.getOrNull() ?: return true
+        val candidate = findBoundImeCandidate(holder) ?: return true
+        val special = runCatching { candidate.invokeMethodAs<Boolean>("t") }.getOrNull()
+            ?: return true
+        return !special
+    }
+
+    private fun findBoundImeCandidate(holder: Any): Any? = runCatching {
+        generateSequence(holder.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstNotNullOfOrNull { field ->
+                if (field.type.name != CANDIDATE_MODEL_CLASS) return@firstNotNullOfOrNull null
+                field.isAccessible = true
+                field.get(holder)
+            }
+    }.getOrNull()
+
+    private fun isCandidateContainerItemRoot(itemRoot: Any): Boolean {
+        val rootView = runCatching { itemRoot.invokeMethodAs<View>("t") }.getOrNull()
+            ?: return false
+        return isViewResourceEntryName(
+            rootView,
+            "candidate_container_rv",
+            "hardware_keyboard_candidate_recyclerview"
+        )
+    }
+
+    private fun isViewResourceEntryName(view: View, vararg names: String): Boolean = runCatching {
+        val id = view.id
+        if (id == View.NO_ID) return@runCatching false
+        val entryName = view.resources.getResourceEntryName(id) ?: return@runCatching false
+        names.any { it == entryName }
+    }.getOrDefault(false)
+
+    private fun candidateItemPosition(candidateView: Any): Int? {
+        if (candidateView.javaClass.name != CANDIDATE_ITEM_ROOT_CLASS) return null
+        return runCatching { candidateView.invokeMethodAs<Int>("o0") }.getOrNull()
+    }
+
+    private fun findCandidateSelfDrawParent(candidateView: Any): Any? = runCatching {
+        generateSequence(candidateView.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstNotNullOfOrNull { field ->
+                field.isAccessible = true
+                val value = field.get(candidateView)?.takeIf { it !== candidateView }
+                    ?: return@firstNotNullOfOrNull null
+                when {
+                    candidateItemPosition(value) != null -> value
+                    isCandidateSelfDrawClass(field.type) -> value
+                    isCandidateSelfDrawClass(value.javaClass) -> value
+                    else -> null
+                }
+            }
+    }.getOrNull()
+
+    private fun isCandidateSelfDrawClass(clazz: Class<*>?): Boolean =
+        generateSequence(clazz) { it.superclass }.any { it.name == CANDIDATE_SELF_VIEW_CLASS }
+
+    private fun resolveCandidateBackgroundCornerRadiusPx(): Float {
+        val cornerDp = WeTypeSettings.getCandidateBackgroundCornerXposed()
+        val cachedDp = candidateBackgroundCornerCacheDp
+        if (cachedDp == cornerDp && !candidateBackgroundCornerCachePx.isNaN()) {
+            return candidateBackgroundCornerCachePx
+        }
+        val px = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            cornerDp,
+            Resources.getSystem().displayMetrics
+        )
+        candidateBackgroundCornerCacheDp = cornerDp
+        candidateBackgroundCornerCachePx = px
+        return px
     }
 
     fun hookCandidateBackgroundAlpha() {
@@ -677,10 +1861,20 @@ internal object WeTypeResourceHooks {
             }
             colorMethods.forEach { method ->
                 method.hookAfter { param ->
+                    if (!isFirstCandidateSelfDrawItem(param.thisObject)) return@hookAfter
                     val color = param.result as? Int ?: return@hookAfter
+                    // g() 也会被透明的 self-draw 子对象调用；透明层保持透明，避免把候选区整片染色。
                     if (Color.alpha(color) == 0) return@hookAfter
+                    val candidateContext = (param.thisObject as? View)?.context
+                        ?: param.thisObject?.invokeMethodAs<Context>("k")
+                        ?: param.thisObject?.invokeMethodAs<View>("t")?.context
+                    val customColor = candidateContext
+                        ?.let { WeTypeSettings.getCandidateBackgroundColorXposed(it) }
+                        ?.takeIf { Color.alpha(it) != 0 }
+                    val baseColor = customColor ?: color
+                    if (Color.alpha(baseColor) == 0) return@hookAfter
                     param.result = withForcedAlpha(
-                        color,
+                        baseColor,
                         WeTypeSettings.getCandidateBackgroundAlphaXposed()
                     )
                 }
@@ -712,7 +1906,7 @@ internal object WeTypeResourceHooks {
                     itemRoot.invokeMethodAs<Int>("o0")
                 }.getOrNull() ?: return@hookBefore
                 val targetLeftPaddingPx =
-                    baseLeftPaddingPx + if (itemPosition == 0) {
+                    baseLeftPaddingPx + if (itemPosition == 0 && isFirstCandidateItemRoot(itemRoot)) {
                         resolveCandidateBackgroundLeftMarginPx(itemRoot)
                     } else {
                         0
@@ -750,6 +1944,7 @@ internal object WeTypeResourceHooks {
         runCatching {
             val sClass = loadClassOrNull("com.tencent.wetype.plugin.hld.s") ?: return
             val logoIvId = sClass.getField("logo_iv").getInt(null)
+            toolbarLogoViewId = logoIvId
 
             // Resolve the resource IDs of the "dark" logo variants up-front from the host's R
             // drawable class. The R field names (e.g. ime_logo_green_dark) are stable source
@@ -762,35 +1957,52 @@ internal object WeTypeResourceHooks {
             val replaceLogo = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val imageView = param.thisObject as? android.widget.ImageView ?: return
-                    if (imageView.id == logoIvId) {
-                        if (!WeTypeSettings.isLogoEnabledXposed()) {
-                            imageView.visibility = View.INVISIBLE
-                            if (param.method.name == "setImageResource") {
-                                param.result = null
-                            } else {
-                                param.args[0] = ColorDrawable(Color.TRANSPARENT)
-                            }
-                            return
-                        }
-                        imageView.visibility = View.VISIBLE
-                        val drawableArg = param.args.getOrNull(0)
-                        if (drawableArg is WeTypeIconDrawable) return
+                    if (imageView.id != logoIvId || customLogoSetDepth.get() == true) return
 
-                        var alpha = LOGO_LIGHT_BG_ALPHA_FRACTION
-                        if (param.method.name == "setImageResource") {
-                            val resId = param.args[0] as Int
+                    if (WeTypeSettings.isLogoHideEnabledXposed()) {
+                        imageView.visibility = View.INVISIBLE
+                        if (param.method.name == "setImageDrawable") {
+                            param.args[0] = ColorDrawable(Color.TRANSPARENT)
+                        }
+                        param.result = null
+                        return
+                    }
+
+                    imageView.visibility = View.VISIBLE
+                    if (ensureCustomToolbarLogoApplied(imageView)) {
+                        param.result = null
+                        return
+                    }
+
+                    if (!WeTypeSettings.isForcePLogoEnabledXposed()) {
+                        return
+                    }
+                    val drawableArg = param.args.getOrNull(0)
+                    if (drawableArg is WeTypeIconDrawable) return
+
+                    var alpha = LOGO_LIGHT_BG_ALPHA_FRACTION
+                    if (param.method.name == "setImageResource") {
+                        (param.args[0] as? Int)?.let { resId ->
                             if (isDarkLogoResource(resId, darkLogoResIds, imageView.resources)) {
                                 alpha = LOGO_DARK_BG_ALPHA_FRACTION
                             }
-                            imageView.setImageDrawable(WeTypeIconDrawable(alpha))
-                            param.result = null
-                        } else {
-                            val uiMode = imageView.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-                            if (uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES) {
-                                alpha = LOGO_DARK_BG_ALPHA_FRACTION
-                            }
-                            param.args[0] = WeTypeIconDrawable(alpha)
                         }
+                    } else {
+                        val uiMode = imageView.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                        if (uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES) {
+                            alpha = LOGO_DARK_BG_ALPHA_FRACTION
+                        }
+                    }
+                    if (param.method.name == "setImageDrawable") {
+                        param.args[0] = WeTypeIconDrawable(alpha)
+                    } else {
+                        customLogoSetDepth.set(true)
+                        try {
+                            imageView.setImageDrawable(WeTypeIconDrawable(alpha))
+                        } finally {
+                            customLogoSetDepth.set(false)
+                        }
+                        param.result = null
                     }
                 }
             }
@@ -807,10 +2019,424 @@ internal object WeTypeResourceHooks {
                 android.graphics.drawable.Drawable::class.java,
                 replaceLogo
             )
+            XposedHelpers.findAndHookMethod(
+                android.widget.ImageView::class.java,
+                "setImageBitmap",
+                Bitmap::class.java,
+                replaceLogo
+            )
+            XposedHelpers.findAndHookMethod(
+                android.widget.ImageView::class.java,
+                "setImageURI",
+                Uri::class.java,
+                replaceLogo
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching {
+                    XposedHelpers.findAndHookMethod(
+                        android.widget.ImageView::class.java,
+                        "setImageIcon",
+                        android.graphics.drawable.Icon::class.java,
+                        replaceLogo
+                    )
+                }
+            }
+            val skipCustomLogoTint = object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (customLogoTintDepth.get() == true) return
+                    val imageView = param.thisObject as? android.widget.ImageView ?: return
+                    if (imageView.id != logoIvId || !WeTypeSettings.isCustomLogoEnabledXposed()) return
+                    if (WeTypeSettings.isLogoHideEnabledXposed()) return
+                    prepareCustomToolbarLogoView(imageView)
+                    param.result = null
+                }
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.widget.ImageView::class.java,
+                    "setImageTintList",
+                    ColorStateList::class.java,
+                    skipCustomLogoTint
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.widget.ImageView::class.java,
+                    "setColorFilter",
+                    android.graphics.ColorFilter::class.java,
+                    skipCustomLogoTint
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.widget.ImageView::class.java,
+                    "setColorFilter",
+                    Int::class.javaPrimitiveType,
+                    skipCustomLogoTint
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.widget.ImageView::class.java,
+                    "setColorFilter",
+                    Int::class.javaPrimitiveType,
+                    android.graphics.PorterDuff.Mode::class.java,
+                    skipCustomLogoTint
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "draw",
+                    Canvas::class.java,
+                    object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            val imageView = param.thisObject as? android.widget.ImageView ?: return
+                            if (imageView.id == logoIvId) ensureToolbarLogoBeforeDraw(imageView)
+                        }
+                    }
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "onAttachedToWindow",
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val imageView = param.thisObject as? android.widget.ImageView ?: return
+                            if (imageView.id == logoIvId) scheduleToolbarLogoReapply(imageView)
+                        }
+                    }
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "onVisibilityChanged",
+                    View::class.java,
+                    Int::class.javaPrimitiveType,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val imageView = param.thisObject as? android.widget.ImageView ?: return
+                            if (imageView.id == logoIvId) scheduleToolbarLogoReapply(imageView)
+                        }
+                    }
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "onConfigurationChanged",
+                    android.content.res.Configuration::class.java,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val imageView = param.thisObject as? android.widget.ImageView ?: return
+                            if (imageView.id == logoIvId) scheduleToolbarLogoReapply(imageView)
+                        }
+                    }
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.ViewGroup::class.java,
+                    "onViewAdded",
+                    View::class.java,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            scheduleToolbarLogoReapplyInTree(param.args.getOrNull(0) as? View)
+                        }
+                    }
+                )
+            }
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "onLayout",
+                    Boolean::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val imageView = param.thisObject as? android.widget.ImageView ?: return
+                            if (imageView.id == logoIvId) scheduleToolbarLogoReapply(imageView)
+                        }
+                    }
+                )
+            }
             Log.i("Success: Hook WeType keyboard logo")
         }.onFailure {
             Log.i("Failed: Hook WeType keyboard logo")
             Log.i(it)
+        }
+    }
+
+    internal fun isToolbarLogoView(view: View?): Boolean {
+        val logoId = toolbarLogoViewId ?: return false
+        return view is android.widget.ImageView && view.id == logoId
+    }
+
+    internal fun scheduleToolbarLogoReapplyInTree(root: View?) {
+        root ?: return
+        if (isToolbarLogoView(root)) {
+            scheduleToolbarLogoReapply(root as android.widget.ImageView)
+            return
+        }
+        val group = root as? ViewGroup ?: return
+        for (index in 0 until group.childCount) {
+            scheduleToolbarLogoReapplyInTree(group.getChildAt(index))
+        }
+    }
+
+    private fun scheduleToolbarLogoReapply(imageView: android.widget.ImageView) {
+        imageView.post { reapplyToolbarLogo(imageView) }
+        imageView.postDelayed({ reapplyToolbarLogo(imageView) }, 80L)
+        imageView.postDelayed({ reapplyToolbarLogo(imageView) }, 240L)
+    }
+
+    private fun reapplyToolbarLogo(imageView: android.widget.ImageView) {
+        if (customLogoSetDepth.get() == true) return
+        if (WeTypeSettings.isLogoHideEnabledXposed()) {
+            imageView.visibility = View.INVISIBLE
+            return
+        }
+        if (ensureCustomToolbarLogoApplied(imageView)) return
+        if (WeTypeSettings.isForcePLogoEnabledXposed()) {
+            applyForcePToolbarLogo(imageView)
+        }
+    }
+
+    private fun ensureToolbarLogoBeforeDraw(imageView: android.widget.ImageView) {
+        if (customLogoSetDepth.get() == true) return
+        if (WeTypeSettings.isLogoHideEnabledXposed()) {
+            imageView.visibility = View.INVISIBLE
+            return
+        }
+        if (ensureCustomToolbarLogoApplied(imageView)) return
+        if (WeTypeSettings.isForcePLogoEnabledXposed() && imageView.drawable !is WeTypeIconDrawable) {
+            applyForcePToolbarLogo(imageView)
+        }
+    }
+
+    private fun ensureCustomToolbarLogoApplied(imageView: android.widget.ImageView): Boolean {
+        if (customLogoSetDepth.get() == true) return false
+        val path = customToolbarLogoPath() ?: return false
+        val identity = customToolbarLogoIdentity(path)
+        val current = imageView.drawable as? CustomToolbarLogoDrawable
+        if (current?.identity == identity) {
+            prepareCustomToolbarLogoView(imageView)
+            current.startAnimation()
+            return true
+        }
+        val customLogo = createCustomToolbarLogoDrawable(imageView, path, identity) ?: return false
+        applyCustomToolbarLogo(imageView, customLogo)
+        return true
+    }
+
+    private fun applyCustomToolbarLogo(
+        imageView: android.widget.ImageView,
+        drawable: CustomToolbarLogoDrawable
+    ) {
+        prepareCustomToolbarLogoView(imageView)
+        customLogoSetDepth.set(true)
+        try {
+            imageView.setImageDrawable(drawable)
+            drawable.startAnimation()
+            startLogoAnimation(imageView, imageView.drawable ?: drawable)
+        } finally {
+            customLogoSetDepth.set(false)
+        }
+    }
+
+    private fun applyForcePToolbarLogo(imageView: android.widget.ImageView) {
+        val uiMode = imageView.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val alpha = if (uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES) {
+            LOGO_DARK_BG_ALPHA_FRACTION
+        } else {
+            LOGO_LIGHT_BG_ALPHA_FRACTION
+        }
+        customLogoSetDepth.set(true)
+        try {
+            imageView.visibility = View.VISIBLE
+            imageView.setImageDrawable(WeTypeIconDrawable(alpha))
+        } finally {
+            customLogoSetDepth.set(false)
+        }
+    }
+
+    private fun prepareCustomToolbarLogoView(imageView: android.widget.ImageView) {
+        runCatching {
+            imageView.visibility = View.VISIBLE
+            imageView.alpha = 1f
+            customLogoTintDepth.set(true)
+            try {
+                imageView.clearColorFilter()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    imageView.imageTintList = null
+                    imageView.imageTintMode = null
+                }
+            } finally {
+                customLogoTintDepth.set(false)
+            }
+            imageView.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        }
+    }
+
+    private fun customToolbarLogoPath(): String? {
+        if (!WeTypeSettings.isCustomLogoEnabledXposed()) return null
+        return WeTypeSettings.getCustomLogoPathXposed().takeIf { it.isNotBlank() }
+    }
+
+    private fun customToolbarLogoIdentity(path: String): String {
+        val file = File(path)
+        val length = runCatching { if (file.isFile) file.length() else -1L }.getOrDefault(-1L)
+        val modified = runCatching { if (file.isFile) file.lastModified() else -1L }.getOrDefault(-1L)
+        return "$path|${WeTypeSettings.getCustomLogoNameXposed()}|$length|$modified"
+    }
+
+    private fun createCustomToolbarLogoDrawable(
+        imageView: android.widget.ImageView,
+        path: String,
+        identity: String
+    ): CustomToolbarLogoDrawable? {
+        val direct = decodeCustomToolbarLogoFile(File(path), imageView.resources)
+        val decoded = direct
+            ?: decodeCustomToolbarLogoFromProvider(imageView.context, imageView.resources, identity)
+            ?: return null
+        return wrapCustomToolbarLogoDrawable(decoded, imageView.resources, identity)
+    }
+
+    private fun decodeCustomToolbarLogoFile(file: File, resources: Resources): Drawable? = runCatching {
+        if (!file.isFile || !file.canRead()) return@runCatching null
+        decodeCustomToolbarLogoDrawable(file, resources)
+    }.onFailure {
+        Log.i("Failed: Load custom toolbar logo directly")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun decodeCustomToolbarLogoFromProvider(
+        context: Context,
+        resources: Resources,
+        identity: String
+    ): Drawable? = runCatching {
+        val uri = Uri.parse("content://com.kevcore.wetyper.font-provider/toolbar_logo")
+        val cacheFile = File(
+            context.cacheDir,
+            "wetyper_toolbar_logo_${java.lang.Integer.toHexString(identity.hashCode())}${customLogoCacheExtension(identity)}"
+        )
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
+        } ?: return@runCatching null
+        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
+        decodeCustomToolbarLogoDrawable(cacheFile, resources)
+    }.onFailure {
+        Log.i("Failed: Load custom toolbar logo from provider")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun decodeCustomToolbarLogoDrawable(file: File, resources: Resources): Drawable? {
+        if (file.name.endsWith(".xml", ignoreCase = true)) {
+            return decodeCustomToolbarLogoXml(file, resources)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+        return BitmapDrawable(resources, bitmap).apply { setDither(true) }
+    }
+
+    private fun decodeCustomToolbarLogoXml(file: File, resources: Resources): Drawable? = runCatching {
+        decodeCustomToolbarLogoXmlAttempt(file, resources, preferVector = true)
+            ?: decodeCustomToolbarLogoXmlAttempt(file, resources, preferVector = false)
+            ?: decodeCustomToolbarLogoXmlAttempt(file, Resources.getSystem(), preferVector = true)
+            ?: decodeCustomToolbarLogoXmlAttempt(file, Resources.getSystem(), preferVector = false)
+    }.onFailure {
+        Log.i("Failed: Decode custom toolbar logo xml")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun decodeCustomToolbarLogoXmlAttempt(
+        file: File,
+        resources: Resources,
+        preferVector: Boolean
+    ): Drawable? = runCatching {
+        file.inputStream().use { input ->
+            val parser = Xml.newPullParser()
+            parser.setInput(input, null)
+            var type = parser.next()
+            while (type != org.xmlpull.v1.XmlPullParser.START_TAG &&
+                type != org.xmlpull.v1.XmlPullParser.END_DOCUMENT
+            ) {
+                type = parser.next()
+            }
+            if (type != org.xmlpull.v1.XmlPullParser.START_TAG) return@runCatching null
+            val rootName = parser.name.orEmpty()
+            val attrs = Xml.asAttributeSet(parser)
+            val drawable = (if (preferVector && rootName == "vector" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                android.graphics.drawable.VectorDrawable
+                    .createFromXmlInner(resources, parser, attrs, null)
+            } else {
+                Drawable.createFromXmlInner(resources, parser, attrs, null)
+            }).mutate()
+            wrapToolbarLogoDrawable(drawable, resources)
+        }
+    }.onFailure {
+        Log.i("Failed: Decode custom toolbar logo xml attempt preferVector=$preferVector")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun wrapToolbarLogoDrawable(drawable: Drawable, resources: Resources): Drawable {
+        if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) return drawable
+        return IntrinsicLogoDrawable(drawable, toolbarLogoFallbackSizePx(resources))
+    }
+
+    private fun wrapCustomToolbarLogoDrawable(
+        drawable: Drawable,
+        resources: Resources,
+        identity: String
+    ): CustomToolbarLogoDrawable =
+        CustomToolbarLogoDrawable(
+            drawable.mutate(),
+            identity,
+            toolbarLogoFallbackSizePx(resources)
+        )
+
+    private fun toolbarLogoFallbackSizePx(resources: Resources): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            24f,
+            resources.displayMetrics
+        ).roundToInt()
+    }
+
+    private fun customLogoCacheExtension(identity: String): String {
+        val lower = identity.lowercase()
+        return when {
+            lower.contains(".gif") -> ".gif"
+            lower.contains(".png") -> ".png"
+            lower.contains(".webp") -> ".webp"
+            lower.contains(".xml") -> ".xml"
+            lower.contains(".jpg") || lower.contains(".jpeg") -> ".jpg"
+            else -> ".img"
+        }
+    }
+
+    private fun startLogoAnimation(imageView: android.widget.ImageView, drawable: Drawable?) {
+        val animatable = drawable as? Animatable ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is android.graphics.drawable.AnimatedImageDrawable) {
+                drawable.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+            }
+            animatable.start()
+            imageView.invalidate()
+            imageView.postDelayed({
+                runCatching {
+                    (imageView.drawable as? Animatable)?.start()
+                    imageView.invalidate()
+                }
+            }, 120L)
         }
     }
 
@@ -828,7 +2454,7 @@ internal object WeTypeResourceHooks {
         return rClass.declaredFields.asSequence()
             .filter { field ->
                 val name = field.name.lowercase()
-                java.lang.reflect.Modifier.isStatic(field.modifiers) &&
+                Modifier.isStatic(field.modifiers) &&
                     field.type == Int::class.javaPrimitiveType &&
                     name.contains("logo") &&
                     name.endsWith("_dark")
@@ -862,11 +2488,14 @@ internal object WeTypeResourceHooks {
             val updateBackgroundOpacity = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val view = param.thisObject as? android.view.View ?: return
-                    if (view.id == containerId) {
-                        val drawable = param.args[0] as? android.graphics.drawable.Drawable ?: return
-                        val opacity = WeTypeSettings.getToolbarIconBgOpacityXposed()
-                        drawable.alpha = opacity
-                    }
+                    if (view.id != containerId) return
+                    applyToolbarIconBackgroundOpacity(view, param.args.getOrNull(0) as? android.graphics.drawable.Drawable)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? android.view.View ?: return
+                    if (view.id != containerId) return
+                    applyToolbarIconBackgroundOpacity(view, view.background)
                 }
             }
 
@@ -882,10 +2511,39 @@ internal object WeTypeResourceHooks {
                 android.graphics.drawable.Drawable::class.java,
                 updateBackgroundOpacity
             )
+            runCatching {
+                XposedHelpers.findAndHookMethod(
+                    android.view.View::class.java,
+                    "onAttachedToWindow",
+                    object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val view = param.thisObject as? android.view.View ?: return
+                            if (view.id != containerId) return
+                            view.post { applyToolbarIconBackgroundOpacity(view, view.background) }
+                        }
+                    }
+                )
+            }
             Log.i("Success: Hook WeType toolbar icon background")
         }.onFailure {
             Log.i("Failed: Hook WeType toolbar icon background")
             Log.i(it)
+        }
+    }
+
+    private fun applyToolbarIconBackgroundOpacity(
+        view: android.view.View,
+        drawable: android.graphics.drawable.Drawable?
+    ) {
+        val target = drawable ?: view.background ?: return
+        val opacity = WeTypeSettings.getToolbarIconBgOpacityXposed()
+        runCatching {
+            val mutated = target.mutate()
+            mutated.alpha = opacity
+            if (drawable == null && view.background !== mutated) {
+                view.background = mutated
+            }
+            view.invalidate()
         }
     }
 
@@ -929,6 +2587,8 @@ internal object WeTypeResourceHooks {
 
             override fun onViewDetachedFromWindow(v: View) {
                 candidatePinyinMarginListeners.remove(v)?.also { v.removeOnLayoutChangeListener(it) }
+                candidatePinyinBaseTopPaddingPx.remove(v)
+                candidatePinyinBaseBottomPaddingPx.remove(v)
                 v.removeOnAttachStateChangeListener(this)
             }
         }
@@ -943,12 +2603,20 @@ internal object WeTypeResourceHooks {
             WeTypeSettings.getCandidatePinyinLeftMarginDpXposed().toFloat(),
             view.resources.displayMetrics
         ).roundToInt()
-        if (view.paddingStart == startPadding) return
+        val baseTopPadding = candidatePinyinBaseTopPaddingPx.getOrPut(view) { view.paddingTop }
+        val baseBottomPadding = candidatePinyinBaseBottomPaddingPx.getOrPut(view) { view.paddingBottom }
+        val topPadding = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            WeTypeSettings.getCandidatePinyinTopPaddingDpXposed().toFloat(),
+            view.resources.displayMetrics
+        ).roundToInt() + baseTopPadding
+        val bottomPadding = baseBottomPadding
+        if (view.paddingStart == startPadding && view.paddingTop == topPadding && view.paddingBottom == bottomPadding) return
         view.setPaddingRelative(
             startPadding,
-            view.paddingTop,
+            topPadding,
             view.paddingEnd,
-            view.paddingBottom
+            bottomPadding
         )
     }
 
@@ -965,13 +2633,32 @@ internal object WeTypeResourceHooks {
 
     private fun applyOpaqueSettingKeyboardBackground(target: Any?) {
         target ?: return
-        listOf(
+        val views = listOf(
+            target as? View,
             runCatching { target.invokeMethodAs<View>("getSettingBaseGridViewBg") }.getOrNull(),
             runCatching { target.invokeMethodAs<View>("getBelowBgFl") }.getOrNull()
-        ).forEach { view ->
-            view ?: return@forEach
+        ).filterNotNull()
+            .distinctBy { System.identityHashCode(it) }
+
+        views.forEach { view ->
+            diagSettingBackground("apply target=${settingViewState(view)}")
             forceOpaqueSettingBackgroundTree(view)
-            view.post { forceOpaqueSettingBackgroundTree(view) }
+            view.post {
+                diagSettingBackground("applyPost target=${settingViewState(view)}")
+                forceOpaqueSettingBackgroundTree(view)
+            }
+            view.postDelayed({
+                diagSettingBackground("apply32 target=${settingViewState(view)}")
+                forceOpaqueSettingBackgroundTree(view)
+            }, 32L)
+            view.postDelayed({
+                diagSettingBackground("apply96 target=${settingViewState(view)}")
+                forceOpaqueSettingBackgroundTree(view)
+            }, 96L)
+            view.postDelayed({
+                diagSettingBackground("apply180 target=${settingViewState(view)}")
+                forceOpaqueSettingBackgroundTree(view)
+            }, 180L)
         }
     }
 
@@ -1006,9 +2693,16 @@ internal object WeTypeResourceHooks {
     }
 
     private fun forceOpaqueBackground(view: View) {
-        val background = view.background ?: return
-        val mutatedBackground = background.mutate()
         val targetColor = resolveSettingKeyboardBackgroundColor(view)
+        val background = view.background
+        if (background == null) {
+            diagSettingBackground("force nullBg ${settingViewState(view)} color=${targetColor.toUInt().toString(16)}")
+            view.background = ColorDrawable(targetColor)
+            view.invalidate()
+            return
+        }
+        val mutatedBackground = background.mutate()
+        diagSettingBackground("force ${mutatedBackground.javaClass.simpleName} ${settingViewState(view)} color=${targetColor.toUInt().toString(16)}")
         when (mutatedBackground) {
             is ColorDrawable -> {
                 mutatedBackground.color = targetColor
@@ -1034,6 +2728,14 @@ internal object WeTypeResourceHooks {
             view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
         return if (isDarkMode) 0xFF262626.toInt() else 0xFFD1D3D8.toInt()
+    }
+
+    private fun settingViewState(view: View): String {
+        return "${view.javaClass.name.substringAfterLast('.')} vis=${view.visibility} shown=${view.isShown} size=${view.width}x${view.height} alpha=${view.alpha} hasBg=${view.background != null}"
+    }
+
+    private fun diagSettingBackground(message: String) {
+        android.util.Log.d(WETYPE_RESOURCE_DIAG_TAG, "settingBg $message")
     }
 
     private fun replaceColor(

@@ -1,9 +1,13 @@
 package com.kevcore.wetyper
 
 import android.content.Context
+import android.media.MediaDrm
+import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * 激活码服务
@@ -18,25 +22,109 @@ class ActivationService {
         private const val KEY_LICENSE_KEY = "license_key"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_ACTIVATION_TIME = "activation_time"
+        private const val KEY_RANDOM_DEVICE_ID = "random_device_id"
+        private const val INVALID_ANDROID_ID = "9774d56d682e549c"
+        private const val PUBLIC_DEVICE_ID_DIR = ".wetyper"
+        private const val PUBLIC_DEVICE_ID_FILE = "device_id"
+        private val WIDEVINE_UUID: UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
         
         /**
          * 获取设备唯一标识符
-         * 使用 Android ID 作为基础，确保每台设备唯一
+         * 优先使用 Widevine ID；失败后使用 ANDROID_ID + MODEL + BOARD；全部失败时生成并持久化随机 UUID。
          */
         @JvmStatic
         fun getDeviceId(context: Context): String {
-            val androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-            return generateDeviceHash(androidId)
+            return resolveWidevineDeviceId()
+                ?: resolveAndroidBuildDeviceId(context)
+                ?: resolvePersistentRandomDeviceId(context)
+        }
+
+        @JvmStatic
+        fun getDeviceIdCandidates(context: Context): List<String> {
+            return listOfNotNull(
+                getDeviceId(context),
+                getLegacyAndroidDeviceId(context)
+            ).distinct()
         }
         
         /**
-         * 生成设备哈希值
-         * 使用 SHA-256 对 Android ID 进行哈希，确保安全性
+         * 旧版本仅使用 Android ID 的 SHA-256。保留为候选值，避免已有激活绑定无法迁移。
          */
-        private fun generateDeviceHash(androidId: String): String {
-            val bytes = androidId.toByteArray()
+        private fun getLegacyAndroidDeviceId(context: Context): String? {
+            val androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                ?.takeIf { it.isNotBlank() && it != INVALID_ANDROID_ID }
+                ?: return null
+            return sha256Hex(androidId)
+        }
+
+        private fun resolveWidevineDeviceId(): String? {
+            val drm = runCatching { MediaDrm(WIDEVINE_UUID) }.getOrNull() ?: return null
+            return try {
+                val deviceId = drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID)
+                if (deviceId.isEmpty()) null else sha256Hex(deviceId)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { closeMediaDrm(drm) }
+            }
+        }
+
+        private fun closeMediaDrm(drm: MediaDrm) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                drm.close()
+            } else {
+                @Suppress("DEPRECATION")
+                drm.release()
+            }
+        }
+
+        private fun resolveAndroidBuildDeviceId(context: Context): String? {
+            val androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                ?.takeIf { it.isNotBlank() && it != INVALID_ANDROID_ID }
+                ?: return null
+            val model = Build.MODEL.orEmpty()
+            val board = Build.BOARD.orEmpty()
+            val source = listOf(androidId, model, board).joinToString("|")
+            return sha256Hex(source)
+        }
+
+        private fun resolvePersistentRandomDeviceId(context: Context): String {
+            readPublicRandomDeviceId()?.let { return it }
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getString(KEY_RANDOM_DEVICE_ID, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+
+            val generated = UUID.randomUUID().toString()
+            writePublicRandomDeviceId(generated)
+            prefs.edit().putString(KEY_RANDOM_DEVICE_ID, generated).commit()
+            return generated
+        }
+
+        @Suppress("DEPRECATION")
+        private fun readPublicRandomDeviceId(): String? {
+            return runCatching {
+                val file = File(File(Environment.getExternalStorageDirectory(), PUBLIC_DEVICE_ID_DIR), PUBLIC_DEVICE_ID_FILE)
+                file.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+
+        @Suppress("DEPRECATION")
+        private fun writePublicRandomDeviceId(deviceId: String) {
+            runCatching {
+                val dir = File(Environment.getExternalStorageDirectory(), PUBLIC_DEVICE_ID_DIR)
+                if (!dir.exists()) {
+                    dir.mkdirs()
+                }
+                File(dir, PUBLIC_DEVICE_ID_FILE).writeText(deviceId)
+            }
+        }
+
+        private fun sha256Hex(value: String): String = sha256Hex(value.toByteArray(Charsets.UTF_8))
+
+        private fun sha256Hex(value: ByteArray): String {
             val md = MessageDigest.getInstance("SHA-256")
-            val digest = md.digest(bytes)
+            val digest = md.digest(value)
             return digest.fold("") { str, it -> str + "%02x".format(it) }
         }
         
@@ -115,9 +203,16 @@ class ActivationService {
             val isActivated = prefs.getBoolean(KEY_ACTIVATED, false)
             val deviceId = prefs.getString(KEY_DEVICE_ID, null)
             val currentDeviceId = getDeviceId(context)
+            val deviceIdCandidates = getDeviceIdCandidates(context)
             
-            // 检查是否已激活且设备ID匹配
-            return isActivated && deviceId == currentDeviceId
+            if (!isActivated || deviceId !in deviceIdCandidates) {
+                return false
+            }
+            if (deviceId != currentDeviceId) {
+                prefs.edit().putString(KEY_DEVICE_ID, currentDeviceId).commit()
+                makePrefsReadable(context)
+            }
+            return true
         }
         
         /**
@@ -162,15 +257,18 @@ class ActivationService {
         }
 
         @JvmStatic
-        fun syncActivationToHookConfig(context: Context, activated: Boolean = isActivated(context)) {
+        fun syncActivationToHookConfig(
+            context: Context,
+            activated: Boolean = isActivated(context) && !NetworkAccessGuard.isAppNetworkBlocked(context)
+        ) {
             try {
                 val prefs = ActionConfig.prefs(context)
                 val now = System.currentTimeMillis()
                 val version = maxOf(now, prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, 0L) + 1L)
-                prefs.edit()
+                val editor = prefs.edit()
                     .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, activated)
                     .putLong(ActionConfig.KEY_CONFIG_VERSION, version)
-                    .commit()
+                editor.commit()
                 ActionConfig.makePrefsReadable(context)
             } catch (e: Exception) {
                 // Hook 侧还有其它兜底路径，忽略同步失败

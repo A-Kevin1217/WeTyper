@@ -3,16 +3,32 @@ package com.xposed.wetypehook.wetype.hook
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.hookBefore
+import com.xposed.wetypehook.xposed.hookReturnConstant
 import com.xposed.wetypehook.xposed.loadClassOrNull
 
 private const val RFIX_CLASS = "com.tencent.rfix.lib.RFix"
 private const val TINKER_PATCH_SERVICE_CLASS = "com.tencent.tinker.lib.service.TinkerPatchService"
+private const val OFFLINE_VOICE_UTIL_CLASS =
+    "com.tencent.wetype.plugin.hld.rescenter.offlineVoice.b"
 
 internal object WeTypeUpdateHooks {
 
     fun hookDisableHotUpdate() {
         hookRFixRequestConfig()
         hookTinkerPatchService()
+    }
+
+    fun hookOfflineVoiceDownloadGate() {
+        runCatching {
+            val utilClass = loadClassOrNull(OFFLINE_VOICE_UTIL_CLASS)
+                ?: error("Offline voice util class not found")
+            utilClass.getMethod("g").hookReturnConstant(true)
+            utilClass.getMethod("h").hookReturnConstant(true)
+            Log.i("Success: Hook offline voice download gate")
+        }.onFailure {
+            Log.i("Failed: Hook offline voice download gate")
+            Log.i(it)
+        }
     }
 
     private fun hookRFixRequestConfig() {

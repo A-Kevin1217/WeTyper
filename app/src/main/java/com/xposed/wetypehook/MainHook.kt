@@ -7,6 +7,8 @@ import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
+import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -44,6 +46,8 @@ private const val WETYPE_PACKAGE = "com.tencent.wetype"
 private const val INPUT_METHOD_BOTTOM_MANAGER = "com.miui.inputmethod.InputMethodBottomManager"
 private const val WETYPE_ABOUT_ACTIVITY = "com.tencent.wetype.plugin.hld.ui.ImeAboutActivity"
 private const val WETYPE_ABOUT_LOGO_TAG_KEY = 0x4D495549
+private const val WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY = 0x4D49554A
+private const val WETYPE_ABOUT_LOGO_DOUBLE_CLICK_MS = 450L
 private const val WETYPE_FONT_ASSET = "fonts/WE-Regular.ttf"
 private const val MODULE_WETYPE_FONT_ASSET = "WE-Regular.ttf"
 private const val TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT = 0xFFF5F5F5.toInt()
@@ -79,6 +83,13 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     private var moduleAssetManager: AssetManager? = null
     private var moduleResources: Resources? = null
     private var moduleTypeface: Typeface? = null
+    private var customTypeface: Typeface? = null
+    private var customTypefacePath: String? = null
+    private var hostTypeface: Typeface? = null
+    private var hostTypefaceIdentity: String? = null
+    private var hostApkPath: String? = null
+    @Volatile
+    private var hostContext: Context? = null
     private var assetManagerAddAssetPathMethod: Method? = null
     private var viewListenerInfoField: Field? = null
     private var onClickListenerField: Field? = null
@@ -107,7 +118,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         val isWeType = packageName == WETYPE_PACKAGE
 
         if (isWeType) {
-            installWeTypeHooks(packageName)
+            installWeTypeHooks(lpparam, packageName)
         }
 
         if (!isMiuiImeSupport) return
@@ -129,7 +140,11 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         Log.i("Hook MIUI IME Done!")
     }
 
-    private fun installWeTypeHooks(sourcePackage: String) {
+    private fun installWeTypeHooks(
+        lpparam: XC_LoadPackage.LoadPackageParam,
+        sourcePackage: String
+    ) {
+        rememberHostApkPath(lpparam.appInfo?.sourceDir)
         hookActivationHeartbeat(sourcePackage)
         WeTypeSettings.configureStorage(sourcePackage)
         WeTypeSettings.initXposed()
@@ -138,6 +153,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         hookWeTypeXmlDrawables()
         hookWeTypeSelfDrawKeyColors()
         hookWeTypeKeyboardKeyCorner()
+        hookWeTypeFloatingKeyPopupCorner()
         hookWeTypeCandidateSpecialTextColor()
         hookWeTypeCandidateBackgroundAlpha()
         hookWeTypeCandidateBackgroundLeftMargin()
@@ -147,6 +163,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         hookWeTypeWindowBlur()
         hookWeTypeWindowCorner()
         hookWeTypeDisableHotUpdate()
+        hookWeTypeOfflineVoiceDownloadGate()
         hookWeTypeIntentEntry()
         hookWeTypeAboutLogoEntry()
         WeTypeResourceHooks.hookKeyboardLogo()
@@ -234,6 +251,8 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             name == "attach" && parameterTypes.sameAs(Context::class.java)
         }.hookAfter { param ->
             val context = param.args[0] as? Context ?: return@hookAfter
+            rememberHostContext(context)
+            WeTypeSettings.configureHostOriginalDefaults(context)
             WeTypeSettings.ensureHostSnapshot(context)
             notifyActivationHeartbeat(context, sourcePackage)
         }
@@ -243,9 +262,24 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }.hookAfter { param ->
             val service = param.thisObject as? InputMethodService ?: return@hookAfter
             if (service.packageName != sourcePackage) return@hookAfter
+            rememberHostContext(service)
+            WeTypeSettings.configureHostOriginalDefaults(service)
             WeTypeSettings.ensureHostSnapshot(service)
             notifyActivationHeartbeat(service, sourcePackage)
         }
+    }
+
+    private fun rememberHostContext(context: Context) {
+        val appContext = context.applicationContext ?: context
+        hostContext = appContext
+        rememberHostApkPath(runCatching { appContext.applicationInfo.sourceDir }.getOrNull())
+    }
+
+    private fun rememberHostApkPath(path: String?) {
+        if (path.isNullOrBlank() || hostApkPath == path) return
+        hostApkPath = path
+        hostTypeface = null
+        hostTypefaceIdentity = null
     }
 
     private fun notifyActivationHeartbeat(context: Context, sourcePackage: String) {
@@ -263,8 +297,14 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             fontAsset = WETYPE_FONT_ASSET,
             moduleFontAsset = MODULE_WETYPE_FONT_ASSET,
             getReplacementTypeface = {
-                if (WeTypeSettings.isSystemFontEnabledXposed()) Typeface.DEFAULT
-                else getModuleTypeface()
+                when {
+                    WeTypeSettings.isCustomFontEnabledXposed() -> {
+                        getCustomTypefaceOrNull()
+                            ?: if (WeTypeSettings.isSystemFontEnabledXposed()) Typeface.DEFAULT else getOriginalHostTypefaceOrNull()
+                    }
+                    WeTypeSettings.isSystemFontEnabledXposed() -> Typeface.DEFAULT
+                    else -> getOriginalHostTypefaceOrNull()
+                }
             }
         )
     }
@@ -286,6 +326,10 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
     private fun hookWeTypeKeyboardKeyCorner() {
         WeTypeResourceHooks.hookKeyboardKeyCorner()
+    }
+
+    private fun hookWeTypeFloatingKeyPopupCorner() {
+        WeTypeResourceHooks.hookFloatingKeyPopupCorner()
     }
 
     private fun hookWeTypeCandidateSpecialTextColor() {
@@ -320,8 +364,13 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         WeTypeUpdateHooks.hookDisableHotUpdate()
     }
 
+    private fun hookWeTypeOfflineVoiceDownloadGate() {
+        WeTypeUpdateHooks.hookOfflineVoiceDownloadGate()
+    }
+
     private fun hookWeTypeWindowBlur() {
         WeTypeWindowHooks.hookWindowBlur()
+        WeTypeWindowHooks.hookFloatKeyboardBlur()
     }
 
     private fun hookWeTypeIntentEntry() {
@@ -329,26 +378,58 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     }
 
     private fun hookWeTypeAboutLogoEntry() {
-        Log.i("Skip: embedded WeType settings about entry is disabled in WeTyper")
+        val token = "$WETYPE_ABOUT_ACTIVITY:logoEntry"
+        if (!installedHookTokens.add(token)) return
+        runCatching {
+            runCatching {
+                findMethod(WETYPE_ABOUT_ACTIVITY) {
+                    name == "onCreate" && parameterTypes.sameAs(Bundle::class.java)
+                }.hookAfter { param ->
+                    val activity = param.thisObject as? Activity ?: return@hookAfter
+                    bindWeTypeAboutLogoClickWhenReady(activity)
+                }
+            }
+            findMethod(WETYPE_ABOUT_ACTIVITY) {
+                name == "onResume" && parameterTypes.isEmpty()
+            }.hookAfter { param ->
+                val activity = param.thisObject as? Activity ?: return@hookAfter
+                bindWeTypeAboutLogoClickWhenReady(activity)
+            }
+            Log.i("Success: Hook WeType about logo entry")
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.e("Failed: Hook WeType about logo entry")
+            Log.i(it)
+        }
+    }
+
+    private fun bindWeTypeAboutLogoClickWhenReady(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        activity.window?.decorView?.post {
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                hookWeTypeAboutLogoClick(activity)
+            }
+        }
     }
 
     private fun hookWeTypeAboutLogoClick(activity: Activity) {
         runCatching {
+            if (activity.isFinishing || activity.isDestroyed) return
             val decorView = activity.window?.decorView ?: return
             val logoView = findFirstViewByClassName(decorView, "com.tencent.wetype.plugin.hld.view.ImeRadiusImageView") ?: return
             if (logoView.getTag(WETYPE_ABOUT_LOGO_TAG_KEY) == true) return
 
-            val originalClickListener = resolveOnClickListener(logoView)
             logoView.isClickable = true
             logoView.setTag(WETYPE_ABOUT_LOGO_TAG_KEY, true)
             logoView.setOnClickListener { view ->
+                val now = android.os.SystemClock.uptimeMillis()
+                val lastClick = view.getTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY) as? Long ?: 0L
+                view.setTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY, now)
+                if (now - lastClick > WETYPE_ABOUT_LOGO_DOUBLE_CLICK_MS) return@setOnClickListener
+                view.setTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY, 0L)
                 runCatching {
-                    originalClickListener?.onClick(view)
-                }.onFailure {
-                    Log.e("Failed:Invoke original WeType about logo listener")
-                    Log.i(it)
+                    WeTypeHostLauncher.tryShow(activity)
                 }
-                WeTypeHostLauncher.show(activity)
             }
         }.onFailure {
             Log.e("Failed:Attach WeType about logo click hook")
@@ -407,14 +488,142 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         ).also { moduleResources = it }
     }
 
+    private fun getCustomTypefaceOrNull(): Typeface? {
+        val path = WeTypeSettings.getCustomFontPathXposed().takeIf { it.isNotBlank() } ?: return null
+        val identity = "$path|${WeTypeSettings.getCustomFontNameXposed()}"
+        customTypeface?.let { cached ->
+            if (customTypefacePath == identity) return cached
+        }
+        val typeface = loadCustomTypefaceDirect(path) ?: loadCustomTypefaceFromProvider(identity)
+        if (typeface != null) {
+            customTypeface = typeface
+            customTypefacePath = identity
+            Log.i("Success: Load custom WeType font ${WeTypeSettings.getCustomFontNameXposed()}")
+        }
+        return typeface
+    }
+
+    private fun loadCustomTypefaceDirect(path: String): Typeface? = runCatching {
+        val file = File(path)
+        if (!file.isFile || !file.canRead()) return@runCatching null
+        Typeface.createFromFile(file)
+    }.onFailure {
+        Log.i("Failed: Load custom WeType font directly")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun loadCustomTypefaceFromProvider(identity: String): Typeface? = runCatching {
+        val context = hostContext ?: return@runCatching null
+        val uri = Uri.parse("content://com.kevcore.wetyper.font-provider/custom")
+        val cacheFile = File(
+            context.cacheDir,
+            "wetyper_custom_font_${java.lang.Integer.toHexString(identity.hashCode())}.font"
+        )
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
+        } ?: return@runCatching null
+        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
+        Typeface.createFromFile(cacheFile)
+    }.onFailure {
+        Log.i("Failed: Load custom WeType font from provider")
+        Log.i(it)
+    }.getOrNull()
+
+
+    private fun getOriginalHostTypefaceOrNull(): Typeface? {
+        val context = hostContext ?: currentApplicationContext()
+        val apkPath = hostApkPath
+            ?: context?.applicationInfo?.sourceDir
+            ?: return null
+        val apkFile = File(apkPath)
+        val identity = "$apkPath|${apkFile.length()}|${apkFile.lastModified()}"
+        hostTypeface?.let { cached ->
+            if (hostTypefaceIdentity == identity) return cached
+        }
+        val fontFile = extractHostFontFile(apkPath) ?: return null
+        val typeface = runCatching { Typeface.createFromFile(fontFile) }
+            .onFailure {
+                Log.i("Failed: Load original WeType font from host package")
+                Log.i(it)
+            }
+            .getOrNull()
+        if (typeface != null) {
+            hostTypeface = typeface
+            hostTypefaceIdentity = identity
+            Log.i("Success: Load original WeType font from current host package")
+        }
+        return typeface
+    }
+
+    private fun extractHostFontFile(apkPath: String): File? = runCatching {
+        val context = hostContext ?: currentApplicationContext() ?: return@runCatching null
+        val outputDir = File(context.cacheDir, "wetyper_host_fonts")
+        if (!outputDir.exists()) outputDir.mkdirs()
+        val output = File(outputDir, "host_WE-Regular.ttf")
+        ZipFile(apkPath).use { zip ->
+            val directEntry = findWeTypeFontEntry(zip)
+            if (directEntry != null) {
+                copyZipEntryIfChanged(zip, directEntry, output)
+                return@runCatching output.takeIf { it.isFile && it.length() > 0L }
+            }
+            val originEntry = zip.getEntry("assets/npatch/origin.apk")
+            if (originEntry != null) {
+                val originApk = File(outputDir, "origin_${originEntry.size}_${originEntry.crc}.apk")
+                copyZipEntryIfChanged(zip, originEntry, originApk)
+                ZipFile(originApk).use { originZip ->
+                    val nestedEntry = findWeTypeFontEntry(originZip) ?: return@use
+                    copyZipEntryIfChanged(originZip, nestedEntry, output)
+                }
+            }
+        }
+        output.takeIf { it.isFile && it.length() > 0L }
+    }.onFailure {
+        Log.i("Failed: Extract original WeType font from current host package")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun findWeTypeFontEntry(zip: ZipFile): java.util.zip.ZipEntry? {
+        val preferredNames = listOf(
+            "assets/$WETYPE_FONT_ASSET",
+            "assets/$MODULE_WETYPE_FONT_ASSET",
+            "assets/fonts/$MODULE_WETYPE_FONT_ASSET"
+        )
+        preferredNames.forEach { name ->
+            zip.getEntry(name)?.let { return it }
+        }
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val entry = entries.nextElement()
+            val name = entry.name.lowercase()
+            if (!entry.isDirectory && name.startsWith("assets/fonts/") &&
+                (name.endsWith(".ttf") || name.endsWith(".otf"))
+            ) {
+                return entry
+            }
+        }
+        return null
+    }
+
+    private fun copyZipEntryIfChanged(zip: ZipFile, entry: java.util.zip.ZipEntry, output: File) {
+        if (output.isFile && output.length() == entry.size) return
+        output.parentFile?.mkdirs()
+        zip.getInputStream(entry).use { input ->
+            FileOutputStream(output, false).use { outputStream ->
+                input.copyTo(outputStream)
+            }
+        }
+    }
+
     private fun getModuleTypeface(): Typeface {
         moduleTypeface?.let { return it }
         val typeface = runCatching {
-            Typeface.createFromAsset(getModuleAssetManager(), MODULE_WETYPE_FONT_ASSET)
-        }.getOrElse { assetError ->
-            Log.i("Fallback: load WeType font from extracted module asset")
-            Log.i(assetError)
+            // 仅作为自定义字体异常时的备用加载路径；默认状态优先使用当前被 hook 包体原字体。
+            // 先解压成普通文件再加载，避免部分系统/宿主 AssetManager 读取模块资产不稳定。
             Typeface.createFromFile(extractModuleFontFile())
+        }.getOrElse { fileError ->
+            Log.i("Fallback: load WeType font from module asset")
+            Log.i(fileError)
+            Typeface.createFromAsset(getModuleAssetManager(), MODULE_WETYPE_FONT_ASSET)
         }
         moduleTypeface = typeface
         return typeface

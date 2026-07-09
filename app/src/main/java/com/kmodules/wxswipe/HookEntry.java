@@ -1,10 +1,16 @@
 package com.kevcore.wetyper;
 
+import android.Manifest;
+import android.app.AppOpsManager;
 import android.app.Application;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -13,11 +19,20 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputConnection;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -26,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +52,7 @@ import dalvik.system.DexFile;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.IXposedHookZygoteInit;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -51,8 +68,14 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static final String EVENT_EXTRA_CLASS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.p";
     private static final String T9_ARG_CLASS = "com.tencent.wetype.plugin.hld.keyboard.selfdraw.c$a";
     private static final String FLOAT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.floatview.q";
+    private static final String WETYPE_ROOT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.view.ImeRootView";
+    private static final String CANDIDATE_SELF_VIEW_CLASS = "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d";
+    private static final String CANDIDATE_ITEM_ROOT_CLASS = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView$f";
+    private static final float CANDIDATE_ORIGINAL_CORNER_RADIUS_PX = 28.0f;
     private static final String ACTIVATION_PREFS_NAME = "wetyper_activation";
     private static final String KEY_ACTIVATED = "is_activated";
+    private static final String OPSTR_INTERNET_FALLBACK = "android:internet";
+    private static final long MODULE_NETWORK_CHECK_INTERVAL_MS = 2000L;
     private static final boolean DEBUG = false;
     private static final Map<View, TouchState> TOUCH_STATES = Collections.synchronizedMap(new WeakHashMap<View, TouchState>());
     private static final Set<View> CANCELING_TOUCH_VIEWS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<View, Boolean>()));
@@ -64,9 +87,26 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     private static volatile BroadcastReceiver reloadReceiver;
     private static volatile boolean candidateColorHookInstalled;
     private static volatile boolean candidateTextDrawHookInstalled;
+    private static volatile boolean hapticHookInstalled;
+    private static volatile boolean qwertyUpSymbolHookInstalled;
+    private static volatile boolean strokeKeyboardLabelHookInstalled;
+    private static volatile boolean candidateCornerHookInstalled;
+    private static volatile boolean candidateCornerFallbackHookInstalled;
+    private static volatile boolean candidateBackgroundDrawReplacementHookInstalled;
+    private static volatile boolean panelAutoReturnHookInstalled;
+    private static volatile long lastPanelAutoReturnMs;
+    private static volatile long lastSwipeActionMs;
+    private static volatile int candidateCornerCacheDp = Integer.MIN_VALUE;
+    private static volatile int candidateCornerCachePx;
+    private static Paint candidateBackgroundPaint;
+    private static final ThreadLocal<Integer> CANDIDATE_BACKGROUND_DRAW_DEPTH = new ThreadLocal<Integer>();
+    private static final ThreadLocal<Boolean> QWERTY_UP_SYMBOL_GUARD = new ThreadLocal<Boolean>();
     private static XSharedPreferences activationPrefs;
     private static long lastActivationReloadMs;
     private static Paint keyLabelPaint;
+    private static volatile Typeface keyLabelTypeface;
+    private static volatile long lastModuleNetworkCheckMs;
+    private static volatile boolean lastModuleNetworkBlocked;
 
     @Override
     public void initZygote(StartupParam startupParam) {
@@ -84,6 +124,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         }
         log("loaded " + lpparam.packageName);
         PersonalizationDelegate.handleLoadPackage(lpparam);
+        boolean referenceVisualHookActive = PersonalizationDelegate.shouldRunReferenceHook();
         ClassCatalog catalog = ClassCatalog.from(
                 lpparam.appInfo == null ? null : lpparam.appInfo.sourceDir,
                 lpparam.appInfo == null ? null : lpparam.appInfo.splitSourceDirs,
@@ -92,12 +133,19 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         hookImeService(lpparam.classLoader, catalog);
         hookExactKeyboardMethods(lpparam.classLoader, catalog);
         hookHotUpdateBlockers(lpparam.classLoader);
-        hookCandidateColorResources();
-        hookCandidateTextColorMethods(lpparam.classLoader);
-        hookCandidateCanvasTextDrawing();
-        hookCandidateBackgroundAlpha(lpparam.classLoader);
-        hookCandidatePinyinLeftMargin(lpparam.classLoader);
+        if (!referenceVisualHookActive) {
+            hookCandidateColorResources();
+            hookCandidateTextColorMethods(lpparam.classLoader);
+            hookCandidateCanvasTextDrawing();
+            hookCandidateBackgroundAlpha(lpparam.classLoader);
+            hookCandidateBackgroundCorner(lpparam.classLoader);
+            hookCandidatePinyinLeftMargin(lpparam.classLoader);
+        }
         hookKeyLabelDrawing(lpparam.classLoader, catalog);
+        hookStrokeKeyboardLabelDrawing(lpparam.classLoader);
+        hookQwertyUpSymbols(lpparam.classLoader);
+        hookPanelAutoReturnClicks(lpparam.classLoader, catalog);
+        hookCustomHaptics(lpparam.classLoader);
         hookKeyboardTouch();
     }
     
@@ -106,6 +154,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
      * 从模块自己的 XSharedPreferences 读取激活状态。
      */
     private static boolean isModuleActivated() {
+        if (isModuleNetworkBlocked()) {
+            return false;
+        }
         try {
             if (ActionConfig.hasDirectHookConfig()) {
                 return ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false);
@@ -124,6 +175,61 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             activationPrefs = null;
         }
         return isActivatedFromSystemProperty();
+    }
+
+    private static boolean isModuleNetworkBlocked() {
+        long now = System.currentTimeMillis();
+        if (now - lastModuleNetworkCheckMs < MODULE_NETWORK_CHECK_INTERVAL_MS) {
+            return lastModuleNetworkBlocked;
+        }
+
+        boolean blocked = false;
+        try {
+            Context context = ActionConfig.getHookContext();
+            if (context != null) {
+                PackageManager packageManager = context.getPackageManager();
+                String packageName = ActionConfig.MODULE_PACKAGE;
+                if (packageManager.checkPermission(Manifest.permission.INTERNET, packageName)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    blocked = true;
+                } else {
+                    ApplicationInfo info = packageManager.getApplicationInfo(packageName, 0);
+                    blocked = isInternetAppOpBlocked(context, info.uid, packageName);
+                }
+            }
+        } catch (Throwable throwable) {
+            log("check module network permission failed", throwable);
+        }
+
+        lastModuleNetworkBlocked = blocked;
+        lastModuleNetworkCheckMs = now;
+        return blocked;
+    }
+
+    private static boolean isInternetAppOpBlocked(Context context, int uid, String packageName) {
+        try {
+            Object service = context.getSystemService(Context.APP_OPS_SERVICE);
+            if (!(service instanceof AppOpsManager)) {
+                return false;
+            }
+            AppOpsManager appOps = (AppOpsManager) service;
+            String op = AppOpsManager.permissionToOp(Manifest.permission.INTERNET);
+            if (op == null) {
+                op = OPSTR_INTERNET_FALLBACK;
+            }
+            int mode = appOps.checkOpNoThrow(op, uid, packageName);
+            return isBlockedAppOpMode(mode);
+        } catch (Throwable throwable) {
+            log("internet app-op is not queryable", throwable);
+            return false;
+        }
+    }
+
+    private static boolean isBlockedAppOpMode(int mode) {
+        if (mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_DEFAULT) {
+            return false;
+        }
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || mode != AppOpsManager.MODE_FOREGROUND;
     }
 
     private static void ensureActivationPrefs() {
@@ -259,12 +365,8 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleExactQwertyMove(Object keyboard, Object key, MotionEvent event) {
-        if (event == null || event.getActionMasked() != MotionEvent.ACTION_MOVE) {
-            return false;
-        }
-        String keyId = getKeyId(key);
-        int currentY = Math.round(event.getY(event.getActionIndex()));
-        return handleExactDownMove(keyboard, key, keyId, currentY);
+        // MOVE 事件保持零处理：按下时锁键，抬起时一次性判定，避免横屏/平板滑动过程中串键。
+        return false;
     }
 
     private static boolean handleDynamicT9Like(Object keyboard, Object t9Arg) {
@@ -280,26 +382,15 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean handleDynamicT9LikeMove(Object keyboard, Object t9Arg) {
-        MotionEvent event = getT9LikeMotionEvent(t9Arg);
-        if (event == null) {
-            return false;
-        }
-        if (event.getActionMasked() != MotionEvent.ACTION_MOVE) {
-            return false;
-        }
-        Object key = getT9LikeKey(t9Arg);
-        String keyId = getKeyId(key);
-        Object currentY = getT9LikeCurrentY(t9Arg);
-        if (!(currentY instanceof Integer)) {
-            return false;
-        }
-        return handleExactDownMove(keyboard, key, keyId, (Integer) currentY);
+        // MOVE 事件保持零处理：仅在 ACTION_UP 中按锁定按键触发快捷下滑。
+        return false;
     }
 
     private static boolean handleExactDownMove(Object keyboard, Object key, String keyId, int currentY) {
         if (!isModuleActivated()) {
             return false;
         }
+        keyId = normalizeKeyIdForKeyboard(keyboard, keyId);
         if (keyId == null) {
             return false;
         }
@@ -316,18 +407,20 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         int distance = swipeDistance(keyId, currentY, (Integer) startY);
-        if (distance < 16) {
+        if (distance < 10) {
             return false;
         }
         dismissKeyPopup(key);
-        return distance >= Math.max(40, ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
-                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP) - 10);
+        int configuredThreshold = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP);
+        return distance >= Math.max(24, configuredThreshold - 12);
     }
 
     private static boolean handleExactSwipe(Object keyboard, Object key, MotionEvent event, String keyId, int currentY) {
         if (!isModuleActivated()) {
             return false;
         }
+        keyId = normalizeKeyIdForKeyboard(keyboard, keyId);
         if (keyId == null) {
             return false;
         }
@@ -340,18 +433,41 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         int distance = swipeDistance(keyId, currentY, (Integer) startY);
-        if (distance < ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
-                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)) {
-            return false;
-        }
+        int configuredThreshold = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP);
         String normalizedKeyId = normalizeKeyId(keyId);
-        dismissKeyPopup(key);
-        if (isDuplicateExactAction(normalizedKeyId)) {
+        if (tryCommitQwertyCommaPeriod(keyboard, normalizedKeyId, Float.NaN, (Integer) startY,
+                currentY, Math.max(8, configuredThreshold - 8))) {
+            dismissKeyPopup(key);
+            try {
+                XposedHelpers.callMethod(last, "r", true);
+            } catch (Throwable ignored) {
+            }
+            lastExactActionKey = "qwerty_comma_period";
+            lastExactActionTimeMs = System.currentTimeMillis();
             return true;
+        }
+        if (tryCommitCustomQwertyUpSymbol(keyboard, normalizedKeyId, currentY, (Integer) startY,
+                Math.max(12, configuredThreshold - 8))) {
+            dismissKeyPopup(key);
+            try {
+                XposedHelpers.callMethod(last, "r", true);
+            } catch (Throwable ignored) {
+            }
+            lastExactActionKey = normalizedKeyId;
+            lastExactActionTimeMs = System.currentTimeMillis();
+            return true;
+        }
+        if (distance < Math.max(12, configuredThreshold - 8)) {
+            return false;
         }
         String action = ActionConfig.getActionForHook(normalizedKeyId);
         if ("none".equals(action)) {
             return false;
+        }
+        dismissKeyPopup(key);
+        if (isDuplicateExactAction(normalizedKeyId)) {
+            return true;
         }
         try {
             XposedHelpers.callMethod(last, "r", true);
@@ -401,7 +517,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
 
     private static String getKeyId(Object key) {
         String value = callStringSafe(key, "K");
-        if (isKeyId(value)) {
+        if (isKeyId(value) || isSpecialKeyId(value)) {
             return value;
         }
         if (key == null) {
@@ -411,7 +527,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             if (method.getParameterTypes().length == 0 && method.getReturnType() == String.class) {
                 try {
                     value = (String) method.invoke(key);
-                    if (isKeyId(value)) {
+                    if (isKeyId(value) || isSpecialKeyId(value)) {
                         return value;
                     }
                 } catch (Throwable ignored) {
@@ -423,6 +539,21 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
 
     private static boolean isKeyId(String value) {
         return value != null && value.startsWith("S") && value.contains("_key_");
+    }
+
+    private static boolean isSpecialKeyId(String value) {
+        if (value == null) {
+            return false;
+        }
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        return "space".equals(normalized)
+                || "dot".equals(normalized)
+                || "comma".equals(normalized)
+                || "period".equals(normalized)
+                || ",".equals(value)
+                || "，".equals(value)
+                || ".".equals(value)
+                || "。".equals(value);
     }
 
     private static String callStringSafe(Object receiver, String methodName) {
@@ -492,6 +623,224 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         return keyId;
     }
 
+    private static String normalizeKeyIdForKeyboard(Object keyboard, String keyId) {
+        String normalized = normalizeKeyId(keyId);
+        if (isDeleteLikeKeyId(normalized)) {
+            return null;
+        }
+        if (isStrokeKeyboard(keyboard)) {
+            return normalizeStrokeKeyId(normalized);
+        }
+        return normalized;
+    }
+
+    private static String normalizeStrokeKeyId(String keyId) {
+        if (keyId == null) {
+            return null;
+        }
+        if (keyId.startsWith("S7_key_")) {
+            return keyId;
+        }
+        String normalized = normalizeStrokeKeyIdByPrefix(keyId, "S1_key_");
+        if (normalized != null) {
+            return normalized;
+        }
+        normalized = normalizeStrokeKeyIdByPrefix(keyId, "S2_key_");
+        if (normalized != null) {
+            return normalized;
+        }
+        String value = keyId.toLowerCase(Locale.ROOT);
+        if ("*".equals(keyId) || value.contains("star")) {
+            return "S7_key_star";
+        }
+        if (keyId.contains("@#") || value.contains("symbol") || value.contains("punct")) {
+            return "S7_key_symbol";
+        }
+        if (",".equals(keyId) || "，".equals(keyId) || value.contains("comma")) {
+            return "S7_key_comma";
+        }
+        if ("abc".equals(value) || value.contains("english")) {
+            return "S7_key_abc";
+        }
+        // 在笔画键盘内，未识别的 S1/S2/S3/S4 按键 ID 多数来自微信输入法复用的
+        // 九键/全键盘按键对象。不能透传，否则会命中 qwerty/九键默认快捷动作，
+        // 表现为“旁边未设置的按键也触发”。
+        if (keyId.startsWith("S1_key_")
+                || keyId.startsWith("S2_key_")
+                || keyId.startsWith("S3_key_")
+                || keyId.startsWith("S4_key_")) {
+            return null;
+        }
+        return keyId;
+    }
+
+    private static String normalizeStrokeKeyIdByPrefix(String keyId, String prefix) {
+        if (keyId == null || !keyId.startsWith(prefix)) {
+            return null;
+        }
+        String suffix = keyId.substring(prefix.length());
+        try {
+            int number = Integer.parseInt(suffix);
+            if (number >= 1 && number <= 5) {
+                return "S7_key_" + number;
+            }
+            // 笔画键盘的自绘按键在部分版本/布局下会复用九键/全键盘的数字 ID。
+            // 继续按笔画 3x3 区域映射，避免 S1_key_6 误触发九键默认“粘贴”，
+            // 也让 * / 符号 / 逗号 / ABC 四个特殊键能命中 S7 配置并显示下滑文本。
+            if (number == 6) {
+                return "S7_key_star";
+            }
+            if (number == 7) {
+                return "S7_key_symbol";
+            }
+            if (number == 8) {
+                return "S7_key_comma";
+            }
+            if (number == 9 || number == 0) {
+                return "S7_key_abc";
+            }
+            return null;
+        } catch (Throwable ignored) {
+        }
+        String value = suffix.toLowerCase(Locale.ROOT);
+        if ("star".equals(value) || "asterisk".equals(value)) {
+            return "S7_key_star";
+        }
+        if ("symbol".equals(value) || "symbols".equals(value) || "punct".equals(value) || "punctuation".equals(value)) {
+            return "S7_key_symbol";
+        }
+        if ("comma".equals(value)) {
+            return "S7_key_comma";
+        }
+        if ("abc".equals(value) || "english".equals(value)) {
+            return "S7_key_abc";
+        }
+        if ("S2_key_".equals(prefix)) {
+            // 部分微信输入法版本的笔画键盘复用 26 键对象（q/w/e、a/s/d、z/x/c）绘制/命中。
+            // 在确认当前是笔画键盘后只映射这 9 个核心键，其余字母返回 null，避免相邻未配置键误触发。
+            if ("q".equals(value)) return "S7_key_1";
+            if ("w".equals(value)) return "S7_key_2";
+            if ("e".equals(value)) return "S7_key_3";
+            if ("a".equals(value)) return "S7_key_4";
+            if ("s".equals(value)) return "S7_key_5";
+            if ("d".equals(value)) return "S7_key_star";
+            if ("z".equals(value)) return "S7_key_symbol";
+            if ("x".equals(value)) return "S7_key_comma";
+            if ("c".equals(value)) return "S7_key_abc";
+        }
+        return null;
+    }
+
+    private static boolean isStrokeKeyboard(Object keyboard) {
+        if (keyboard == null) {
+            return containsVisibleStrokeKeyboardRoot();
+        }
+        if (isStrokeKeyboardClass(keyboard.getClass().getName())) {
+            return true;
+        }
+        if (!(keyboard instanceof View)) {
+            return false;
+        }
+        View view = (View) keyboard;
+        if (containsStrokeKeyboardView(view, 0)) {
+            return true;
+        }
+        View root = view.getRootView();
+        return root != null && root != view && containsStrokeKeyboardView(root, 0);
+    }
+
+    private static boolean containsStrokeKeyboardView(View view, int depth) {
+        if (view == null || depth > 8) {
+            return false;
+        }
+        if (isStrokeKeyboardClass(view.getClass().getName())
+                && view.getVisibility() == View.VISIBLE
+                && view.isShown()
+                && view.getWidth() > 0
+                && view.getHeight() > 0) {
+            return true;
+        }
+        if (!(view instanceof ViewGroup)) {
+            return false;
+        }
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            if (containsStrokeKeyboardView(group.getChildAt(i), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsVisibleStrokeKeyboardRoot() {
+        InputMethodService service = imeService;
+        if (service == null) {
+            return false;
+        }
+        try {
+            View root = service.getWindow().getWindow().getDecorView().getRootView();
+            return containsStrokeKeyboardView(root, 0);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static View findVisibleStrokeKeyboardRoot() {
+        InputMethodService service = imeService;
+        if (service == null) {
+            return null;
+        }
+        try {
+            View root = service.getWindow().getWindow().getDecorView().getRootView();
+            return findVisibleStrokeKeyboardView(root, 0);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static View findVisibleStrokeKeyboardView(View view, int depth) {
+        if (view == null || depth > 8) {
+            return null;
+        }
+        if (isStrokeKeyboardClass(view.getClass().getName())
+                && view.getVisibility() == View.VISIBLE
+                && view.isShown()
+                && view.getWidth() > 0
+                && view.getHeight() > 0) {
+            return view;
+        }
+        if (!(view instanceof ViewGroup)) {
+            return null;
+        }
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View found = findVisibleStrokeKeyboardView(group.getChildAt(i), depth + 1);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isStrokeKeyboardClass(String className) {
+        return className != null
+                && (className.contains("S7StrokeT9Keyboard")
+                || (className.contains("Stroke") && className.contains("Keyboard")));
+    }
+
+    private static boolean isDeleteLikeKeyId(String keyId) {
+        if (keyId == null) {
+            return false;
+        }
+        String value = keyId.toLowerCase(Locale.ROOT);
+        return value.contains("delete")
+                || value.contains("backspace")
+                || value.contains("del")
+                || value.contains("退格")
+                || value.contains("删除")
+                || value.contains("回删");
+    }
+
     private static int swipeDistance(String keyId, int currentY, int startY) {
         return Math.round(swipeDistance(keyId, (float) currentY, (float) startY));
     }
@@ -517,8 +866,10 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 || normalized.contains("clipboard")
                 || normalized.contains("setting")
                 || normalized.contains("enter")
-                || normalized.contains("delete")
-                || (!normalized.startsWith("S1_") && !normalized.startsWith("S2_"));
+                || (!normalized.startsWith("S1_")
+                && !normalized.startsWith("S2_")
+                && !normalized.startsWith("S4_")
+                && !normalized.startsWith("S7_"));
     }
 
     private static void hookCandidateColorResources() {
@@ -632,8 +983,8 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             boolean dark = (resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
             return ActionConfig.getIntForHook(
-                    dark ? ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK : ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT,
-                    dark ? ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK : ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT);
+                    ActionConfig.KEY_UI_BRAND_COLOR,
+                    ActionConfig.DEFAULT_UI_BRAND_COLOR);
         } catch (Throwable ignored) {
             return null;
         }
@@ -796,7 +1147,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static void hookCandidateBackgroundAlpha(ClassLoader classLoader) {
-        Class<?> candidateView = findClassSafe("com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d", classLoader);
+        Class<?> candidateView = findClassSafe(CANDIDATE_SELF_VIEW_CLASS, classLoader);
         if (candidateView == null) {
             return;
         }
@@ -807,7 +1158,10 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                     && hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    Integer alpha = configuredCandidateBackgroundAlpha();
+                    if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                        return;
+                    }
+                    Integer alpha = configuredCandidateBackgroundAlpha(isDarkModeForCandidate(param.thisObject));
                     Object result = param.getResult();
                     Integer color = result instanceof Integer ? (Integer) result : null;
                     if (alpha != null && color != null && Color.alpha(color) != 0) {
@@ -818,6 +1172,552 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 log("candidate background alpha hook installed: " + method);
             }
         }
+    }
+
+
+    private static void hookCandidateBackgroundCorner(ClassLoader classLoader) {
+        hookCandidateBackgroundDrawGuard(classLoader);
+        hookCandidateBackgroundDrawReplacement(classLoader);
+        hookCandidateBackgroundCornerFallbacks();
+        if (candidateCornerHookInstalled) {
+            return;
+        }
+        candidateCornerHookInstalled = true;
+        try {
+            Class<?> candidateViewClass = findClassSafe(CANDIDATE_SELF_VIEW_CLASS, classLoader);
+            if (candidateViewClass == null) {
+                candidateCornerHookInstalled = false;
+                return;
+            }
+            int count = 0;
+            Class<?> clazz = candidateViewClass;
+            while (clazz != null) {
+                for (final Method method : clazz.getDeclaredMethods()) {
+                    if (!"g".equals(method.getName())
+                            || method.getParameterTypes().length != 3
+                            || (method.getReturnType() != Integer.TYPE && method.getReturnType() != Integer.class)) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    if (!hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (isFirstCandidateSelfDrawItem(param.thisObject)) {
+                                param.setResult(configuredCandidateBackgroundCornerPx());
+                            }
+                        }
+                    })) {
+                        continue;
+                    }
+                    count++;
+                    log("candidate background corner hook installed: " + method);
+                }
+                clazz = clazz.getSuperclass();
+            }
+            if (count <= 0) {
+                candidateCornerHookInstalled = false;
+                log("candidate background corner method not found, fallback hooks kept");
+            }
+        } catch (Throwable throwable) {
+            candidateCornerHookInstalled = false;
+            log("hook candidate background corner failed", throwable);
+        }
+    }
+
+    private static void hookCandidateBackgroundDrawReplacement(ClassLoader classLoader) {
+        if (candidateBackgroundDrawReplacementHookInstalled) {
+            return;
+        }
+        candidateBackgroundDrawReplacementHookInstalled = true;
+        try {
+            Class<?> candidateViewClass = findClassSafe(CANDIDATE_SELF_VIEW_CLASS, classLoader);
+            if (candidateViewClass == null) {
+                candidateBackgroundDrawReplacementHookInstalled = false;
+                return;
+            }
+            int count = 0;
+            Method publicDraw = findCandidateDrawMethod(candidateViewClass, "P", false);
+            if (publicDraw != null) {
+                XposedBridge.hookMethod(publicDraw, new XC_MethodReplacement(XCallback.PRIORITY_HIGHEST) {
+                    @Override
+                    protected Object replaceHookedMethod(MethodHookParam param) {
+                        if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                            return invokeOriginalCandidateDraw(param);
+                        }
+                        Context context = param.args != null && param.args.length > 0 && param.args[0] instanceof Context
+                                ? (Context) param.args[0]
+                                : null;
+                        Canvas canvas = param.args != null && param.args.length > 1 && param.args[1] instanceof Canvas
+                                ? (Canvas) param.args[1]
+                                : null;
+                        Rect rect = param.args != null && param.args.length > 2 && param.args[2] instanceof Rect
+                                ? (Rect) param.args[2]
+                                : null;
+                        drawCandidateBackground(param.thisObject, context, canvas, rect);
+                        // P() 原始逻辑为：背景 -> J() -> c()。直接替换 P() 可绕过宿主写死的 28px 圆角，
+                        // 但仍保留候选词自身文本/附加内容绘制。
+                        callCandidateDrawStage(param.thisObject, "J", context, canvas, rect);
+                        callCandidateDrawStage(param.thisObject, "c", context, canvas, rect);
+                        return null;
+                    }
+                });
+                count++;
+                log("candidate background public draw replacement installed: " + publicDraw);
+            }
+
+            // 兼容旧版本：如果没有 P(Context,Canvas,Rect)，再替换私有背景绘制方法 e(...)。
+            if (count <= 0) {
+                Method privateDraw = findCandidateDrawMethod(candidateViewClass, "e", true);
+                if (privateDraw != null) {
+                    XposedBridge.hookMethod(privateDraw, new XC_MethodReplacement(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected Object replaceHookedMethod(MethodHookParam param) {
+                            if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                                return invokeOriginalCandidateDraw(param);
+                            }
+                            Context context = param.args != null && param.args.length > 0 && param.args[0] instanceof Context
+                                    ? (Context) param.args[0]
+                                    : null;
+                            Canvas canvas = param.args != null && param.args.length > 1 && param.args[1] instanceof Canvas
+                                    ? (Canvas) param.args[1]
+                                    : null;
+                            Rect rect = param.args != null && param.args.length > 2 && param.args[2] instanceof Rect
+                                    ? (Rect) param.args[2]
+                                    : null;
+                            drawCandidateBackground(param.thisObject, context, canvas, rect);
+                            return null;
+                        }
+                    });
+                    count++;
+                    log("candidate background private draw replacement installed: " + privateDraw);
+                }
+            }
+            if (count <= 0) {
+                candidateBackgroundDrawReplacementHookInstalled = false;
+                log("candidate background draw replacement method not found, fallback hooks kept");
+            }
+        } catch (Throwable throwable) {
+            candidateBackgroundDrawReplacementHookInstalled = false;
+            log("hook candidate background draw replacement failed", throwable);
+        }
+    }
+
+    private static Object invokeOriginalCandidateDraw(XC_MethodHook.MethodHookParam param) {
+        try {
+            return XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args);
+        } catch (Throwable throwable) {
+            log("invoke original candidate draw failed", throwable);
+            return null;
+        }
+    }
+
+    private static Method findCandidateDrawMethod(Class<?> candidateViewClass, String name, boolean requirePrivate) {
+        Class<?> clazz = candidateViewClass;
+        while (clazz != null) {
+            for (Method method : clazz.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (!name.equals(method.getName())
+                        || method.getReturnType() != Void.TYPE
+                        || params.length != 3
+                        || params[0] != Context.class
+                        || params[1] != Canvas.class
+                        || params[2] != Rect.class) {
+                    continue;
+                }
+                if (requirePrivate && !Modifier.isPrivate(method.getModifiers())) {
+                    continue;
+                }
+                method.setAccessible(true);
+                return method;
+            }
+            clazz = clazz.getSuperclass();
+        }
+        return null;
+    }
+
+    private static void drawCandidateBackground(Object candidateView, Context context, Canvas canvas, Rect parentRect) {
+        if (canvas == null || parentRect == null) {
+            return;
+        }
+        if (!isFirstCandidateSelfDrawItem(candidateView)) {
+            return;
+        }
+        Paint paint = candidateBackgroundPaint;
+        if (paint == null) {
+            paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setStyle(Paint.Style.FILL);
+            candidateBackgroundPaint = paint;
+        }
+        paint.setColor(configuredCandidateBackgroundColor(candidateView, context));
+        Rect rect = candidateBackgroundRect(candidateView, parentRect, context);
+        float radius = configuredCandidateBackgroundCornerPx();
+        canvas.drawRoundRect(new RectF(rect), radius, radius, paint);
+    }
+
+    private static int originalCandidateBackgroundColor(Object candidateView) {
+        Object original = callMethodSafe(candidateView, "g");
+        return original instanceof Integer ? (Integer) original : Color.TRANSPARENT;
+    }
+
+    private static void callCandidateDrawStage(Object candidateView, String methodName, Context context, Canvas canvas, Rect rect) {
+        if (candidateView == null || context == null || canvas == null || rect == null) {
+            return;
+        }
+        try {
+            XposedHelpers.callMethod(candidateView, methodName, context, canvas, rect);
+        } catch (Throwable throwable) {
+            log("call candidate draw stage failed: " + methodName, throwable);
+        }
+    }
+
+    private static int configuredCandidateBackgroundColor(Object candidateView, Context context) {
+        Object original = callMethodSafe(candidateView, "g");
+        Integer originalColor = original instanceof Integer ? (Integer) original : null;
+        // d.P() 会绘制候选区里的多个 self-draw 子对象。原始颜色透明的子对象不能强行填色，
+        // 否则候选词背景会出现大块/错层的“诡异颜色”。只对宿主原本可见的背景层应用自定义颜色。
+        if (originalColor != null && Color.alpha(originalColor) == 0) {
+            return originalColor;
+        }
+        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
+            return originalColor != null ? originalColor : Color.TRANSPARENT;
+        }
+        boolean night = false;
+        try {
+            Context ctx = context != null ? context : (imeService == null ? null : imeService);
+            if (ctx == null) {
+                Object candidateContext = callMethodSafe(candidateView, "k");
+                if (candidateContext instanceof Context) {
+                    ctx = (Context) candidateContext;
+                }
+            }
+            if (ctx != null) {
+                int mode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                night = mode == Configuration.UI_MODE_NIGHT_YES;
+            }
+        } catch (Throwable ignored) {
+        }
+        int color = ActionConfig.getIntForHook(
+                night ? ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK : ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT,
+                night ? ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK : ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT);
+        Integer configuredAlpha = configuredCandidateBackgroundAlpha(night);
+        int alpha = configuredAlpha == null ? Color.alpha(color) : configuredAlpha;
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private static Rect candidateBackgroundRect(Object candidateView, Rect parentRect, Context context) {
+        Object rectObject = callMethodSafe(candidateView, "v", parentRect);
+        Rect rect = rectObject instanceof Rect ? new Rect((Rect) rectObject) : new Rect(parentRect);
+        // 首位候选词内容左边距是通过 item root 的 left padding 调整的；原始背景矩形不吃
+        // 这个 padding，导致“首选词背景”仍贴着原始左边界。只在首位候选词 item root
+        // 上给背景左边界追加同一套候选词左边距，避免影响拼音栏/其它候选词/子绘制层。
+        Object itemRoot = findCandidateItemRoot(candidateView);
+        if (itemRoot != null && isFirstCandidateItemRoot(itemRoot)) {
+            int leftInset = configuredCandidateBackgroundLeftMarginPx(context, itemRoot);
+            if (leftInset > 0) {
+                rect.left = Math.min(rect.right, rect.left + leftInset);
+            }
+        }
+        return rect;
+    }
+
+    private static int configuredCandidateBackgroundLeftMarginPx(Context context, Object candidateView) {
+        int dp = ActionConfig.getIntForHook(
+                ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN,
+                ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN);
+        if (dp <= 0) {
+            return 0;
+        }
+        try {
+            Context ctx = context != null ? context : (imeService == null ? null : imeService);
+            if (ctx == null) {
+                Object candidateContext = callMethodSafe(candidateView, "k");
+                if (candidateContext instanceof Context) {
+                    ctx = (Context) candidateContext;
+                }
+            }
+            float density = ctx == null ? Resources.getSystem().getDisplayMetrics().density : ctx.getResources().getDisplayMetrics().density;
+            return Math.round(dp * density);
+        } catch (Throwable ignored) {
+            return dp;
+        }
+    }
+
+    private static boolean isFirstCandidateSelfDrawItem(Object candidateView) {
+        Object itemRoot = findCandidateItemRoot(candidateView);
+        return itemRoot != null && isFirstCandidateItemRoot(itemRoot);
+    }
+
+    private static Object findCandidateItemRoot(Object candidateView) {
+        Object current = candidateView;
+        for (int depth = 0; current != null && depth < 8; depth++) {
+            Integer position = candidateItemPosition(current);
+            if (position != null) {
+                return current;
+            }
+            Object parent = findCandidateSelfDrawParent(current);
+            if (parent == current) {
+                return null;
+            }
+            current = parent;
+        }
+        return null;
+    }
+
+    private static boolean isFirstCandidateItemRoot(Object itemRoot) {
+        Integer position = candidateItemPosition(itemRoot);
+        return position != null
+                && position == 0
+                && isNormalCandidateItemRoot(itemRoot)
+                && (isCandidateContainerItemRoot(itemRoot)
+                || CANDIDATE_ITEM_ROOT_CLASS.equals(itemRoot.getClass().getName()));
+    }
+
+    private static boolean isNormalCandidateItemRoot(Object itemRoot) {
+        Object holder = callMethodSafe(itemRoot, "p0");
+        Object candidate = findBoundImeCandidate(holder);
+        if (candidate == null) {
+            return true;
+        }
+        Object special = callMethodSafe(candidate, "t");
+        return !(special instanceof Boolean) || !((Boolean) special);
+    }
+
+    private static Object findBoundImeCandidate(Object holder) {
+        if (holder == null) {
+            return null;
+        }
+        try {
+            Class<?> clazz = holder.getClass();
+            while (clazz != null) {
+                Field[] fields = clazz.getDeclaredFields();
+                for (Field field : fields) {
+                    Class<?> type = field.getType();
+                    if (type == null || !"com.tencent.wetype.plugin.hld.candidate.b".equals(type.getName())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(holder);
+                    if (value != null) {
+                        return value;
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isCandidateContainerItemRoot(Object itemRoot) {
+        Object rootView = callMethodSafe(itemRoot, "t");
+        return rootView instanceof View
+                && isViewResourceEntryName((View) rootView,
+                "candidate_container_rv",
+                "hardware_keyboard_candidate_recyclerview");
+    }
+
+    private static Integer candidateItemPosition(Object candidateView) {
+        if (candidateView == null) {
+            return null;
+        }
+        try {
+            if (!CANDIDATE_ITEM_ROOT_CLASS.equals(candidateView.getClass().getName())) {
+                return null;
+            }
+            Object position = callMethodSafe(candidateView, "o0");
+            return position instanceof Integer ? (Integer) position : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object findCandidateSelfDrawParent(Object candidateView) {
+        if (candidateView == null) {
+            return null;
+        }
+        try {
+            Class<?> clazz = candidateView.getClass();
+            while (clazz != null) {
+                Field[] fields = clazz.getDeclaredFields();
+                for (Field field : fields) {
+                    if (!isCandidateSelfDrawClass(field.getType())) {
+                        field.setAccessible(true);
+                        Object maybeRoot = field.get(candidateView);
+                        if (candidateItemPosition(maybeRoot) != null) {
+                            return maybeRoot;
+                        }
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(candidateView);
+                    if (value != null && value != candidateView) {
+                        return value;
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isCandidateSelfDrawClass(Class<?> clazz) {
+        while (clazz != null) {
+            if (CANDIDATE_SELF_VIEW_CLASS.equals(clazz.getName())) {
+                return true;
+            }
+            clazz = clazz.getSuperclass();
+        }
+        return false;
+    }
+
+    private static void hookCandidateBackgroundDrawGuard(ClassLoader classLoader) {
+        try {
+            Class<?> candidateViewClass = findClassSafe(CANDIDATE_SELF_VIEW_CLASS, classLoader);
+            if (candidateViewClass == null) {
+                return;
+            }
+            int count = 0;
+            Class<?> clazz = candidateViewClass;
+            while (clazz != null) {
+                for (Method method : clazz.getDeclaredMethods()) {
+                    Class<?>[] params = method.getParameterTypes();
+                    if (method.getReturnType() != Void.TYPE
+                            || params.length != 3
+                            || params[0] != Context.class
+                            || params[1] != Canvas.class
+                            || params[2] != Rect.class
+                            || !"e".equals(method.getName())) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
+                                return;
+                            }
+                            Integer depth = CANDIDATE_BACKGROUND_DRAW_DEPTH.get();
+                            CANDIDATE_BACKGROUND_DRAW_DEPTH.set(depth == null ? 1 : depth + 1);
+                        }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            Integer depth = CANDIDATE_BACKGROUND_DRAW_DEPTH.get();
+                            if (depth == null || depth <= 0) {
+                                return;
+                            }
+                            int next = Math.max(0, depth - 1);
+                            if (next == 0) {
+                                CANDIDATE_BACKGROUND_DRAW_DEPTH.remove();
+                            } else {
+                                CANDIDATE_BACKGROUND_DRAW_DEPTH.set(next);
+                            }
+                        }
+                    });
+                    count++;
+                    log("candidate background draw guard installed: " + method);
+                }
+                clazz = clazz.getSuperclass();
+            }
+            if (count <= 0) {
+                log("candidate background draw guard method not found, stack fallback kept");
+            }
+        } catch (Throwable throwable) {
+            log("hook candidate background draw guard failed", throwable);
+        }
+    }
+
+    private static void hookCandidateBackgroundCornerFallbacks() {
+        if (candidateCornerFallbackHookInstalled) {
+            return;
+        }
+        candidateCornerFallbackHookInstalled = true;
+        try {
+            XposedHelpers.findAndHookMethod(GradientDrawable.class, "setCornerRadius", float.class,
+                    new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isCandidateBackgroundDrawActive()) {
+                                param.args[0] = (float) configuredCandidateBackgroundCornerPx();
+                            }
+                        }
+                    });
+            XposedHelpers.findAndHookMethod(GradientDrawable.class, "setCornerRadii", float[].class,
+                    new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isCandidateBackgroundDrawActive()) {
+                                float radius = configuredCandidateBackgroundCornerPx();
+                                param.args[0] = new float[]{radius, radius, radius, radius, radius, radius, radius, radius};
+                            }
+                        }
+                    });
+            XposedHelpers.findAndHookMethod(Canvas.class, "drawRoundRect", RectF.class, float.class, float.class, Paint.class,
+                    new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isCandidateBackgroundDrawActive()) {
+                                float radius = configuredCandidateBackgroundCornerPx();
+                                param.args[1] = radius;
+                                param.args[2] = radius;
+                            }
+                        }
+                    });
+            XposedHelpers.findAndHookMethod(Canvas.class, "drawRoundRect",
+                    float.class, float.class, float.class, float.class, float.class, float.class, Paint.class,
+                    new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isCandidateBackgroundDrawActive()) {
+                                float radius = configuredCandidateBackgroundCornerPx();
+                                param.args[4] = radius;
+                                param.args[5] = radius;
+                            }
+                        }
+                    });
+            log("candidate background corner fallback hooks installed");
+        } catch (Throwable throwable) {
+            candidateCornerFallbackHookInstalled = false;
+            log("hook candidate background corner fallback failed", throwable);
+        }
+    }
+
+    private static boolean isCandidateBackgroundDrawActive() {
+        Integer depth = CANDIDATE_BACKGROUND_DRAW_DEPTH.get();
+        return depth != null && depth > 0;
+    }
+
+    private static boolean isCandidateSelfDrawStack() {
+        try {
+            StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+            for (StackTraceElement element : stack) {
+                String name = element.getClassName();
+                if ("com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d".equals(name)
+                        || (name != null && name.startsWith("com.tencent.wetype.plugin.hld.candidate.selfdraw."))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static int configuredCandidateBackgroundCornerPx() {
+        int dp = ActionConfig.getIntForHook(ActionConfig.KEY_UI_CANDIDATE_BG_CORNER,
+                ActionConfig.DEFAULT_UI_CANDIDATE_BG_CORNER);
+        dp = Math.max(0, Math.min(60, dp));
+        if (candidateCornerCacheDp == dp) {
+            return candidateCornerCachePx;
+        }
+        int px = Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                dp,
+                Resources.getSystem().getDisplayMetrics()));
+        candidateCornerCacheDp = dp;
+        candidateCornerCachePx = px;
+        return px;
     }
 
     private static void hookCandidatePinyinLeftMargin(ClassLoader classLoader) {
@@ -860,13 +1760,41 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 dark ? ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK : ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT);
     }
 
-    private static Integer configuredCandidateBackgroundAlpha() {
+    private static Integer configuredCandidateBackgroundAlpha(boolean dark) {
         if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_APPEARANCE_ENABLED,
                 ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)) {
             return null;
         }
-        return Math.max(0, Math.min(255, ActionConfig.getIntForHook(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA,
-                ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)));
+        String modeKey = dark
+                ? ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_DARK
+                : ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_LIGHT;
+        int modeDefault = dark
+                ? ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA_DARK
+                : ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA_LIGHT;
+        boolean hasModeValue = ActionConfig.hasModuleConfigForHook(modeKey)
+                || ActionConfig.hasDirectHookConfig(modeKey);
+        int alpha = hasModeValue
+                ? ActionConfig.getIntForHook(modeKey, modeDefault)
+                : ActionConfig.getIntForHook(
+                        ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA,
+                        ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA);
+        return Math.max(0, Math.min(255, alpha));
+    }
+
+    private static boolean isDarkModeForCandidate(Object candidateView) {
+        try {
+            Context ctx = imeService;
+            Object candidateContext = callMethodSafe(candidateView, "k");
+            if (candidateContext instanceof Context) {
+                ctx = (Context) candidateContext;
+            }
+            if (ctx != null) {
+                return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private static void applyCandidatePinyinLeftMargin(View view) {
@@ -893,6 +1821,128 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (DEBUG) {
             XposedBridge.log("WxSwipeActions: " + message + "\n" + throwable);
         }
+    }
+
+    private static void hookQwertyUpSymbols(ClassLoader classLoader) {
+        if (qwertyUpSymbolHookInstalled) {
+            return;
+        }
+        Class<?> keyDataClass = findClassSafe("com.tencent.wetype.plugin.hld.keyboard.selfdraw.bean.KeyData", classLoader);
+        if (keyDataClass == null) {
+            return;
+        }
+        int count = 0;
+        for (final Method method : keyDataClass.getDeclaredMethods()) {
+            if (Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 0
+                    || method.getReturnType() != String.class) {
+                continue;
+            }
+            method.setAccessible(true);
+            if (hookMethodOnce(method, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (Boolean.TRUE.equals(QWERTY_UP_SYMBOL_GUARD.get())) {
+                        return;
+                    }
+                    String original = param.getResult() instanceof String ? (String) param.getResult() : null;
+                    QWERTY_UP_SYMBOL_GUARD.set(Boolean.TRUE);
+                    try {
+                        String keyId = getKeyDataIdForSymbol(param.thisObject, method);
+                        String custom = ActionConfig.getQwertyUpSymbolForHook(keyId);
+                        if (custom == null || custom.length() == 0) {
+                            return;
+                        }
+                        if (shouldReplaceQwertyUpSymbolResult(keyId, original)) {
+                            param.setResult(custom);
+                        }
+                    } finally {
+                        QWERTY_UP_SYMBOL_GUARD.remove();
+                    }
+                }
+            })) {
+                count++;
+            }
+        }
+        qwertyUpSymbolHookInstalled = count > 0;
+        log("qwerty up symbol hooks=" + count);
+    }
+
+    private static boolean shouldReplaceQwertyUpSymbolResult(String keyId, String original) {
+        keyId = normalizeKeyId(keyId);
+        if (!ActionConfig.isQwertyLetterKeyIdForHook(keyId) || original == null) {
+            return false;
+        }
+        String value = ActionConfig.sanitizeQwertyUpSymbol(original);
+        if (value.length() == 0 || isKeyId(value) || value.length() > 4) {
+            return false;
+        }
+        String keyName = keyId.substring("S2_key_".length());
+        if (value.equalsIgnoreCase(keyName)) {
+            return false;
+        }
+        String defaultSymbol = ActionConfig.defaultQwertyUpSymbol(keyId);
+        return value.equals(defaultSymbol);
+    }
+
+    private static String getKeyDataIdForSymbol(Object keyData, Method currentMethod) {
+        if (keyData == null) {
+            return null;
+        }
+        String[] likelyNames = {"getId", "getKeyId", "getKeyID", "getKeyName", "K"};
+        for (String name : likelyNames) {
+            String value = callStringSafe(keyData, name);
+            if (isKeyId(value)) {
+                return value;
+            }
+        }
+        for (Method method : keyData.getClass().getMethods()) {
+            if (method == currentMethod
+                    || method.getParameterTypes().length != 0
+                    || method.getReturnType() != String.class
+                    || Modifier.isStatic(method.getModifiers())) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                String value = (String) method.invoke(keyData);
+                if (isKeyId(value)) {
+                    return value;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return getKeyDataIdFromFields(keyData, new HashSet<Object>());
+    }
+
+    private static String getKeyDataIdFromFields(Object object, Set<Object> visited) {
+        if (object == null || visited == null || !visited.add(object) || visited.size() > 40) {
+            return null;
+        }
+        if (object instanceof String) {
+            return isKeyId((String) object) ? (String) object : null;
+        }
+        if (object instanceof Number || object instanceof Boolean || object instanceof Character || object.getClass().isEnum()) {
+            return null;
+        }
+        Class<?> clazz = object.getClass();
+        while (clazz != null) {
+            for (Field field : clazz.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(object);
+                    if (value instanceof String && isKeyId((String) value)) {
+                        return (String) value;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            clazz = clazz.getSuperclass();
+        }
+        return null;
     }
 
     private static void hookKeyLabelDrawing(ClassLoader classLoader, ClassCatalog catalog) {
@@ -939,15 +1989,6 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)) {
             return;
         }
-        String keyId = getKeyId(key);
-        String action = ActionConfig.getActionForHook(normalizeKeyId(keyId));
-        if ("none".equals(action)) {
-            return;
-        }
-        String label = ActionConfig.labelForAction(action);
-        if (label == null || label.length() == 0) {
-            return;
-        }
         Object rectObject = getKeyRect(key);
         if (!(rectObject instanceof Rect)) {
             return;
@@ -956,14 +1997,43 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (rect.width() <= 0 || rect.height() <= 0) {
             return;
         }
+        String keyId = normalizeDrawnKeyId(key, rect);
+        if (keyId == null) {
+            return;
+        }
+        String action = ActionConfig.getActionForHook(keyId);
+        if ("none".equals(action)) {
+            return;
+        }
+        if (strokeKeyboardLabelHookInstalled
+                && keyId.startsWith("S7_key_")
+                && !isStrokeSpecialKey(keyId)) {
+            return;
+        }
+        drawConfiguredKeyLabelInRect(canvas, getKeyView(key), keyId, rect);
+    }
+
+    private static void drawConfiguredKeyLabelInRect(Canvas canvas, View view, String keyId, Rect rect) {
+        String action = ActionConfig.getActionForHook(keyId);
+        if ("none".equals(action)) {
+            return;
+        }
+        String label = ActionConfig.labelForAction(action);
+        if (label == null || label.length() == 0) {
+            return;
+        }
         Paint paint = keyLabelPaint;
         if (paint == null) {
             paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setTextAlign(Paint.Align.CENTER);
             keyLabelPaint = paint;
         }
-        int textColor = keyLabelColor(key);
+        int textColor = keyLabelColor(view);
         paint.setColor(textColor);
+        Typeface typeface = resolveKeyLabelTypeface();
+        if (typeface != null) {
+            paint.setTypeface(typeface);
+        }
         float scaledDensity = 1f;
         try {
             if (imeService != null) {
@@ -971,7 +2041,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             }
         } catch (Throwable ignored) {
         }
-        float configuredTextSize = configuredLabelTextSize(normalizeKeyId(keyId)) * scaledDensity;
+        float configuredTextSize = configuredLabelTextSize(keyId) * scaledDensity;
         float minTextSize = 1f * scaledDensity;
         float textSize = Math.max(minTextSize, Math.min(configuredTextSize, rect.height() * 0.42f));
         paint.setTextSize(textSize);
@@ -984,9 +2054,135 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X) * scaledDensity;
         float y = rect.top + rect.height() * 0.88f - (metrics.ascent + metrics.descent) / 2f;
         y = Math.min(y, rect.bottom - Math.max(1f, rect.height() * 0.03f) - metrics.descent);
-        y += ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y,
+        // Android Canvas y-coordinates grow downward, while the UI describes this as an
+        // up/down offset: positive values should move the swipe label upward.
+        y -= ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y,
                 ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y) * scaledDensity;
         canvas.drawText(label, x, y, paint);
+    }
+
+    private static Typeface resolveKeyLabelTypeface() {
+        Typeface cached = keyLabelTypeface;
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            Context context = imeService;
+            if (context == null) {
+                return Typeface.DEFAULT;
+            }
+            Typeface typeface = Typeface.createFromAsset(context.getAssets(), "fonts/WE-Regular.ttf");
+            if (typeface != null) {
+                keyLabelTypeface = typeface;
+                return typeface;
+            }
+        } catch (Throwable ignored) {
+        }
+        return Typeface.DEFAULT;
+    }
+
+    private static String normalizeDrawnKeyId(Object key, Rect rect) {
+        View keyView = getKeyView(key);
+        View strokeView = findVisibleStrokeKeyboardRoot();
+        if (strokeView != null && rect != null) {
+            String located = LayoutKeyLocator.locate(strokeView, rect.centerX(), rect.centerY());
+            if (located != null) {
+                String normalizedLocated = normalizeKeyIdForKeyboard(strokeView, located);
+                if (normalizedLocated != null) {
+                    return normalizedLocated;
+                }
+            }
+        }
+        String direct = normalizeKeyIdForKeyboard(keyView, getKeyId(key));
+        if (direct != null && ActionConfig.isActionKeyForHook(direct)) {
+            return direct;
+        }
+        return direct;
+    }
+
+    private static boolean isStrokeSpecialKey(String keyId) {
+        return "S7_key_star".equals(keyId)
+                || "S7_key_symbol".equals(keyId)
+                || "S7_key_comma".equals(keyId)
+                || "S7_key_abc".equals(keyId);
+    }
+
+    private static void hookStrokeKeyboardLabelDrawing(ClassLoader classLoader) {
+        if (strokeKeyboardLabelHookInstalled) {
+            return;
+        }
+        Class<?> strokeClass = findClassSafe("com.tencent.wetype.plugin.hld.keyboard.selfdraw.S7StrokeT9Keyboard", classLoader);
+        if (strokeClass == null) {
+            return;
+        }
+        int count = 0;
+        for (Method method : strokeClass.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if (method.getReturnType() == Void.TYPE
+                    && params.length == 1
+                    && params[0] == Canvas.class
+                    && ("onDraw".equals(method.getName()) || "dispatchDraw".equals(method.getName()))) {
+                if (hookMethodOnce(method, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.thisObject instanceof View && param.args[0] instanceof Canvas) {
+                            drawStrokeKeyboardLabels((Canvas) param.args[0], (View) param.thisObject);
+                        }
+                    }
+                })) {
+                    count++;
+                }
+            }
+        }
+        if (count == 0) {
+            for (Method method : strokeClass.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (method.getReturnType() == Void.TYPE && params.length == 1 && params[0] == Canvas.class) {
+                    if (hookMethodOnce(method, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.thisObject instanceof View && param.args[0] instanceof Canvas) {
+                                drawStrokeKeyboardLabels((Canvas) param.args[0], (View) param.thisObject);
+                            }
+                        }
+                    })) {
+                        count++;
+                        break;
+                    }
+                }
+            }
+        }
+        if (count > 0) {
+            strokeKeyboardLabelHookInstalled = true;
+            log("stroke keyboard label hook installed count=" + count);
+        }
+    }
+
+    private static void drawStrokeKeyboardLabels(Canvas canvas, View view) {
+        if (canvas == null || view == null || !isModuleActivated()) {
+            return;
+        }
+        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_SWIPE_LABEL_ENABLED,
+                ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)) {
+            return;
+        }
+        String[] keys = new String[]{
+                "S7_key_1", "S7_key_2", "S7_key_3",
+                "S7_key_4", "S7_key_5", "S7_key_star",
+                "S7_key_symbol", "S7_key_comma", null,
+                "S7_key_abc", null, null
+        };
+        for (int i = 0; i < keys.length; i++) {
+            String keyId = keys[i];
+            if (keyId == null) {
+                continue;
+            }
+            Rect rect = LayoutKeyLocator.strokeKeyRect(view, keyId);
+            if (rect == null) {
+                continue;
+            }
+            drawConfiguredKeyLabelInRect(canvas, view, keyId, rect);
+        }
     }
 
     private static void hookImeService(ClassLoader classLoader, ClassCatalog catalog) {
@@ -1181,8 +2377,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                         state.pointerId = event.getPointerId(pointerIndex);
                         state.startX = event.getX(pointerIndex);
                         state.startY = event.getY(pointerIndex);
+                        state.downTime = event.getEventTime();
                         state.keyId = LayoutKeyLocator.locate(view, state.startX, state.startY);
                         state.cancelSent = false;
+                        state.invalid = false;
+                        state.estimatedKeyHeight = estimateKeyHeight(view, state.keyId);
                         TOUCH_STATES.put(view, state);
                         log("down " + view.getClass().getName() + " key=" + state.keyId);
                     }
@@ -1193,35 +2392,846 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         }
     }
 
-    private static boolean handleActionMoveBeforeOriginal(View view, MotionEvent event) {
+    private static void hookPanelAutoReturnClicks(ClassLoader classLoader, ClassCatalog catalog) {
+        if (panelAutoReturnHookInstalled) {
+            return;
+        }
+        panelAutoReturnHookInstalled = true;
+        hookClipboardAutoReturnClick(classLoader, catalog);
+        hookEmojiAutoReturnClick(classLoader,
+                "com.tencent.wetype.plugin.hld.emoji.u",
+                "com.tencent.wetype.plugin.hld.emoji.b0",
+                "com.tencent.wetype.plugin.hld.sticker.p",
+                "com.tencent.wetype.plugin.hld.sticker.q",
+                "com.tencent.wetype.plugin.hld.sticker.j");
+    }
+
+    private static void hookClipboardAutoReturnClick(ClassLoader classLoader, ClassCatalog catalog) {
+        hookClipboardRecordViewHolderClick(classLoader, catalog);
+        Class<?> clazz = findClassSafe("com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView", classLoader);
+        if (clazz == null) {
+            return;
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if (!"m".equals(method.getName())
+                    || method.getReturnType() != Void.TYPE
+                    || params.length != 2
+                    || params[1] != Integer.TYPE) {
+                continue;
+            }
+            if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Context context = contextFromClipboardObject(param.thisObject);
+                    if (ActionConfig.getBooleanForHook(
+                            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
+                            ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)) {
+                        Object firstArg = param.args != null && param.args.length > 0 ? param.args[0] : null;
+                        int itemIndex = param.args != null && param.args.length > 1 && param.args[1] instanceof Integer
+                                ? (Integer) param.args[1]
+                                : -1;
+                        Object indexedRecord = findClipboardRecordAtIndex(param.thisObject, itemIndex);
+                        pinClipboardRecordToTopFromCandidates(context, firstArg, indexedRecord, param.thisObject);
+                    }
+                    if (ActionConfig.getBooleanForHook(
+                            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+                            ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)) {
+                        schedulePanelAutoReturn("clipboard");
+                    }
+                }
+            })) {
+                log("clipboard auto return hook installed: " + method);
+            }
+        }
+    }
+
+    private static void hookClipboardRecordViewHolderClick(ClassLoader classLoader, ClassCatalog catalog) {
+        Set<Class<?>> classes = new LinkedHashSet<Class<?>>();
+        Class<?> knownClass = findClassSafe("com.tencent.wetype.plugin.hld.clipboard.y", classLoader);
+        if (knownClass != null) {
+            classes.add(knownClass);
+        }
+        if (catalog != null) {
+            for (String className : catalog.byPrefix("com.tencent.wetype.plugin.hld.clipboard.")) {
+                Class<?> candidate = findClassSafe(className, classLoader);
+                if (candidate != null && declaresOnClickView(candidate)) {
+                    classes.add(candidate);
+                }
+            }
+        }
+        for (Class<?> clazz : classes) {
+            for (Method method : clazz.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (!"onClick".equals(method.getName())
+                        || method.getReturnType() != Void.TYPE
+                        || params.length != 1
+                        || !View.class.isAssignableFrom(params[0])) {
+                    continue;
+                }
+                if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        View clicked = param.args != null && param.args.length > 0 && param.args[0] instanceof View
+                                ? (View) param.args[0]
+                                : null;
+                        if (findClipboardRecord(param.thisObject) == null) {
+                            return;
+                        }
+                        if (ActionConfig.getBooleanForHook(
+                                ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
+                                ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)) {
+                            Context context = clicked != null ? clicked.getContext() : contextFromClipboardObject(param.thisObject);
+                            pinClipboardRecordToTop(param.thisObject, context);
+                        }
+                        if (ActionConfig.getBooleanForHook(
+                                ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+                                ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)) {
+                            schedulePanelAutoReturn("clipboard_record");
+                        }
+                    }
+                })) {
+                    log("clipboard record auto return hook installed: " + method);
+                }
+            }
+        }
+    }
+
+    private static boolean declaresOnClickView(Class<?> clazz) {
+        if (clazz == null) {
+            return false;
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            Class<?>[] params = method.getParameterTypes();
+            if ("onClick".equals(method.getName())
+                    && method.getReturnType() == Void.TYPE
+                    && params.length == 1
+                    && View.class.isAssignableFrom(params[0])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean pinClipboardRecordToTopFromCandidates(Context context, Object... candidates) {
+        if (candidates == null) {
+            return false;
+        }
+        for (Object candidate : candidates) {
+            if (pinClipboardRecordToTop(candidate, context)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Context contextFromClipboardObject(Object source) {
+        if (source instanceof View) {
+            return ((View) source).getContext();
+        }
+        Object view = callMethodSafe(source, "t");
+        if (view instanceof View) {
+            return ((View) view).getContext();
+        }
+        return imeService;
+    }
+
+    private static boolean pinClipboardRecordToTop(Object holder, Context context) {
+        if (!isModuleActivated() || holder == null) {
+            return false;
+        }
+        try {
+            Object record = findClipboardRecord(holder);
+            if (record == null) {
+                return false;
+            }
+            String content = clipboardRecordContent(record);
+            if (content == null || content.length() == 0) {
+                return false;
+            }
+            Object manager = clipboardDaoManager(record.getClass().getClassLoader());
+            Object dao = manager == null ? null : callMethodSafe(manager, "a");
+            if (dao == null) {
+                dao = manager;
+            }
+            if (deleteClipboardRecordInDao(dao, record)) {
+                scheduleClipboardContentReCopy(content, context);
+                log("clipboard record deleted and copied again for pin-top");
+                return true;
+            }
+
+            long oldTime = clipboardRecordTime(record);
+            long now = hostCurrentTimeMillis(record.getClass().getClassLoader());
+            if (now <= oldTime) {
+                now = oldTime + 1L;
+            }
+            updateClipboardRecordTime(record, now);
+            boolean updated = false;
+            if (updateClipboardRecordInDao(dao, record)) {
+                updated = true;
+                log("clipboard record pinned to top");
+            }
+            boolean copied = scheduleClipboardContentReCopy(content, context);
+            return updated || copied;
+        } catch (Throwable throwable) {
+            log("pin clipboard record failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean scheduleClipboardContentReCopy(final String content, Context context) {
+        try {
+            if (content == null || content.length() == 0) {
+                return false;
+            }
+            final Context ctx = context != null ? context : imeService;
+            if (ctx == null) {
+                return false;
+            }
+            Object service = ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (!(service instanceof ClipboardManager)) {
+                return false;
+            }
+            final ClipboardManager clipboard = (ClipboardManager) service;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip();
+            }
+            try {
+                clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
+            } catch (Throwable throwable) {
+                log("clear clipboard with empty clip failed", throwable);
+            }
+            Handler handler = new Handler(Looper.getMainLooper());
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("", content));
+                        log("clipboard record copied again for pin-top");
+                    } catch (Throwable throwable) {
+                        log("delayed copy clipboard record for pin-top failed", throwable);
+                    }
+                }
+            }, 160L);
+            return true;
+        } catch (Throwable throwable) {
+            log("copy clipboard record for pin-top failed", throwable);
+            return false;
+        }
+    }
+
+    private static Object findClipboardRecord(Object holder) {
+        if (holder == null) {
+            return null;
+        }
+        if (isClipboardRecordCandidate(holder)) {
+            return holder;
+        }
+        Object genericRecord = null;
+        try {
+            Class<?> clazz = holder.getClass();
+            while (clazz != null) {
+                for (Field field : clazz.getDeclaredFields()) {
+                    Class<?> type = field.getType();
+                    if (type == null) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(holder);
+                    if (value == null) {
+                        continue;
+                    }
+                    if ("com.tencent.wetype.plugin.hld.clipboard.b0".equals(type.getName())) {
+                        return value;
+                    }
+                    if (genericRecord == null && isClipboardRecordCandidate(value)) {
+                        genericRecord = value;
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return XposedHelpers.getObjectField(holder, "f22483r");
+        } catch (Throwable ignored) {
+        }
+        return genericRecord;
+    }
+
+    private static Object findClipboardRecordAtIndex(Object source, int index) {
+        if (source == null || index < 0) {
+            return null;
+        }
+        try {
+            Class<?> clazz = source.getClass();
+            while (clazz != null) {
+                for (Field field : clazz.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(source);
+                    Object record = clipboardRecordFromIndexedValue(value, index);
+                    if (record != null) {
+                        return record;
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Object clipboardRecordFromIndexedValue(Object value, int index) {
+        if (value == null || index < 0) {
+            return null;
+        }
+        if (value instanceof Iterable) {
+            int current = 0;
+            for (Object item : (Iterable<?>) value) {
+                Object record = isClipboardRecordCandidate(item) ? item : findClipboardRecord(item);
+                if (record != null) {
+                    if (current == index) {
+                        return record;
+                    }
+                    current++;
+                }
+                if (current > index + 16) {
+                    break;
+                }
+            }
+            return null;
+        }
+        Class<?> valueClass = value.getClass();
+        if (valueClass.isArray()) {
+            int length = java.lang.reflect.Array.getLength(value);
+            int current = 0;
+            for (int i = 0; i < length; i++) {
+                Object item = java.lang.reflect.Array.get(value, i);
+                Object record = isClipboardRecordCandidate(item) ? item : findClipboardRecord(item);
+                if (record != null) {
+                    if (current == index) {
+                        return record;
+                    }
+                    current++;
+                }
+                if (current > index + 16) {
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object clipboardDaoManager(ClassLoader classLoader) {
+        try {
+            Class<?> managerClass = findClassSafe("com.tencent.wetype.plugin.hld.dao.c", classLoader);
+            if (managerClass == null) {
+                return null;
+            }
+            Object known = null;
+            try {
+                known = XposedHelpers.getStaticObjectField(managerClass, "f22766a");
+            } catch (Throwable ignored) {
+            }
+            if (known != null) {
+                return known;
+            }
+            for (Field field : managerClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                Class<?> type = field.getType();
+                if (type == null || (!type.isAssignableFrom(managerClass) && !managerClass.isAssignableFrom(type))) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value != null) {
+                    return value;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isClipboardRecordCandidate(Object value) {
+        if (value == null
+                || value instanceof View
+                || value instanceof Context
+                || value instanceof CharSequence
+                || value instanceof java.util.Collection
+                || value instanceof Map) {
+            return false;
+        }
+        String className = value.getClass().getName();
+        if (className == null || !className.startsWith("com.tencent.wetype.plugin.hld.clipboard.")) {
+            return false;
+        }
+        String content = clipboardRecordContent(value);
+        return content != null && content.length() > 0;
+    }
+
+    private static String clipboardRecordContent(Object record) {
+        if (record == null) {
+            return null;
+        }
+        Object contentObject = callMethodSafe(record, "a");
+        if (contentObject instanceof String && ((String) contentObject).length() > 0) {
+            return (String) contentObject;
+        }
+        try {
+            Class<?> clazz = record.getClass();
+            while (clazz != null) {
+                for (Field field : clazz.getDeclaredFields()) {
+                    if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(record);
+                    if (value instanceof String && ((String) value).length() > 0) {
+                        return (String) value;
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static long clipboardRecordTime(Object record) {
+        Object oldTimeObject = callMethodSafe(record, "c");
+        if (oldTimeObject instanceof Number) {
+            return ((Number) oldTimeObject).longValue();
+        }
+        try {
+            Class<?> clazz = record.getClass();
+            while (clazz != null) {
+                for (Field field : clazz.getDeclaredFields()) {
+                    Class<?> type = field.getType();
+                    if (Modifier.isStatic(field.getModifiers()) ||
+                            (type != Long.TYPE && type != Long.class && type != Integer.TYPE && type != Integer.class)) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object value = field.get(record);
+                    if (value instanceof Number) {
+                        long time = ((Number) value).longValue();
+                        if (time > 946656000000L) {
+                            return time;
+                        }
+                    }
+                }
+                clazz = clazz.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
+    }
+
+    private static boolean updateClipboardRecordTime(Object record, long timestamp) {
+        if (invokeClipboardTimeSetter(record, "t", timestamp)) {
+            return true;
+        }
+        try {
+            for (Method method : record.getClass().getMethods()) {
+                if (Modifier.isStatic(method.getModifiers())
+                        || method.getParameterTypes().length != 1
+                        || method.getName().length() > 2) {
+                    continue;
+                }
+                Class<?> type = method.getParameterTypes()[0];
+                if (type != Long.TYPE && type != Long.class && type != Integer.TYPE && type != Integer.class) {
+                    continue;
+                }
+                if (invokeClipboardTimeSetter(record, method.getName(), timestamp)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean invokeClipboardTimeSetter(Object record, String methodName, long timestamp) {
+        if (record == null || methodName == null) {
+            return false;
+        }
+        for (Method method : record.getClass().getMethods()) {
+            if (!methodName.equals(method.getName())
+                    || Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 1) {
+                continue;
+            }
+            Class<?> type = method.getParameterTypes()[0];
+            if (type != Long.TYPE && type != Long.class && type != Integer.TYPE && type != Integer.class) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                method.invoke(record, type == Integer.TYPE || type == Integer.class ? (int) timestamp : timestamp);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static boolean updateClipboardRecordInDao(Object dao, Object record) {
+        if (dao == null || record == null) {
+            return false;
+        }
+        if (invokeClipboardDaoMethod(dao, record, "c")) {
+            return true;
+        }
+        for (Method method : dao.getClass().getMethods()) {
+            if (Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 1
+                    || method.getName().length() > 2) {
+                continue;
+            }
+            Class<?> param = method.getParameterTypes()[0];
+            if (!param.isAssignableFrom(record.getClass())) {
+                continue;
+            }
+            if (invokeClipboardDaoMethod(dao, record, method.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean deleteClipboardRecordInDao(Object dao, Object record) {
+        if (dao == null || record == null) {
+            return false;
+        }
+        if (invokeAnnotatedClipboardDaoMethod(dao, record, "androidx.room.Delete")) {
+            return true;
+        }
+        String[] preferredNames = {"delete", "remove"};
+        for (String name : preferredNames) {
+            if (invokeClipboardDaoMethod(dao, record, name)) {
+                return true;
+            }
+        }
+        for (Method method : dao.getClass().getMethods()) {
+            if (Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 1
+                    || method.getName().length() > 2
+                    || method.getName().equals("c")) {
+                continue;
+            }
+            Class<?> param = method.getParameterTypes()[0];
+            if (!param.isAssignableFrom(record.getClass())) {
+                continue;
+            }
+            Class<?> returnType = method.getReturnType();
+            if (returnType != Integer.TYPE
+                    && returnType != Integer.class
+                    && returnType != Void.TYPE) {
+                continue;
+            }
+            if (invokeClipboardDaoMethod(dao, record, method.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean invokeAnnotatedClipboardDaoMethod(Object dao, Object record, String annotationName) {
+        if (dao == null || record == null || annotationName == null) {
+            return false;
+        }
+        for (Method method : dao.getClass().getMethods()) {
+            if (Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 1) {
+                continue;
+            }
+            Class<?> param = method.getParameterTypes()[0];
+            if (!param.isAssignableFrom(record.getClass())) {
+                continue;
+            }
+            if (!hasMethodAnnotation(method, annotationName)) {
+                continue;
+            }
+            if (invokeClipboardDaoMethod(dao, record, method.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasMethodAnnotation(Method method, String annotationName) {
+        if (method == null || annotationName == null) {
+            return false;
+        }
+        if (methodHasDirectAnnotation(method, annotationName)) {
+            return true;
+        }
+        Class<?> owner = method.getDeclaringClass();
+        Class<?>[] params = method.getParameterTypes();
+        while (owner != null) {
+            for (Class<?> iface : owner.getInterfaces()) {
+                if (interfaceMethodHasAnnotation(iface, method.getName(), params, annotationName)) {
+                    return true;
+                }
+            }
+            owner = owner.getSuperclass();
+        }
+        return false;
+    }
+
+    private static boolean interfaceMethodHasAnnotation(
+            Class<?> iface,
+            String methodName,
+            Class<?>[] params,
+            String annotationName) {
+        if (iface == null) {
+            return false;
+        }
+        try {
+            Method candidate = iface.getMethod(methodName, params);
+            if (methodHasDirectAnnotation(candidate, annotationName)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Class<?> parent : iface.getInterfaces()) {
+            if (interfaceMethodHasAnnotation(parent, methodName, params, annotationName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean methodHasDirectAnnotation(Method method, String annotationName) {
+        java.lang.annotation.Annotation[] annotations = method.getAnnotations();
+        for (java.lang.annotation.Annotation annotation : annotations) {
+            if (annotation == null || annotation.annotationType() == null) {
+                continue;
+            }
+            if (annotationName.equals(annotation.annotationType().getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean invokeClipboardDaoMethod(Object dao, Object record, String methodName) {
+        if (dao == null || record == null || methodName == null) {
+            return false;
+        }
+        for (Method method : dao.getClass().getMethods()) {
+            if (!methodName.equals(method.getName())
+                    || Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 1) {
+                continue;
+            }
+            Class<?> param = method.getParameterTypes()[0];
+            if (!param.isAssignableFrom(record.getClass())) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                Object result = method.invoke(dao, record);
+                Class<?> returnType = method.getReturnType();
+                if ((returnType == Integer.TYPE || returnType == Integer.class)
+                        && result instanceof Number) {
+                    return ((Number) result).intValue() > 0;
+                }
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static long hostCurrentTimeMillis(ClassLoader classLoader) {
+        try {
+            Class<?> timeClass = findClassSafe("com.tencent.mm.model.a", classLoader);
+            if (timeClass != null) {
+                Object companion = XposedHelpers.getStaticObjectField(timeClass, "f14235a");
+                Object value = callMethodSafe(companion, "d");
+                if (value instanceof Number) {
+                    return ((Number) value).longValue();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return System.currentTimeMillis();
+    }
+
+    private static void hookEmojiAutoReturnClick(ClassLoader classLoader, String... classNames) {
+        if (classNames == null) {
+            return;
+        }
+        for (String className : classNames) {
+            Class<?> clazz = findClassSafe(className, classLoader);
+            if (clazz == null) {
+                continue;
+            }
+            for (Method method : clazz.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (!"onClick".equals(method.getName())
+                        || method.getReturnType() != Void.TYPE
+                        || params.length != 1
+                        || !View.class.isAssignableFrom(params[0])) {
+                    continue;
+                }
+                if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (ActionConfig.getBooleanForHook(
+                                ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
+                                ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)) {
+                            schedulePanelAutoReturn("emoji");
+                        }
+                    }
+                })) {
+                    log("emoji auto return hook installed: " + method);
+                }
+            }
+        }
+    }
+
+    private static boolean isViewResourceEntryName(View view, String... names) {
+        if (view == null || names == null) {
+            return false;
+        }
+        try {
+            int id = view.getId();
+            if (id == View.NO_ID) {
+                return false;
+            }
+            String entryName = view.getResources().getResourceEntryName(id);
+            if (entryName == null) {
+                return false;
+            }
+            for (String name : names) {
+                if (entryName.equals(name)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void schedulePanelAutoReturn(String reason) {
         if (!isModuleActivated()) {
-            return false;
+            return;
         }
-        TouchState state = TOUCH_STATES.get(view);
-        if (state == null || state.cancelSent) {
-            return state != null && state.cancelSent;
+        long now = System.currentTimeMillis();
+        if (now - lastPanelAutoReturnMs >= 0L && now - lastPanelAutoReturnMs < 180L) {
+            return;
         }
-        int pointerIndex = event.findPointerIndex(state.pointerId);
-        if (pointerIndex < 0) {
-            return false;
+        lastPanelAutoReturnMs = now;
+        InputMethodService service = imeService;
+        if (service == null) {
+            return;
         }
-        String keyId = state.keyId;
-        if (keyId == null) {
-            keyId = LayoutKeyLocator.locate(view, state.startX, state.startY);
-            state.keyId = keyId;
+        log("panel auto return reason=" + reason);
+        ActionExecutor.returnToMainKeyboardDelayed(service, 16L);
+    }
+
+    private static void hookCustomHaptics(ClassLoader classLoader) {
+        if (hapticHookInstalled) {
+            return;
         }
-        float distance = swipeDistance(keyId, event.getY(pointerIndex), state.startY);
-        if (distance < dp(view, 16)) {
-            return false;
+        Class<?> rootClass = findClassSafe(WETYPE_ROOT_VIEW_CLASS, classLoader);
+        if (rootClass == null) {
+            return;
         }
-        String action = ActionConfig.getActionForHook(normalizeKeyId(keyId));
-        if ("none".equals(action)) {
-            return false;
+        try {
+            Method method = rootClass.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
+            if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    View view = param.thisObject instanceof View ? (View) param.thisObject : null;
+                    MotionEvent event = param.args != null && param.args.length > 0 && param.args[0] instanceof MotionEvent
+                            ? (MotionEvent) param.args[0]
+                            : null;
+                    maybePerformCustomHaptic(view, event);
+                }
+            })) {
+                hapticHookInstalled = true;
+                log("custom haptic hook installed: " + method);
+            }
+        } catch (Throwable throwable) {
+            log("hook custom haptics failed", throwable);
         }
-        dismissKeyPopup(findKeyboardKeyById(view, keyId));
-        state.cancelSent = true;
-        cancelKeyboardTouch(view, event);
-        return true;
+    }
+
+    private static void maybePerformCustomHaptic(View view, MotionEvent event) {
+        if (view == null || event == null || !isModuleActivated()) {
+            return;
+        }
+        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_HAPTIC_ENABLED,
+                ActionConfig.DEFAULT_HAPTIC_ENABLED)) {
+            return;
+        }
+        int action = event.getActionMasked();
+        boolean isDown;
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            isDown = true;
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            isDown = false;
+        } else {
+            return;
+        }
+        int mode = ActionConfig.getIntForHook(
+                isDown ? ActionConfig.KEY_HAPTIC_DOWN_MODE : ActionConfig.KEY_HAPTIC_UP_MODE,
+                isDown ? ActionConfig.DEFAULT_HAPTIC_DOWN_MODE : ActionConfig.DEFAULT_HAPTIC_UP_MODE);
+        if (mode <= 0) {
+            return;
+        }
+        if (mode == 1) {
+            int style = ActionConfig.getIntForHook(
+                    isDown ? ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE : ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE,
+                    isDown ? ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE : ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE);
+            try {
+                view.performHapticFeedback(ActionConfig.hapticConstantForIndex(style));
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if (mode == 2) {
+            int duration = ActionConfig.getIntForHook(
+                    isDown ? ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS : ActionConfig.KEY_HAPTIC_UP_DURATION_MS,
+                    isDown ? ActionConfig.DEFAULT_HAPTIC_DOWN_DURATION_MS : ActionConfig.DEFAULT_HAPTIC_UP_DURATION_MS);
+            int strength = ActionConfig.getIntForHook(
+                    isDown ? ActionConfig.KEY_HAPTIC_DOWN_STRENGTH : ActionConfig.KEY_HAPTIC_UP_STRENGTH,
+                    isDown ? ActionConfig.DEFAULT_HAPTIC_DOWN_STRENGTH : ActionConfig.DEFAULT_HAPTIC_UP_STRENGTH);
+            vibrateCompat(view, duration, strength);
+        }
+    }
+
+    private static void vibrateCompat(View view, int durationMs, int amplitude) {
+        try {
+            Vibrator vibrator = (Vibrator) view.getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                return;
+            }
+            long duration = Math.max(1L, Math.min(200L, durationMs));
+            int strength = Math.max(1, Math.min(255, amplitude));
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(duration, strength));
+            } else {
+                vibrator.vibrate(duration);
+            }
+        } catch (Throwable throwable) {
+            log("perform custom haptic failed", throwable);
+        }
+    }
+
+    private static boolean handleActionMoveBeforeOriginal(View view, MotionEvent event) {
+        // 高频 MOVE 保持零处理：按下时锁定 keyId，抬起时一次性按起点判断。
+        // 之前 MOVE 阶段横向越界会把自然斜滑标记 invalid，导致“滑了但没反应”。
+        return false;
     }
 
     private static boolean handleActionUpBeforeOriginal(View view, MotionEvent event, int pointerId) {
@@ -1237,30 +3247,201 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             return false;
         }
         TOUCH_STATES.remove(view);
+        if (state.invalid) {
+            return false;
+        }
+        long duration = Math.max(0L, event.getEventTime() - state.downTime);
+        if (duration > 2000L) {
+            return false;
+        }
         int pointerIndex = event.findPointerIndex(state.pointerId);
         if (pointerIndex < 0) {
             pointerIndex = event.getActionIndex();
         }
         int configured = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_THRESHOLD_DP,
                 ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP);
-        int threshold = Math.max(dp(view, configured), Math.round(view.getHeight() * 0.12f));
         String keyId = state.keyId;
         if (keyId == null) {
             keyId = LayoutKeyLocator.locate(view, state.startX, state.startY);
         }
-        if (swipeDistance(keyId, event.getY(pointerIndex), state.startY) < threshold) {
+        float currentX = event.getX(pointerIndex);
+        float currentY = event.getY(pointerIndex);
+        if (!isMostlyVerticalSwipe(view, currentX, state.startX, currentY - state.startY)) {
             return false;
         }
-        String action = ActionConfig.getActionForHook(normalizeKeyId(keyId));
+        float keyHeight = state.estimatedKeyHeight > 1f ? state.estimatedKeyHeight : estimateKeyHeight(view, keyId);
+        int threshold = swipeThresholdPx(view, configured, keyHeight);
+        if (tryCommitQwertyCommaPeriod(view, keyId, state.startX, state.startY, currentY,
+                qwertyPunctuationUpThresholdPx(view, threshold, keyHeight))) {
+            cancelKeyboardTouch(view, event);
+            clearPressedState(view);
+            return true;
+        }
+        keyId = normalizeKeyIdForKeyboard(view, keyId);
+        if (keyId == null) {
+            return false;
+        }
+        if (tryCommitCustomQwertyUpSymbol(view, keyId, currentY, state.startY, threshold)) {
+            cancelKeyboardTouch(view, event);
+            clearPressedState(view);
+            return true;
+        }
+        float distance = swipeDistance(keyId, currentY, state.startY);
+        if (distance < threshold) {
+            return false;
+        }
+        if (distance > Math.max(1f, keyHeight) * 4.0f) {
+            return false;
+        }
+        String action = ActionConfig.getActionForHook(keyId);
         if ("none".equals(action)) {
             log("swipe ignored key=" + keyId);
-            return false;
+            // Unconfigured upward swipes may be native alternate symbols, such as qwerty comma to period.
+            if (isUpSwipe(currentY, state.startY)) {
+                return false;
+            }
+            if (isStrokeKeyboard(view)) {
+                return false;
+            }
+            // 已达到有效下滑阈值但该键未配置动作时，也拦截原生 UP，避免平板横屏下
+            // 原生键盘在 MOVE 阶段串到相邻键并弹出相邻键符号面板。
+            cancelKeyboardTouch(view, event);
+            clearPressedState(view);
+            return true;
         }
-        dismissKeyPopup(findKeyboardKeyById(view, keyId));
-        cancelKeyboardTouch(view, event);
+        long now = System.currentTimeMillis();
+        if (now - lastSwipeActionMs >= 0L && now - lastSwipeActionMs < 100L) {
+            cancelKeyboardTouch(view, event);
+            clearPressedState(view);
+            return true;
+        }
+        lastSwipeActionMs = now;
+        // 不再通过反射遍历键盘对象查找按键来关闭气泡；该路径在部分机型/布局上会带来约 1 秒迟钝感。
+        // ACTION_CANCEL + 清 pressed 状态足以阻断原生输入并收起按下态。
         boolean done = executeSwipeAction(action, view);
+        cancelKeyboardTouch(view, event);
+        clearPressedState(view);
         log("swipe key=" + keyId + " action=" + action + " done=" + done);
         return done;
+    }
+
+    private static boolean isUpSwipe(float currentY, float startY) {
+        return currentY < startY;
+    }
+
+    private static int qwertyPunctuationUpThresholdPx(View view, int threshold, float keyHeight) {
+        int minPx = view == null ? 8 : dp(view, 8);
+        int keyCap = Math.round(Math.max(1f, keyHeight) * 0.28f);
+        if (keyCap <= 0) {
+            return Math.max(minPx, threshold);
+        }
+        return Math.max(minPx, Math.min(threshold, keyCap));
+    }
+
+    private static boolean tryCommitQwertyCommaPeriod(Object source, String keyId, float startX,
+                                                     float startY, float currentY, int threshold) {
+        if (currentY >= startY) {
+            return false;
+        }
+        float upDistance = startY - currentY;
+        if (upDistance < Math.max(8, threshold)) {
+            return false;
+        }
+        if (!isQwertyCommaPeriodKey(source, keyId, startX, startY)) {
+            return false;
+        }
+        InputMethodService service = resolveImeService(source);
+        if (service == null) {
+            return false;
+        }
+        try {
+            InputConnection ic = service.getCurrentInputConnection();
+            boolean done = ic != null && ic.commitText("。", 1);
+            if (done) {
+                log("commit qwerty comma period key=" + keyId);
+            }
+            return done;
+        } catch (Throwable throwable) {
+            log("commit qwerty comma period failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean isQwertyCommaPeriodKey(Object source, String keyId, float startX, float startY) {
+        if (isStrokeKeyboard(source)) {
+            return false;
+        }
+        String normalized = normalizeKeyId(keyId);
+        if (normalized != null) {
+            String value = normalized.trim().toLowerCase(Locale.ROOT);
+            if (value.startsWith("s7_")) {
+                return false;
+            }
+            if ("dot".equals(value)
+                    || "comma".equals(value)
+                    || "period".equals(value)
+                    || "s2_key_dot".equals(value)
+                    || "s2_key_comma".equals(value)
+                    || ",".equals(normalized)
+                    || "，".equals(normalized)
+                    || ".".equals(normalized)
+                    || "。".equals(normalized)) {
+                return true;
+            }
+        }
+        return source instanceof View && isQwertyCommaPeriodGeometry((View) source, startX, startY);
+    }
+
+    private static boolean isQwertyCommaPeriodGeometry(View view, float x, float y) {
+        if (view == null || !isQwertyKeyboardView(view)) {
+            return false;
+        }
+        float width = Math.max(1f, view.getWidth());
+        float height = Math.max(1f, view.getHeight());
+        int row = (int) (y / (height / 4f));
+        if (row != 3) {
+            return false;
+        }
+        float unit = width / 10.0f;
+        return x >= unit * 0.85f && x <= unit * 2.55f;
+    }
+
+    private static boolean tryCommitCustomQwertyUpSymbol(Object source, String keyId,
+                                                        float currentY, float startY, int threshold) {
+        if (currentY >= startY) {
+            return false;
+        }
+        String normalizedKeyId = normalizeKeyId(keyId);
+        if (!ActionConfig.isQwertyLetterKeyIdForHook(normalizedKeyId)) {
+            return false;
+        }
+        float upDistance = startY - currentY;
+        if (upDistance < Math.max(8, threshold)) {
+            return false;
+        }
+        String symbol = ActionConfig.getQwertyUpSymbolForHook(normalizedKeyId);
+        if (symbol == null || symbol.length() == 0) {
+            return false;
+        }
+        String defaultSymbol = ActionConfig.defaultQwertyUpSymbol(normalizedKeyId);
+        if (symbol.equals(defaultSymbol)) {
+            return false;
+        }
+        InputMethodService service = resolveImeService(source);
+        if (service == null) {
+            return false;
+        }
+        try {
+            InputConnection ic = service.getCurrentInputConnection();
+            boolean done = ic != null && ic.commitText(symbol, 1);
+            if (done) {
+                log("commit custom qwerty up symbol key=" + normalizedKeyId + " symbol=" + symbol);
+            }
+            return done;
+        } catch (Throwable throwable) {
+            log("commit custom qwerty up symbol failed", throwable);
+            return false;
+        }
     }
 
     private static void cancelKeyboardTouch(View view, MotionEvent source) {
@@ -1305,6 +3486,37 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 clearPressedState(group.getChildAt(i));
             }
         }
+    }
+
+    private static boolean isMostlyVerticalSwipe(View view, float currentX, float startX, float deltaY) {
+        float deltaX = Math.abs(currentX - startX);
+        float absDeltaY = Math.abs(deltaY);
+        int tolerance = horizontalSwipeTolerance(view);
+        return deltaX <= tolerance || (absDeltaY > 0f && deltaX <= absDeltaY * 1.35f);
+    }
+
+    private static int horizontalSwipeTolerance(View view) {
+        return Math.max(dp(view, 36), Math.round(view.getWidth() * 0.12f));
+    }
+
+    private static int swipeThresholdPx(View view, int configuredDp, float keyHeight) {
+        int configured = Math.max(1, Math.min(80, configuredDp));
+        int configuredPx = dp(view, configured);
+        boolean stroke = isStrokeKeyboard(view);
+        int minPx = dp(view, stroke ? 6 : 8);
+        int keyCap = Math.round(Math.max(1f, keyHeight) * (stroke ? 0.36f : 0.45f));
+        if (keyCap <= 0) {
+            return Math.max(minPx, configuredPx);
+        }
+        return Math.max(minPx, Math.min(configuredPx, keyCap));
+    }
+
+    private static float estimateKeyHeight(View view, String keyId) {
+        if (view == null) {
+            return 1f;
+        }
+        int rows = 4;
+        return Math.max(1f, view.getHeight() / (float) rows);
     }
 
     private static boolean executeSwipeAction(final String action, final Object keyboard) {
@@ -1470,27 +3682,37 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
 
     private static boolean isKeyboardView(View view) {
         String name = view.getClass().getName();
-        if (name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.")
-                && (name.contains("QwertyKeyboard")
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.contains("handwrite") || lower.contains("handwriting")) {
+            return false;
+        }
+        if (!name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.")) {
+            return false;
+        }
+        return name.contains("QwertyKeyboard")
                 || name.contains("T9Keyboard")
+                || name.contains("NumberKeyboard")
                 || name.endsWith(".S1ChineseT9Keyboard")
                 || name.endsWith(".S2ChineseQwertyKeyboard")
                 || name.endsWith(".S3EnglishQwertyKeyboard")
+                || name.endsWith(".S4NumberKeyboard")
                 || name.endsWith(".S7StrokeT9Keyboard")
                 || name.endsWith(".S8DoublePinT9Keyboard")
                 || name.endsWith(".S9DoublePinQwertyKeyboard")
-                || name.endsWith(".S17WuBiQwertyKeyboard"))) {
-            return true;
-        }
-        if (!TARGET_PACKAGE.equals(view.getContext().getPackageName())) {
+                || name.endsWith(".S17WuBiQwertyKeyboard")
+                || name.endsWith(".S26PureNumberKeyboard");
+    }
+
+    private static boolean isQwertyKeyboardView(View view) {
+        if (view == null) {
             return false;
         }
-        if (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 10) {
-            return true;
-        }
-        return name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.")
-                && view.getWidth() > dp(view, 280)
-                && view.getHeight() > dp(view, 120);
+        String name = view.getClass().getName();
+        return name.contains("QwertyKeyboard")
+                || name.endsWith(".S2ChineseQwertyKeyboard")
+                || name.endsWith(".S3EnglishQwertyKeyboard")
+                || name.endsWith(".S9DoublePinQwertyKeyboard")
+                || name.endsWith(".S17WuBiQwertyKeyboard");
     }
 
     private static int dp(View view, int value) {
@@ -1634,12 +3856,22 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         return null;
     }
 
-    private static int keyLabelColor(Object key) {
+    private static View getKeyView(Object key) {
+        try {
+            Object value = XposedHelpers.callMethod(key, "B");
+            if (value instanceof View) {
+                return (View) value;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static int keyLabelColor(View view) {
         boolean night = false;
         try {
-            Object view = XposedHelpers.callMethod(key, "B");
-            if (view instanceof View) {
-                int mode = ((View) view).getContext().getResources().getConfiguration().uiMode
+            if (view != null) {
+                int mode = view.getContext().getResources().getConfiguration().uiMode
                         & Configuration.UI_MODE_NIGHT_MASK;
                 night = mode == Configuration.UI_MODE_NIGHT_YES;
             }
@@ -1653,16 +3885,22 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
             } catch (Throwable ignored) {
             }
         }
-        String configured = ActionConfig.getStringForHook(night
-                        ? ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK
-                        : ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
-                night ? ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK
-                        : ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT);
+        String configured = ActionConfig.getStringForHook(
+                night ? ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK : ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
+                night ? ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK : ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT);
         try {
             return Color.parseColor(configured);
         } catch (Throwable ignored) {
+            try {
+                return Color.parseColor(night ? ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK : ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT);
+            } catch (Throwable ignoredAgain) {
+                return night ? Color.WHITE : 0xD2181C22;
+            }
         }
-        return night ? Color.argb(230, 255, 255, 255) : Color.argb(210, 24, 28, 34);
+    }
+
+    private static int keyLabelColor(Object key) {
+        return keyLabelColor(getKeyView(key));
     }
 
     private static int configuredLabelTextSize(String keyId) {
@@ -1837,7 +4075,10 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         int pointerId;
         float startX;
         float startY;
+        long downTime;
         String keyId;
         boolean cancelSent;
+        boolean invalid;
+        float estimatedKeyHeight;
     }
 }

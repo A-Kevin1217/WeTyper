@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 
+import com.monet.apptracker.usage.MonetUsageProvider;
+
 public final class StatusReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -23,5 +25,6 @@ public final class StatusReceiver extends BroadcastReceiver {
                 intent.getStringExtra(ActionConfig.KEY_LAST_ACTIVE_STAGE));
         editor.commit();
         ActionConfig.makePrefsReadable(context);
+        MonetUsageProvider.MonetUsageReporter.pingOnce(context.getApplicationContext());
     }
 }

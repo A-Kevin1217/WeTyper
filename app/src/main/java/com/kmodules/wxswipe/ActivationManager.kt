@@ -1,7 +1,6 @@
 package com.kevcore.wetyper
 
 import android.content.Context
-import android.content.SharedPreferences
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -14,7 +13,6 @@ object ActivationManager {
     
     private const val PREFS_NAME = "wetyper_activation_prefs"
     private const val KEY_FIRST_INSTALL_TIME = "first_install_time"
-    private const val KEY_LAST_VALIDATION_TIME = "last_validation_time"
     
     /**
      * 初始化激活管理器
@@ -32,8 +30,8 @@ object ActivationManager {
     }
     
     /**
-     * 启动时验证激活状态
-     * 确保激活状态与设备绑定一致，且激活码未被拉黑
+     * 启动时验证激活状态。
+     * 只做本地状态和联网权限检查，不再按固定时间窗口请求激活码 API。
      */
     private fun validateActivationOnStartup(context: Context) {
         if (ActivationService.isActivated(context)) {
@@ -42,15 +40,8 @@ object ActivationManager {
                 ActivationService.clearActivation(context)
                 return
             }
-            // 检查激活码是否被拉黑（网络异常时不影响使用）
-            val licenseKey = ActivationService.getLicenseKey(context)
-            if (licenseKey != null) {
-                kotlinx.coroutines.runBlocking {
-                    val blacklisted = LicenseValidator.isLicenseBlacklisted(context, licenseKey)
-                    if (blacklisted) {
-                        ActivationService.clearActivation(context)
-                    }
-                }
+            if (clearActivationIfNetworkBlocked(context) != null) {
+                return
             }
         }
     }
@@ -66,14 +57,16 @@ object ActivationManager {
         if (!isValidLicenseFormat(licenseKey)) {
             return ActivationResult.InvalidFormat("激活码格式无效")
         }
+
+        clearActivationIfNetworkBlocked(context)?.let {
+            return ActivationResult.Error(it)
+        }
         
         // 调用验证服务
         val validationResult = LicenseValidator.validateLicense(context, licenseKey)
         
         return when (validationResult) {
             is LicenseValidator.ValidationResult.Success -> {
-                // 记录验证时间
-                recordValidationTime(context)
                 ActivationResult.Success(validationResult.message)
             }
             is LicenseValidator.ValidationResult.Invalid -> {
@@ -89,6 +82,10 @@ object ActivationManager {
      * 根据设备 ID 自动恢复激活状态。
      */
     suspend fun autoActivateByDeviceId(context: Context): ActivationResult {
+        clearActivationIfNetworkBlocked(context)?.let {
+            return ActivationResult.Error(it)
+        }
+
         if (isActivated(context)) {
             return ActivationResult.Success("已激活")
         }
@@ -96,7 +93,6 @@ object ActivationManager {
         val validationResult = LicenseValidator.restoreActivationByDeviceId(context)
         return when (validationResult) {
             is LicenseValidator.ValidationResult.Success -> {
-                recordValidationTime(context)
                 ActivationResult.Success(validationResult.message)
             }
             is LicenseValidator.ValidationResult.Invalid -> {
@@ -107,12 +103,57 @@ object ActivationManager {
             }
         }
     }
+
+    /**
+     * 校验本地已保存的激活状态。
+     * 默认只校验本地状态和 APK 联网权限；force=true 时才请求服务端确认。
+     */
+    suspend fun verifyStoredActivation(context: Context, force: Boolean = false): ActivationResult {
+        if (!ActivationService.isActivated(context)) {
+            return ActivationResult.Invalid("未激活")
+        }
+
+        if (!ActivationService.validateActivation(context)) {
+            ActivationService.clearActivation(context)
+            return ActivationResult.Invalid("本地激活状态已失效")
+        }
+
+        val licenseKey = ActivationService.getLicenseKey(context)?.trim()
+        if (licenseKey.isNullOrBlank()) {
+            ActivationService.clearActivation(context)
+            return ActivationResult.Invalid("本地激活信息缺少激活码")
+        }
+
+        clearActivationIfNetworkBlocked(context)?.let {
+            return ActivationResult.Invalid(it)
+        }
+
+        if (!force) {
+            return ActivationResult.Success("已激活")
+        }
+
+        return when (val validationResult = LicenseValidator.checkLicense(context, licenseKey)) {
+            is LicenseValidator.ValidationResult.Success -> {
+                ActivationResult.Success(validationResult.message)
+            }
+            is LicenseValidator.ValidationResult.Invalid -> {
+                ActivationService.clearActivation(context)
+                ActivationResult.Invalid(validationResult.message)
+            }
+            is LicenseValidator.ValidationResult.Error -> {
+                ActivationService.clearActivation(context)
+                ActivationResult.Error("无法连接激活码 API，已禁用所有功能")
+            }
+        }
+    }
     
     /**
      * 检查是否已激活
      */
     fun isActivated(context: Context): Boolean {
-        return ActivationService.isActivated(context) && ActivationService.validateActivation(context)
+        return ActivationService.isActivated(context) &&
+            ActivationService.validateActivation(context) &&
+            !NetworkAccessGuard.isAppNetworkBlocked(context)
     }
     
     /**
@@ -150,12 +191,12 @@ object ActivationManager {
         return regex.matches(licenseKey)
     }
     
-    /**
-     * 记录验证时间
-     */
-    private fun recordValidationTime(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putLong(KEY_LAST_VALIDATION_TIME, System.currentTimeMillis()).apply()
+    private fun clearActivationIfNetworkBlocked(context: Context): String? {
+        val message = NetworkAccessGuard.getBlockReason(context) ?: return null
+        if (ActivationService.isActivated(context)) {
+            ActivationService.clearActivation(context)
+        }
+        return message
     }
     
     /**

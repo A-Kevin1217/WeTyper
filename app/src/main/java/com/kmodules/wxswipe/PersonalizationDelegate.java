@@ -83,6 +83,20 @@ final class PersonalizationDelegate {
                 ActionConfig.DEFAULT_UI_PANEL_HIDE_ENABLED)
                 || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_LOGO_ENABLED,
                 ActionConfig.DEFAULT_UI_LOGO_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED,
+                ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED,
+                ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED,
+                ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED,
+                ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_BG_WALLPAPER_ENABLED,
+                ActionConfig.DEFAULT_UI_BG_WALLPAPER_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_ENABLED,
+                ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_ENABLED)
+                || ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED,
+                ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_ENABLED)
                 || ActionConfig.getBooleanForHook(ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
                 ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED);
     }

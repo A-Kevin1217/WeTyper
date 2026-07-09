@@ -5,6 +5,12 @@ import com.xposed.wetypehook.R
 
 const val LIGHT_KEY_COLOR_GROUP_ID = "transparent_h6"
 const val DARK_KEY_COLOR_GROUP_ID = "transparent_l0"
+const val LIGHT_FUNCTION_KEY_COLOR_GROUP_ID = "function_key_light"
+const val DARK_FUNCTION_KEY_COLOR_GROUP_ID = "function_key_dark"
+const val LIGHT_SEND_KEY_COLOR_GROUP_ID = "send_key_light"
+const val DARK_SEND_KEY_COLOR_GROUP_ID = "send_key_dark"
+const val LIGHT_KEY_BORDER_COLOR_GROUP_ID = "key_border_light"
+const val DARK_KEY_BORDER_COLOR_GROUP_ID = "key_border_dark"
 
 enum class WeTypeAppearanceColorMode {
     Direct,
@@ -31,7 +37,7 @@ object WeTypeAppearanceColorGroups {
         WeTypeAppearanceColorGroup(
             id = "theme_color",
             displayName = "品牌强调色",
-            defaultColor = 0xFF23c891.toInt(),
+            defaultColor = 0x9F3D85FE.toInt(),
             colorMode = WeTypeAppearanceColorMode.HueShift,
             colorResourceNames = setOf(
                 "Brand", "Brand_100", "Brand_100_CARE", "Brand_120", "Brand_170",
@@ -62,19 +68,47 @@ object WeTypeAppearanceColorGroups {
         ),
         WeTypeAppearanceColorGroup(
             id = LIGHT_KEY_COLOR_GROUP_ID,
-            displayName = "浅色模式按键色",
+            displayName = "浅色模式普通键色",
             defaultColor = 0xABFFFFFF.toInt(),
-            // Scope to the self-draw key fill resources only: normal/QWERTY keys ("white") and
-            // special/function keys ("grey"). Resolved by stable R.color field names so it stays
-            // version-agnostic, and deliberately excludes keys backed by other colors (e.g. the
-            // theme-colored "搜索"/enter key) and unrelated non-key surfaces.
-            colorResourceNames = setOf("ime_skin_key_white_color", "ime_skin_key_grey_color")
+            colorResourceNames = setOf("ime_skin_key_white_color")
         ),
         WeTypeAppearanceColorGroup(
             id = DARK_KEY_COLOR_GROUP_ID,
-            displayName = "深色模式按键色",
+            displayName = "深色模式普通键色",
             defaultColor = 0x2BEDEDED,
-            colorResourceNames = setOf("ime_skin_dark_key_white_color", "ime_skin_dark_key_grey_color")
+            colorResourceNames = setOf("ime_skin_dark_key_white_color")
+        ),
+        WeTypeAppearanceColorGroup(
+            id = LIGHT_FUNCTION_KEY_COLOR_GROUP_ID,
+            displayName = "浅色模式功能键色",
+            defaultColor = 0xABFFFFFF.toInt(),
+            colorResourceNames = setOf("ime_skin_key_grey_color")
+        ),
+        WeTypeAppearanceColorGroup(
+            id = DARK_FUNCTION_KEY_COLOR_GROUP_ID,
+            displayName = "深色模式功能键色",
+            defaultColor = 0x2BEDEDED,
+            colorResourceNames = setOf("ime_skin_dark_key_grey_color")
+        ),
+        WeTypeAppearanceColorGroup(
+            id = LIGHT_SEND_KEY_COLOR_GROUP_ID,
+            displayName = "浅色模式发送键色",
+            defaultColor = 0x9F3D85FE.toInt()
+        ),
+        WeTypeAppearanceColorGroup(
+            id = DARK_SEND_KEY_COLOR_GROUP_ID,
+            displayName = "深色模式发送键色",
+            defaultColor = 0x9F3D85FE.toInt()
+        ),
+        WeTypeAppearanceColorGroup(
+            id = LIGHT_KEY_BORDER_COLOR_GROUP_ID,
+            displayName = "浅色模式按键边框色",
+            defaultColor = 0x00000000
+        ),
+        WeTypeAppearanceColorGroup(
+            id = DARK_KEY_BORDER_COLOR_GROUP_ID,
+            displayName = "深色模式按键边框色",
+            defaultColor = 0x00000000
         )
     )
 

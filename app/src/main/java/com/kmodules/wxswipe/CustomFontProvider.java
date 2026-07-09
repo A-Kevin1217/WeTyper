@@ -1,0 +1,200 @@
+package com.kevcore.wetyper;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+
+public final class CustomFontProvider extends ContentProvider {
+    static final String AUTHORITY = ActionConfig.MODULE_PACKAGE + ".font-provider";
+
+    @Override
+    public boolean onCreate() {
+        return true;
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        if (mode != null && mode.indexOf('w') >= 0) {
+            throw new FileNotFoundException("Read only");
+        }
+        if (uri == null) {
+            throw new FileNotFoundException("Unknown uri");
+        }
+        Context context = getContext();
+        if (context == null) {
+            throw new FileNotFoundException("No context");
+        }
+        String segment = uri.getLastPathSegment();
+        File file;
+        if ("custom".equals(segment)) {
+            file = resolveCustomFont(context);
+        } else if ("wallpaper".equals(segment) || "wallpaper_main".equals(segment)) {
+            file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_PATH);
+        } else if ("wallpaper_clipboard".equals(segment)) {
+            file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_PATH);
+        } else if ("wallpaper_emoji".equals(segment)) {
+            file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_PATH);
+        } else if ("toolbar_logo".equals(segment)) {
+            file = resolveToolbarLogo(context);
+        } else {
+            throw new FileNotFoundException("Unknown uri");
+        }
+        if (file == null || !file.isFile()) {
+            throw new FileNotFoundException("Shared file not found");
+        }
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    @Override
+    public String getType(Uri uri) {
+        if (uri == null) {
+            return "application/octet-stream";
+        }
+        String segment = uri.getLastPathSegment();
+        if ("wallpaper".equals(segment) || "wallpaper_main".equals(segment)
+                || "wallpaper_clipboard".equals(segment) || "wallpaper_emoji".equals(segment)
+                || "toolbar_logo".equals(segment)) {
+            return "image/*";
+        }
+        return "font/ttf";
+    }
+
+    @Override
+    public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+        return null;
+    }
+
+    @Override
+    public Uri insert(Uri uri, ContentValues values) {
+        return null;
+    }
+
+    @Override
+    public int delete(Uri uri, String selection, String[] selectionArgs) {
+        return 0;
+    }
+
+    @Override
+    public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+        return 0;
+    }
+
+    private static File resolveCustomFont(Context context) {
+        File fontsDir = new File(context.getFilesDir(), "fonts");
+        String savedPath = ActionConfig.prefs(context).getString(
+                ActionConfig.KEY_UI_CUSTOM_FONT_PATH,
+                ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH
+        );
+        return validateFontFile(fontsDir, savedPath);
+    }
+
+    private static File validateFontFile(File fontsDir, String path) {
+        if (path == null || path.length() == 0) {
+            return null;
+        }
+        try {
+            File file = new File(path);
+            if (!file.isFile() || !isFontName(file.getName())) {
+                return null;
+            }
+            String dirPath = fontsDir.getCanonicalPath();
+            String filePath = file.getCanonicalPath();
+            if (!filePath.startsWith(dirPath + File.separator)) {
+                return null;
+            }
+            return file;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+
+    private static File resolveWallpaper(Context context, String pathKey) {
+        File wallpapersDir = new File(context.getFilesDir(), "wallpapers");
+        String savedPath = ActionConfig.prefs(context).getString(
+                pathKey,
+                ActionConfig.DEFAULT_UI_BG_WALLPAPER_PATH
+        );
+        return validateWallpaperFile(wallpapersDir, savedPath);
+    }
+
+    private static File validateWallpaperFile(File wallpapersDir, String path) {
+        return validateImageFile(wallpapersDir, path);
+    }
+
+    private static File resolveToolbarLogo(Context context) {
+        File logosDir = new File(context.getFilesDir(), "logos");
+        String savedPath = ActionConfig.prefs(context).getString(
+                ActionConfig.KEY_UI_CUSTOM_LOGO_PATH,
+                ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH
+        );
+        return validateLogoFile(logosDir, savedPath);
+    }
+
+    private static File validateImageFile(File allowedDir, String path) {
+        if (path == null || path.length() == 0) {
+            return null;
+        }
+        try {
+            File file = new File(path);
+            if (!file.isFile() || !isImageName(file.getName())) {
+                return null;
+            }
+            String dirPath = allowedDir.getCanonicalPath();
+            String filePath = file.getCanonicalPath();
+            if (!filePath.startsWith(dirPath + File.separator)) {
+                return null;
+            }
+            return file;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static File validateLogoFile(File allowedDir, String path) {
+        if (path == null || path.length() == 0) {
+            return null;
+        }
+        try {
+            File file = new File(path);
+            if (!file.isFile() || !isImageName(file.getName())) {
+                return null;
+            }
+            String dirPath = allowedDir.getCanonicalPath();
+            String filePath = file.getCanonicalPath();
+            if (!filePath.startsWith(dirPath + File.separator)) {
+                return null;
+            }
+            return file;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isFontName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".ttf") || lower.endsWith(".otf");
+    }
+
+    private static boolean isImageName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".png")
+                || lower.endsWith(".jpg")
+                || lower.endsWith(".jpeg")
+                || lower.endsWith(".webp")
+                || lower.endsWith(".gif");
+    }
+
+}

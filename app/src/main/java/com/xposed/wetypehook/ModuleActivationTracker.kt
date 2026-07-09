@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
+import com.monet.apptracker.usage.MonetUsageProvider
 
 object ModuleActivationTracker {
     private const val MODULE_PACKAGE_NAME = "com.kevcore.wetyper"
@@ -16,6 +17,11 @@ object ModuleActivationTracker {
     const val ACTION_RECORD_ACTIVATION = "$MODULE_PACKAGE_NAME.action.RECORD_ACTIVATION"
     const val EXTRA_SOURCE_PACKAGE = "source_package"
     const val EXTRA_SOURCE_PROCESS = "source_process"
+
+    private const val ACTION_HOOK_ACTIVE = "$MODULE_PACKAGE_NAME.action.HOOK_ACTIVE"
+    private const val KEY_LAST_ACTIVE_TIME = "last_active_time"
+    private const val KEY_LAST_ACTIVE_PACKAGE = "last_active_package"
+    private const val KEY_LAST_ACTIVE_STAGE = "last_active_stage"
 
     private val trustedSourcePackages = setOf(
         "android",
@@ -67,6 +73,13 @@ object ModuleActivationTracker {
             .putExtra(EXTRA_SOURCE_PACKAGE, sourcePackage)
             .putExtra(EXTRA_SOURCE_PROCESS, sourceProcess)
         runCatching { appContext.sendBroadcast(intent) }
+
+        val statusIntent = Intent(ACTION_HOOK_ACTIVE)
+            .setPackage(MODULE_PACKAGE_NAME)
+            .putExtra(KEY_LAST_ACTIVE_TIME, System.currentTimeMillis())
+            .putExtra(KEY_LAST_ACTIVE_PACKAGE, sourcePackage)
+            .putExtra(KEY_LAST_ACTIVE_STAGE, "wetype hook active")
+        runCatching { appContext.sendBroadcast(statusIntent) }
     }
 
     fun readStatus(context: Context): ActivationStatus {
@@ -118,6 +131,7 @@ object ModuleActivationTracker {
             .putString(KEY_LAST_SOURCE_PACKAGE, sourcePackage)
             .putString(KEY_LAST_SOURCE_PROCESS, sourceProcess)
             .apply()
+        MonetUsageProvider.MonetUsageReporter.pingOnce(context.applicationContext ?: context)
     }
 
     private fun preferences(context: Context): SharedPreferences {

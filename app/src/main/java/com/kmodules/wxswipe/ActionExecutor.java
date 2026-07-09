@@ -87,8 +87,14 @@ final class ActionExecutor {
                     return openKeyboardPanel(service, "S11", "s11emojikeyboard", "emojikeyboard", "emoji", "emoticon", "face")
                             || openNamedPanel(service, "emoji", "emoticon", "face");
                 case "symbolpanel":
-                    return openKeyboardPanel(service, "S5", "s5symbolkeyboard", "symbolkeyboard", "symbol", "sym")
+                    return openKeyboardPanelByNeedles(service,
+                            new String[]{"s5symbolkeyboard", "symbolkeyboard", "symbol", "sym"},
+                            new String[]{"number", "pure", "digit"})
                             || openNamedPanel(service, "symbol", "sym");
+                case "numberpanel":
+                    return openKeyboardPanel(service, "S4", "s4numberkeyboard", "numberkeyboard", "number", "digit")
+                            || openKeyboardPanel(service, "S26", "s26purenumberkeyboard", "purenumber", "pure", "digit")
+                            || openNamedPanel(service, "number", "digit", "num");
                 case "modulesettings":
                     return openModuleSettings(service);
                 case "imepicker":
@@ -703,6 +709,39 @@ final class ActionExecutor {
         }
     }
 
+    private static boolean openKeyboardPanelByNeedles(InputMethodService service, String[] includeNeedles, String[] excludeNeedles) {
+        try {
+            ClassLoader loader = service.getClass().getClassLoader();
+            Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
+            Object targetKeyboard = findKeyboardByNameNeedleExcluding(keyboardClass, includeNeedles, excludeNeedles);
+            if (targetKeyboard == null) {
+                return false;
+            }
+            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
+            Field instanceField = modelClass.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object model = instanceField.get(null);
+            if (model == null) {
+                return false;
+            }
+            Bundle bundle = new Bundle();
+            for (Method method : modelClass.getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0].isAssignableFrom(keyboardClass)
+                        && Bundle.class.isAssignableFrom(params[1])) {
+                    method.invoke(model, targetKeyboard, bundle);
+                    return true;
+                }
+            }
+            Method method = modelClass.getMethod("d3", keyboardClass, Bundle.class);
+            method.invoke(model, targetKeyboard, bundle);
+            return true;
+        } catch (Throwable throwable) {
+            HookEntry.log("open keyboard panel by needles failed", throwable);
+            return false;
+        }
+    }
+
     private static boolean openNamedPanel(InputMethodService service, String... needles) {
         if (tryCallKeywordMethod(service, needles)) {
             return true;
@@ -717,6 +756,178 @@ final class ActionExecutor {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    static void returnToMainKeyboardDelayed(final InputMethodService service, long delayMs) {
+        if (service == null) {
+            return;
+        }
+        try {
+            Handler handler = new Handler(Looper.getMainLooper());
+            final long firstDelay = Math.max(0L, delayMs);
+            final long[] delays = new long[]{firstDelay, firstDelay + 80L, firstDelay + 180L};
+            for (final long delay : delays) {
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        returnToMainKeyboard(service);
+                    }
+                }, delay);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static boolean returnToMainKeyboard(InputMethodService service) {
+        if (service == null) {
+            return false;
+        }
+        if (openLastMainKeyboard(service)) {
+            return true;
+        }
+        return openKeyboardPanelByNeedles(service,
+                new String[]{"chineseqwerty", "chineset9", "englishqwerty", "doublepin", "stroke", "wubi"},
+                new String[]{"emoji", "clipboard", "phrase", "symbol", "number", "pure", "setting", "choose", "findword", "handwrite"})
+                || openKeyboardPanel(service, "ChineseQwerty", "chineseqwerty", "qwerty")
+                || openKeyboardPanel(service, "ChineseT9", "chineset9", "t9")
+                || openNamedPanel(service, "mainkeyboard", "firstlevel", "keyboard");
+    }
+
+    private static boolean openLastMainKeyboard(InputMethodService service) {
+        try {
+            ClassLoader loader = service.getClass().getClassLoader();
+            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
+            Field instanceField = modelClass.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object model = instanceField.get(null);
+            if (model == null) {
+                return false;
+            }
+            Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
+            String[] mainNeedles = new String[]{"chineseqwerty", "chineset9", "englishqwerty", "doublepin", "stroke", "wubi"};
+            String[] panelNeedles = new String[]{"emoji", "clipboard", "phrase", "symbol", "number", "pure", "setting", "choose", "findword", "handwrite"};
+            Object targetKeyboard = findPreferredMainKeyboard(model, keyboardClass, mainNeedles, panelNeedles);
+            if (targetKeyboard == null) {
+                targetKeyboard = findKeyboardByNameNeedleExcluding(keyboardClass, mainNeedles, panelNeedles);
+            }
+            return targetKeyboard != null && invokeKeyboardSwitch(modelClass, model, keyboardClass, targetKeyboard, new Bundle());
+        } catch (Throwable throwable) {
+            HookEntry.log("return to main keyboard failed", throwable);
+            return false;
+        }
+    }
+
+    private static Object findPreferredMainKeyboard(Object model, Class<?> keyboardClass, String[] mainNeedles, String[] panelNeedles) {
+        String[] methods = new String[]{"B0", "A0", "r0", "p0"};
+        for (String methodName : methods) {
+            Integer value = callNoArgInt(model, methodName);
+            if (value == null) {
+                continue;
+            }
+            Object keyboard = findKeyboardByValue(keyboardClass, value.intValue());
+            if (keyboard != null && keyboardNeedleScoreExcluding(keyboard, mainNeedles, panelNeedles) > 0) {
+                return keyboard;
+            }
+        }
+        return null;
+    }
+
+    private static Integer callNoArgInt(Object receiver, String methodName) {
+        if (receiver == null || methodName == null) {
+            return null;
+        }
+        try {
+            Method method = receiver.getClass().getMethod(methodName);
+            Object value = method.invoke(receiver);
+            if (value instanceof Integer) {
+                return (Integer) value;
+            }
+            if (value instanceof Number) {
+                return ((Number) value).intValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Integer currentMainKeyboardValue(Object model) {
+        try {
+            Method method = model.getClass().getMethod("p0");
+            Object value = method.invoke(model);
+            if (value instanceof Integer) {
+                return (Integer) value;
+            }
+            if (value instanceof Number) {
+                return ((Number) value).intValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean invokeKeyboardSwitch(Class<?> modelClass, Object model, Class<?> keyboardClass, Object targetKeyboard, Bundle bundle) {
+        try {
+            for (Method method : modelClass.getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0].isAssignableFrom(keyboardClass)
+                        && Bundle.class.isAssignableFrom(params[1])) {
+                    method.invoke(model, targetKeyboard, bundle == null ? new Bundle() : bundle);
+                    return true;
+                }
+            }
+            Method method = modelClass.getMethod("d3", keyboardClass, Bundle.class);
+            method.invoke(model, targetKeyboard, bundle == null ? new Bundle() : bundle);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Object findKeyboardByValue(Class<?> keyboardClass, int value) {
+        try {
+            if (keyboardClass.isEnum()) {
+                Object[] values = keyboardClass.getEnumConstants();
+                if (values != null) {
+                    for (Object item : values) {
+                        Integer itemValue = keyboardValue(item);
+                        if (itemValue != null && itemValue == value) {
+                            return item;
+                        }
+                    }
+                }
+            }
+            for (Field field : keyboardClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object item = field.get(null);
+                Integer itemValue = keyboardValue(item);
+                if (item != null && keyboardClass.isInstance(item) && itemValue != null && itemValue == value) {
+                    return item;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Integer keyboardValue(Object keyboard) {
+        if (keyboard == null) {
+            return null;
+        }
+        try {
+            Method method = keyboard.getClass().getMethod("g");
+            Object value = method.invoke(keyboard);
+            if (value instanceof Integer) {
+                return (Integer) value;
+            }
+            if (value instanceof Number) {
+                return ((Number) value).intValue();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static boolean tryCallKeywordMethod(Object receiver, String... needles) {
@@ -797,6 +1008,59 @@ final class ActionExecutor {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    private static Object findKeyboardByNameNeedleExcluding(Class<?> clazz, String[] includeNeedles, String[] excludeNeedles) {
+        try {
+            Object best = null;
+            int bestScore = 0;
+            if (clazz.isEnum()) {
+                Object[] values = clazz.getEnumConstants();
+                if (values != null) {
+                    for (Object value : values) {
+                        int score = keyboardNeedleScoreExcluding(value, includeNeedles, excludeNeedles);
+                        if (score > bestScore) {
+                            best = value;
+                            bestScore = score;
+                        }
+                    }
+                }
+            }
+            for (Field field : clazz.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value != null && clazz.isInstance(value)) {
+                    int score = Math.max(
+                            nameNeedleScoreExcluding(field.getName(), includeNeedles, excludeNeedles),
+                            keyboardNeedleScoreExcluding(value, includeNeedles, excludeNeedles));
+                    if (score > bestScore) {
+                        best = value;
+                        bestScore = score;
+                    }
+                }
+            }
+            return bestScore > 0 ? best : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int keyboardNeedleScoreExcluding(Object value, String[] includeNeedles, String[] excludeNeedles) {
+        int excludeScore = keyboardNeedleScore(value, excludeNeedles);
+        if (excludeScore > 0) {
+            return 0;
+        }
+        return keyboardNeedleScore(value, includeNeedles);
+    }
+
+    private static int nameNeedleScoreExcluding(String name, String[] includeNeedles, String[] excludeNeedles) {
+        if (nameNeedleScore(name, excludeNeedles) > 0) {
+            return 0;
+        }
+        return nameNeedleScore(name, includeNeedles);
     }
 
     private static boolean matchesNameNeedle(String name, String... needles) {

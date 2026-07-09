@@ -27,6 +27,25 @@
             android:name="xposedscope"
             android:resource="@array/HookList" />
 
+        <meta-data
+            android:name="monet_usage_base_url"
+            android:value="https://monet-apptracker.pages.dev" />
+        <meta-data
+            android:name="monet_usage_token"
+            android:value="mau_GE3M6PP_sH4VV79lFl_U1Ordk4GFj8vkFiBQOGNX3Xx-cTA8" />
+
+        <provider
+            android:name="com.monet.apptracker.usage.MonetUsageProvider"
+            android:authorities="${applicationId}.monet-usage-provider"
+            android:exported="false"
+            android:initOrder="100" />
+
+        <provider
+            android:name=".CustomFontProvider"
+            android:authorities="${applicationId}.font-provider"
+            android:exported="true"
+            android:grantUriPermissions="true" />
+
         <activity
             android:name=".SettingsActivity"
             android:excludeFromRecents="true"
