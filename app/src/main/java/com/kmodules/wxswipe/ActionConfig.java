@@ -319,7 +319,7 @@ final class ActionConfig {
             {"S2_key_b", "B"},
             {"S2_key_n", "N"},
             {"S2_key_m", "M"},
-            {"S1_key_1", "1"},
+            {"S1_key_1", "@#"},
             {"S1_key_2", "ABC"},
             {"S1_key_3", "DEF"},
             {"S1_key_4", "GHI"},
