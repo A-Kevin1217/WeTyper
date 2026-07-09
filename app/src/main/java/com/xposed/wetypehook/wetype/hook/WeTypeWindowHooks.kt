@@ -2188,8 +2188,10 @@ internal object WeTypeWindowHooks {
             view.alpha = 0f
         }
         val activePanel = activePanelViewReference?.get()
-        if (activePanel != null && isSettingPanelClass(activePanel.javaClass.name)) {
-            restoreSettingPanelTree(activePanel)
+        if (activePanel != null) {
+            if (isSettingPanelClass(activePanel.javaClass.name)) {
+                restoreSettingPanelTree(activePanel)
+            }
             hideNonActiveSettingPanelTrees(root, activePanel)
         }
     }
@@ -2421,7 +2423,6 @@ internal object WeTypeWindowHooks {
 
     private fun isInInactiveSettingPanelTree(view: View): Boolean {
         val activePanel = activePanelViewReference?.get() ?: return false
-        if (!isSettingPanelClass(activePanel.javaClass.name)) return false
         if (!isInsideProtectedPanelTree(view)) return false
         return !isViewInside(view, activePanel) && !isViewInside(activePanel, view)
     }
