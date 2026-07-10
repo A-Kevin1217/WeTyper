@@ -33,7 +33,6 @@ final class ActionConfig {
     static final String KEY_CONFIG_VERSION = "config_version";
     static final String KEY_MODULE_ACTIVATED = "module_activated";
     static final String KEY_UI_APPEARANCE_ENABLED = "ui_appearance_enabled";
-    static final String KEY_UI_DISABLE_HOT_UPDATE = "ui_disable_hot_update";
     static final String KEY_UI_BRAND_COLOR = "ui_brand_color";
     static final String KEY_UI_BRAND_COLOR_DIRECT = "ui_brand_color_direct";
     static final String KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND = "ui_candidate_first_color_follow_brand";
@@ -140,7 +139,6 @@ final class ActionConfig {
     static final String KEY_MIUI_BOTTOM_CUSTOM_COLOR = "miui_bottom_custom_color";
 
     static final boolean DEFAULT_UI_APPEARANCE_ENABLED = false;
-    static final boolean DEFAULT_UI_DISABLE_HOT_UPDATE = true;
     static final int DEFAULT_UI_BRAND_COLOR = 0x9F3D85FE;
     static final boolean DEFAULT_UI_BRAND_COLOR_DIRECT = true;
     static final boolean DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND = false;

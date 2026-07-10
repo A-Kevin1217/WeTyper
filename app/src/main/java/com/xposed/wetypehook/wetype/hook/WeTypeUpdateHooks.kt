@@ -1,6 +1,5 @@
 package com.xposed.wetypehook.wetype.hook
 
-import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.hookBefore
 import com.xposed.wetypehook.xposed.hookReturnConstant
@@ -38,7 +37,6 @@ internal object WeTypeUpdateHooks {
 
             val requestConfigMethod = rfixClass.getMethod("requestConfig")
             requestConfigMethod.hookBefore { param ->
-                if (!WeTypeSettings.isDisableHotUpdateXposed()) return@hookBefore
                 param.result = null
                 Log.i("Success: Blocked RFix.requestConfig")
             }
@@ -58,7 +56,6 @@ internal object WeTypeUpdateHooks {
                 .filter { it.name == "runPatchService" }
                 .forEach { method ->
                     method.hookBefore { param ->
-                        if (!WeTypeSettings.isDisableHotUpdateXposed()) return@hookBefore
                         param.result = null
                         Log.i("Success: Blocked TinkerPatchService.runPatchService")
                     }

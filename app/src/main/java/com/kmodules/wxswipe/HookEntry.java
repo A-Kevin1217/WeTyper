@@ -1018,10 +1018,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE,
-                                ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE)) {
-                            param.setResult(null);
-                        }
+                        param.setResult(null);
                     }
                 });
             }
@@ -1036,10 +1033,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                         hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) {
-                                if (ActionConfig.getBooleanForHook(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE,
-                                        ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE)) {
-                                    param.setResult(null);
-                                }
+                                param.setResult(null);
                             }
                         });
                     }

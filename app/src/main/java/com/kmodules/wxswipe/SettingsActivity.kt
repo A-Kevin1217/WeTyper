@@ -5452,7 +5452,7 @@ private fun syncPersonalizationPrefs(
         .putBoolean("custom_font_enabled", prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED))
         .putString("custom_font_path", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
         .putString("custom_font_name", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
-        .putBoolean("disable_hot_update", prefs.getBoolean(ActionConfig.KEY_UI_DISABLE_HOT_UPDATE, ActionConfig.DEFAULT_UI_DISABLE_HOT_UPDATE))
+        .putBoolean("disable_hot_update", true)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, ActionConfig.DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, ActionConfig.DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE))
