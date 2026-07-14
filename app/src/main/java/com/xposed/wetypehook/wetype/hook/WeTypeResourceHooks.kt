@@ -27,11 +27,11 @@ import android.util.TypedValue
 import android.util.Xml
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import com.xposed.wetypehook.xposed.Log
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedHelpers
 import com.xposed.wetypehook.xposed.findMethod
+import com.xposed.wetypehook.xposed.findMethodInHierarchy
 import com.xposed.wetypehook.xposed.getObjectAs
 import com.xposed.wetypehook.xposed.hookAfter
 import com.xposed.wetypehook.xposed.hookBefore
@@ -53,6 +53,7 @@ import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_COLOR_GROUP_ID
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
@@ -80,16 +81,17 @@ internal object WeTypeResourceHooks {
     // much lighter background so the white backing circle stays subtle against dark keyboards.
     private const val LOGO_LIGHT_BG_ALPHA_FRACTION = 0.9f
     private const val LOGO_DARK_BG_ALPHA_FRACTION = 0.2f
-    private const val CANDIDATE_SELF_VIEW_CLASS =
-        "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d"
+    private const val CANDIDATE_SELF_VIEW_PACKAGE =
+        "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview."
     private const val CANDIDATE_WITH_EXTRA_COMPANION_CLASS =
         "com.tencent.wetype.plugin.hld.candidate.b\$a"
-    private const val CANDIDATE_ITEM_ROOT_CLASS =
-        "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView\$f"
+    private const val CANDIDATE_SCROLL_VIEW_CLASS =
+        "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView"
+    private const val CANDIDATE_VIEW_CLASS =
+        "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
     private const val CANDIDATE_MODEL_CLASS =
         "com.tencent.wetype.plugin.hld.candidate.b"
-    private const val CANDIDATE_PINYIN_CONTAINER_ACCESSOR_CLASS =
-        "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView\$d2"
+    private const val CANDIDATE_PINYIN_CONTAINER_ID_NAME = "strike_container_rl"
     private val SETTING_OPAQUE_BACKGROUND_VIEW_CLASSES = listOf(
         "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView"
     )
@@ -119,6 +121,16 @@ internal object WeTypeResourceHooks {
     private val candidateItemRootBaseLeftPaddingPx = Collections.synchronizedMap(
         WeakHashMap<Any, Int>()
     )
+    private val candidateItemRootAppliedLeftPaddingPx = Collections.synchronizedMap(
+        WeakHashMap<Any, Int>()
+    )
+    private val candidateMarginInsetWriteDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
+    @Volatile
+    private var resolvedCandidateItemRootClass: Class<*>? = null
+    @Volatile
+    private var resolvedCandidateSelfViewBaseClass: Class<*>? = null
     private val customLogoSetDepth = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
     }
@@ -351,8 +363,7 @@ internal object WeTypeResourceHooks {
         if (firstCandidateTypefaceHookInstalled) return
         firstCandidateTypefaceHookInstalled = true
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
             var guardCount = 0
             generateSequence(candidateViewClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
@@ -1378,8 +1389,7 @@ internal object WeTypeResourceHooks {
     }
 
     private fun hookCandidateTextDrawGuard() {
-        val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-            ?: error("Failed to load candidate self view")
+        val candidateViewClass = resolveCandidateSelfViewBaseClass()
         var hookCount = 0
         generateSequence(candidateViewClass as Class<*>?) { it.superclass }
             .flatMap { it.declaredMethods.asSequence() }
@@ -1450,8 +1460,7 @@ internal object WeTypeResourceHooks {
         hookCandidateBackgroundDrawableCorner()
         hookCandidateBackgroundCanvasCorner()
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
             var hookCount = 0
             generateSequence(candidateViewClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
@@ -1478,42 +1487,24 @@ internal object WeTypeResourceHooks {
 
     private fun hookCandidateBackgroundCornerField() {
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
-            val cornerField = generateSequence(candidateViewClass as Class<*>?) { it.superclass }
-                .mapNotNull { clazz ->
-                    runCatching { clazz.getDeclaredField("g") }.getOrNull()
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
+            val cornerSetter = resolveKotlinPropertySetter(candidateViewClass, "cornerSize")
+            if (cornerSetter != null) {
+                cornerSetter.hookBefore { param ->
+                    param.args[0] = WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
                 }
-                .firstOrNull { field ->
-                    field.type == Int::class.javaPrimitiveType ||
-                        field.type == Integer::class.java
+            } else {
+                val legacyCornerField = candidateViewClass.getDeclaredField("g").also {
+                    it.isAccessible = true
                 }
-                ?.also { it.isAccessible = true }
-                ?: error("Failed to find candidate corner field g")
-
-            var hookCount = 0
-            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .filter { method ->
-                    method.name == "e" &&
-                        method.returnType == Void.TYPE &&
-                        method.parameterTypes.size == 3 &&
-                        method.parameterTypes[0] == Context::class.java &&
-                        method.parameterTypes[1] == Canvas::class.java &&
-                        method.parameterTypes[2] == Rect::class.java
+                resolveCandidateBackgroundDrawMethod(candidateViewClass).hookBefore { param ->
+                    legacyCornerField.setInt(
+                        param.thisObject,
+                        WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
+                    )
                 }
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookBefore { param ->
-                        cornerField.setInt(
-                            param.thisObject,
-                            WeTypeSettings.getCandidateBackgroundCornerXposed().roundToInt()
-                        )
-                    }
-                    hookCount++
-                }
-            if (hookCount <= 0) error("Failed to find candidate background draw method e")
-            Log.i("Success: Hook candidate background corner field count=$hookCount")
+            }
+            Log.i("Success: Hook candidate background corner property")
         }.onFailure {
             Log.i("Failed: Hook candidate background corner field")
             Log.i(it)
@@ -1522,8 +1513,7 @@ internal object WeTypeResourceHooks {
 
     private fun hookCandidateBackgroundDrawReplacement() {
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
             val publicDraw = findCandidateDrawMethod(candidateViewClass, "P", requirePrivate = false)
             if (publicDraw != null) {
                 publicDraw.hookReplace { param ->
@@ -1650,8 +1640,7 @@ internal object WeTypeResourceHooks {
 
     private fun hookCandidateBackgroundDrawGuard() {
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
             var hookCount = 0
             generateSequence(candidateViewClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
@@ -1769,7 +1758,7 @@ internal object WeTypeResourceHooks {
         itemRoot ?: return false
         return candidateItemPosition(itemRoot) == 0 &&
             isNormalCandidateItemRoot(itemRoot) &&
-            (isCandidateContainerItemRoot(itemRoot) || itemRoot.javaClass.name == CANDIDATE_ITEM_ROOT_CLASS)
+            (isCandidateContainerItemRoot(itemRoot) || resolveCandidateItemRootClass().isInstance(itemRoot))
     }
 
     private fun isNormalCandidateItemRoot(itemRoot: Any): Boolean {
@@ -1808,8 +1797,14 @@ internal object WeTypeResourceHooks {
     }.getOrDefault(false)
 
     private fun candidateItemPosition(candidateView: Any): Int? {
-        if (candidateView.javaClass.name != CANDIDATE_ITEM_ROOT_CLASS) return null
-        return runCatching { candidateView.invokeMethodAs<Int>("o0") }.getOrNull()
+        val itemRootClass = runCatching { resolveCandidateItemRootClass() }.getOrNull() ?: return null
+        if (!itemRootClass.isInstance(candidateView)) return null
+        val positionMethod = runCatching {
+            itemRootClass.findMethod {
+                parameterTypes.isEmpty() && returnType == Int::class.javaPrimitiveType
+            }
+        }.getOrNull() ?: return null
+        return runCatching { positionMethod.invoke(candidateView) as Int }.getOrNull()
     }
 
     private fun findCandidateSelfDrawParent(candidateView: Any): Any? = runCatching {
@@ -1829,7 +1824,9 @@ internal object WeTypeResourceHooks {
     }.getOrNull()
 
     private fun isCandidateSelfDrawClass(clazz: Class<*>?): Boolean =
-        generateSequence(clazz) { it.superclass }.any { it.name == CANDIDATE_SELF_VIEW_CLASS }
+        generateSequence(clazz) { it.superclass }.any {
+            it.name.startsWith(CANDIDATE_SELF_VIEW_PACKAGE)
+        }
 
     private fun resolveCandidateBackgroundCornerRadiusPx(): Float {
         val cornerDp = WeTypeSettings.getCandidateBackgroundCornerXposed()
@@ -1849,15 +1846,14 @@ internal object WeTypeResourceHooks {
 
     fun hookCandidateBackgroundAlpha() {
         runCatching {
-            val candidateViewClass = loadClassOrNull(CANDIDATE_SELF_VIEW_CLASS)
-                ?: error("Failed to load candidate self view")
+            val candidateViewClass = resolveCandidateSelfViewBaseClass()
             val colorMethods = candidateViewClass.declaredMethods.filter { method ->
-                method.name == "g" &&
+                Modifier.isPrivate(method.modifiers) &&
                     method.parameterTypes.isEmpty() &&
                     method.returnType == Int::class.javaPrimitiveType
             }
             check(colorMethods.isNotEmpty()) {
-                "Failed to find candidate background color method g"
+                "Failed to find candidate background color resolver"
             }
             colorMethods.forEach { method ->
                 method.hookAfter { param ->
@@ -1888,34 +1884,57 @@ internal object WeTypeResourceHooks {
 
     fun hookCandidateBackgroundLeftMargin() {
         runCatching {
-            val candidateItemRootClass = loadClassOrNull(CANDIDATE_ITEM_ROOT_CLASS)
-                ?: error("Failed to load candidate item root view")
-            val setInsetMethod = candidateItemRootClass.getMethod(
-                "b0",
-                Integer::class.java,
-                Integer::class.java,
-                Integer::class.java,
-                Integer::class.java
-            )
-            candidateItemRootClass.getMethod("N").hookBefore { param ->
+            val scrollViewClass = loadClassOrNull(CANDIDATE_SCROLL_VIEW_CLASS)
+                ?: error("Failed to load candidate scroll view")
+            val candidateItemRootClass = resolveCandidateItemRootClass(scrollViewClass)
+            val setInsetMethod = candidateItemRootClass.findMethodInHierarchy {
+                parameterTypes.contentEquals(arrayOf(
+                    Int::class.javaObjectType, Int::class.javaObjectType,
+                    Int::class.javaObjectType, Int::class.javaObjectType
+                )) && returnType == Void.TYPE
+            }
+            val positionMethod = candidateItemRootClass.findMethod {
+                parameterTypes.isEmpty() && returnType == Int::class.javaPrimitiveType
+            }
+            val contextMethod = candidateItemRootClass.findMethodInHierarchy {
+                parameterTypes.isEmpty() && returnType == Context::class.java
+            }
+            val holderClass = candidateItemRootClass.declaredFields.map { it.type }
+                .firstOrNull { it.enclosingClass == scrollViewClass }
+                ?: error("Failed to resolve candidate holder class")
+            val holderItemRootMethod = holderClass.findMethod {
+                parameterTypes.isEmpty() && candidateItemRootClass.isAssignableFrom(returnType)
+            }
+            val bindMethod = scrollViewClass.declaredClasses.asSequence()
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    !Modifier.isAbstract(method.modifiers) && method.returnType == Void.TYPE &&
+                        method.parameterTypes.contentEquals(
+                            arrayOf(holderClass, Int::class.javaPrimitiveType)
+                        )
+                }?.also { it.isAccessible = true }
+                ?: error("Failed to resolve candidate holder bind method")
+
+            setInsetMethod.hookBefore { param ->
+                if (candidateMarginInsetWriteDepth.get() != 0) return@hookBefore
                 val itemRoot = param.thisObject ?: return@hookBefore
-                val baseLeftPaddingPx = candidateItemRootBaseLeftPaddingPx.getOrPut(itemRoot) {
-                    runCatching { itemRoot.invokeMethodAs<Int>("p") }.getOrDefault(0)
-                }
-                val itemPosition = runCatching {
-                    itemRoot.invokeMethodAs<Int>("o0")
-                }.getOrNull() ?: return@hookBefore
-                val targetLeftPaddingPx =
-                    baseLeftPaddingPx + if (itemPosition == 0 && isFirstCandidateItemRoot(itemRoot)) {
-                        resolveCandidateBackgroundLeftMarginPx(itemRoot)
-                    } else {
-                        0
-                    }
-                val currentLeftPaddingPx = runCatching {
-                    itemRoot.invokeMethodAs<Int>("p")
-                }.getOrNull() ?: return@hookBefore
-                if (currentLeftPaddingPx == targetLeftPaddingPx) return@hookBefore
-                setInsetMethod.invoke(itemRoot, targetLeftPaddingPx, null, null, null)
+                val leftPadding = param.args[0] as? Int ?: return@hookBefore
+                candidateItemRootBaseLeftPaddingPx[itemRoot] = leftPadding
+                candidateItemRootAppliedLeftPaddingPx.remove(itemRoot)
+            }
+            setInsetMethod.hookAfter { param ->
+                if (candidateMarginInsetWriteDepth.get() != 0) return@hookAfter
+                val itemRoot = param.thisObject ?: return@hookAfter
+                val position = runCatching { positionMethod.invoke(itemRoot) as Int }.getOrNull()
+                    ?: return@hookAfter
+                applyCandidateBackgroundLeftMargin(itemRoot, position, setInsetMethod, contextMethod)
+            }
+            bindMethod.hookAfter { param ->
+                val holder = param.args[0] ?: return@hookAfter
+                val position = param.args[1] as? Int ?: return@hookAfter
+                val itemRoot = runCatching { holderItemRootMethod.invoke(holder) }.getOrNull()
+                    ?: return@hookAfter
+                applyCandidateBackgroundLeftMargin(itemRoot, position, setInsetMethod, contextMethod)
             }
             Log.i("Success: Hook candidate background left margin")
         }.onFailure {
@@ -1926,10 +1945,14 @@ internal object WeTypeResourceHooks {
 
     fun hookCandidatePinyinLeftMargin() {
         runCatching {
-            val candidateContainerAccessorClass = loadClassOrNull(CANDIDATE_PINYIN_CONTAINER_ACCESSOR_CLASS)
-                ?: error("Failed to load ImeCandidateView\$d2")
-            candidateContainerAccessorClass.getMethod("invoke").hookAfter { param ->
-                val container = param.result as? FrameLayout ?: return@hookAfter
+            val candidateViewClass = loadClassOrNull(CANDIDATE_VIEW_CLASS)
+                ?: error("Failed to load ImeCandidateView")
+            val containerId = loadClassOrNull(WETYPE_ID_R_CLASS)
+                ?.getField(CANDIDATE_PINYIN_CONTAINER_ID_NAME)?.getInt(null)
+                ?: error("Failed to resolve $CANDIDATE_PINYIN_CONTAINER_ID_NAME")
+            candidateViewClass.getDeclaredMethod("onAttachedToWindow").hookAfter { param ->
+                val candidateView = param.thisObject as? View ?: return@hookAfter
+                val container = candidateView.findViewById<View>(containerId) ?: return@hookAfter
                 applyCandidatePinyinLeftMargin(container)
                 ensureCandidatePinyinMarginSync(container)
             }
@@ -2597,6 +2620,92 @@ internal object WeTypeResourceHooks {
         candidatePinyinMarginListeners[view] = layoutListener
     }
 
+    private fun resolveCandidateItemRootClass(
+        scrollViewClass: Class<*> = loadClassOrNull(CANDIDATE_SCROLL_VIEW_CLASS)
+            ?: error("Failed to load candidate scroll view")
+    ): Class<*> {
+        resolvedCandidateItemRootClass?.let { return it }
+        return scrollViewClass.declaredClasses.firstOrNull { nestedClass ->
+            nestedClass.superclass?.name?.startsWith(CANDIDATE_SELF_VIEW_PACKAGE) == true &&
+                nestedClass.declaredConstructors.any { constructor ->
+                    constructor.parameterTypes.contentEquals(arrayOf(Context::class.java))
+                } &&
+                nestedClass.declaredFields.any { field ->
+                    field.type.enclosingClass == scrollViewClass
+                }
+        }?.also { resolvedCandidateItemRootClass = it }
+            ?: error("Failed to resolve candidate item root class")
+    }
+
+    private fun resolveCandidateSelfViewBaseClass(): Class<*> {
+        resolvedCandidateSelfViewBaseClass?.let { return it }
+        val itemRootClass = resolveCandidateItemRootClass()
+        return generateSequence(itemRootClass as Class<*>?) { it.superclass }
+            .firstOrNull { candidateClass ->
+                candidateClass.name.startsWith(CANDIDATE_SELF_VIEW_PACKAGE) &&
+                    runCatching { resolveCandidateBackgroundDrawMethod(candidateClass) }.isSuccess
+            }?.also { resolvedCandidateSelfViewBaseClass = it }
+            ?: error("Failed to resolve candidate self view base class")
+    }
+
+    private fun resolveCandidateBackgroundDrawMethod(owner: Class<*>): Method = owner.findMethod {
+        Modifier.isPrivate(modifiers) && returnType == Void.TYPE &&
+            parameterTypes.contentEquals(
+                arrayOf(Context::class.java, Canvas::class.java, Rect::class.java)
+            )
+    }
+
+    private fun resolveKotlinPropertySetter(owner: Class<*>, propertyName: String): Method? {
+        owner.declaredMethods.firstOrNull { method ->
+            method.name == "set${propertyName.replaceFirstChar { it.uppercase() }}" &&
+                method.returnType == Void.TYPE &&
+                method.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+        }?.let { method ->
+            method.isAccessible = true
+            return method
+        }
+        val metadata = owner.declaredAnnotations.firstOrNull {
+            it.annotationClass.java.name == "kotlin.Metadata"
+        } ?: return null
+        val data2 = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            metadata.annotationClass.java.getMethod("d2").invoke(metadata) as Array<String>
+        }.getOrNull() ?: return null
+        val propertyIndex = data2.indexOf(propertyName)
+        if (propertyIndex < 0) return null
+        return (propertyIndex - 1 downTo maxOf(0, propertyIndex - 4)).asSequence()
+            .map { data2[it] }
+            .flatMap { methodName ->
+                owner.declaredMethods.asSequence().filter { method ->
+                    method.name == methodName && method.returnType == Void.TYPE &&
+                        method.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                }
+            }.firstOrNull()?.also { it.isAccessible = true }
+    }
+
+    private fun applyCandidateBackgroundLeftMargin(
+        itemRoot: Any,
+        position: Int,
+        setInsetMethod: Method,
+        contextMethod: Method
+    ) {
+        if (position < 0 || !isNormalCandidateItemRoot(itemRoot)) return
+        val baseLeftPaddingPx = candidateItemRootBaseLeftPaddingPx[itemRoot] ?: 0
+        val context = runCatching { contextMethod.invoke(itemRoot) as? Context }.getOrNull()
+            ?: return
+        val targetLeftPaddingPx = baseLeftPaddingPx + if (position == 0) {
+            resolveCandidateBackgroundLeftMarginPx(context)
+        } else 0
+        if (candidateItemRootAppliedLeftPaddingPx[itemRoot] == targetLeftPaddingPx) return
+        candidateMarginInsetWriteDepth.set((candidateMarginInsetWriteDepth.get() ?: 0) + 1)
+        try {
+            setInsetMethod.invoke(itemRoot, targetLeftPaddingPx, null, null, null)
+            candidateItemRootAppliedLeftPaddingPx[itemRoot] = targetLeftPaddingPx
+        } finally {
+            candidateMarginInsetWriteDepth.set((candidateMarginInsetWriteDepth.get() ?: 1) - 1)
+        }
+    }
+
     private fun applyCandidatePinyinLeftMargin(view: View) {
         val startPadding = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
@@ -2620,10 +2729,7 @@ internal object WeTypeResourceHooks {
         )
     }
 
-    private fun resolveCandidateBackgroundLeftMarginPx(itemRoot: Any): Int {
-        val context = runCatching {
-            itemRoot.invokeMethodAs<Context>("k")
-        }.getOrNull() ?: return 0
+    private fun resolveCandidateBackgroundLeftMarginPx(context: Context): Int {
         return TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
             WeTypeSettings.getCandidateBackgroundLeftMarginDpXposed().toFloat(),
