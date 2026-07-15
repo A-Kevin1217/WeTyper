@@ -940,7 +940,6 @@ internal object WeTypeWindowHooks {
             val contentView = popupWindow.invokeMethodAs<View>("getContentView") ?: return@runCatching
             val rootMatches = contentView.javaClass.name.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX)
             val keyboardMatches = containsFloatKeyboardView(contentView)
-            Log.i("$WETYPE_PANEL_DIAG_TAG: float popup show content=${contentView.javaClass.name} rootMatches=$rootMatches keyboardMatches=$keyboardMatches")
             if (!rootMatches) return@runCatching
             if (!keyboardMatches) return@runCatching
             synchronized(weTypeWindowStates) {
@@ -976,6 +975,15 @@ internal object WeTypeWindowHooks {
         state: WeTypeWindowState
     ) {
         val decorGroup = contentView.parent as? ViewGroup ?: return
+        if (state.floatPopupDecor === decorGroup || state.floatPopupContent === contentView) {
+            // PopupWindow and WindowManager hooks can report the same popup through different
+            // wrapper objects. Keep the real PopupWindow for dismiss/background restoration,
+            // but never tear down and rebuild the blur tree twice.
+            if (runCatching { popupWindow.invokeMethodAs<View>("getContentView") }.getOrNull() != null) {
+                state.floatPopupWindow = popupWindow
+            }
+            return
+        }
         if (state.floatPopupWindow === popupWindow) return
         removeFloatKeyboardCarrier(state)
 
@@ -994,7 +1002,6 @@ internal object WeTypeWindowHooks {
         runCatching { popupWindow.invokeMethodAs<Any>("setBackgroundDrawable", ColorDrawable(Color.TRANSPARENT)) }
         clearFloatKeyboardReferenceTree(decorGroup, state)
         clearFloatKeyboardReferenceTree(contentView, state)
-        Log.i("$WETYPE_PANEL_DIAG_TAG: float popup tree cleared saved=${state.floatPopupClearedBackgrounds.size} content=${contentView.javaClass.name} decor=${decorGroup.javaClass.name}")
 
         val cornerRadiusPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
@@ -1061,10 +1068,6 @@ internal object WeTypeWindowHooks {
             cornerRadii = cornerRadii
         )
         carrier.background = result.drawable
-        Log.i("$WETYPE_PANEL_DIAG_TAG: float carrier background hasBlur=${result.hasBlur} target=${decorGroup.javaClass.name} size=${decorGroup.width}x${decorGroup.height}")
-        if (result.hasBlur) {
-            logFloatPopupOpaqueSnapshot(decorGroup)
-        }
     }
 
     private fun applyFloatHighlightBackground(
@@ -1270,14 +1273,9 @@ internal object WeTypeWindowHooks {
     }
 
     private fun logFloatPopupSetterHit(state: WeTypeWindowState, view: View, setter: String, value: Any?) {
-        val key = "$setter:${view.javaClass.name}:${System.identityHashCode(view)}"
-        if (!state.floatPopupSetterLogKeys.add(key)) return
-        Log.i(
-            "$WETYPE_PANEL_DIAG_TAG: float setter blocked setter=$setter" +
-                " view=${view.javaClass.name}" +
-                " value=${value?.javaClass?.name ?: value}" +
-                " size=${view.width}x${view.height}"
-        )
+        // Setter diagnostics are intentionally disabled in normal builds. They were useful for
+        // locating the two native float surfaces, but formatting/logging them during keyboard
+        // transitions adds avoidable main-thread work.
     }
 
     private fun isLargeFloatNativeSurface(view: View, state: WeTypeWindowState): Boolean {
@@ -2106,8 +2104,6 @@ internal object WeTypeWindowHooks {
                 diagPanel("keyboard added validate ${panelViewState(view)} active=$activePanelClassName")
                 restorePanelBackgroundViewsIfNoPanelOverlay(root, "keyboard added")
             }
-        } else if (!panelHideActive) {
-            restorePanelBackgroundViews(view.rootView ?: panelRootView)
         }
     }
 
@@ -2742,6 +2738,7 @@ internal object WeTypeWindowHooks {
     }
 
     private fun diagPanel(message: String) {
-        android.util.Log.d(WETYPE_PANEL_DIAG_TAG, "panel $message")
+        // High-frequency panel diagnostics were useful while locating the hidden surfaces, but
+        // logging every add/visibility callback stalls keyboard inflation on the main thread.
     }
 }

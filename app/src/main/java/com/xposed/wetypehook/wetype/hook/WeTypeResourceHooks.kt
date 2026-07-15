@@ -151,6 +151,9 @@ internal object WeTypeResourceHooks {
     private val selfDrawTextDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
+    private val selfDrawButtonDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
     private val candidateTextDrawDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
@@ -361,12 +364,49 @@ internal object WeTypeResourceHooks {
                     }
             }
             hookFirstCandidateTextTypeface(getReplacementTypeface)
-            hookSelfDrawKeyboardTextTypeface(getReplacementTypeface)
+            hookNumberSwitchKeyTextDrawer()
             Log.i("Success: Hook WeType font replacement")
         }.onFailure {
             Log.i("Failed: Hook WeType font replacement")
             Log.i(it)
         }
+    }
+
+    @Volatile
+    private var numberSwitchTypefaceAppliedLogged = false
+
+    private fun hookNumberSwitchKeyTextDrawer() {
+        val buttonClass = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.j")
+            ?: return
+        val setterMethods = buttonClass.declaredMethods.filter { method ->
+            method.returnType == Void.TYPE &&
+                method.parameterTypes.contentEquals(arrayOf(String::class.java)) &&
+                method.name in setOf("U0", "G0", "c1")
+        }
+        check(setterMethods.isNotEmpty()) { "num key String setters not found" }
+
+        fun enforceTextDrawer(button: Any) {
+            val id = runCatching {
+                XposedHelpers.getObjectField(button, "e") as? String
+            }.getOrNull()
+            val mainText = runCatching {
+                XposedHelpers.getObjectField(button, "p") as? String
+            }.getOrNull()
+            if (id != "num" && mainText != "123") return
+            runCatching { XposedHelpers.setObjectField(button, "m", "normalType") }
+            runCatching { XposedHelpers.setObjectField(button, "p", "123") }
+            runCatching { XposedHelpers.setBooleanField(button, "n", true) }
+            if (!numberSwitchTypefaceAppliedLogged) {
+                numberSwitchTypefaceAppliedLogged = true
+                Log.i("Success: Force 123 number-switch key to normal text drawer")
+            }
+        }
+
+        setterMethods.forEach { method ->
+            method.isAccessible = true
+            method.hookAfter { param -> enforceTextDrawer(param.thisObject) }
+        }
+        Log.i("Success: Hook 123 number-switch key setup count=${setterMethods.size}")
     }
 
     private fun hookSelfDrawKeyboardTextTypeface(getReplacementTypeface: () -> Typeface?) {
@@ -942,7 +982,6 @@ internal object WeTypeResourceHooks {
 
             hookKeyThemeStyledAttributes(keyAttrRoles)
             hookKeyColorValueAccess(keyAttrRoles)
-            hookTransparentKeyBackgroundDrawSkip()
 
             Resources.Theme::class.java.getMethod(
                 "resolveAttribute",
@@ -1036,15 +1075,10 @@ internal object WeTypeResourceHooks {
     }
 
     private fun shouldSkipTransparentKeyShapeDraw(paint: Paint): Boolean {
-        if (!isKeyboardSelfDrawStack()) return false
+        if ((selfDrawButtonDepth.get() ?: 0) <= 0) return false
         if (Color.alpha(paint.color) > KEY_NEAR_TRANSPARENT_ALPHA) return false
         return paint.style == Paint.Style.FILL || paint.style == Paint.Style.FILL_AND_STROKE
     }
-
-    private fun isKeyboardSelfDrawStack(): Boolean =
-        Thread.currentThread().stackTrace.any { element ->
-            element.className?.startsWith(WETYPE_KEYBOARD_SELFDRAW_PREFIX) == true
-        }
 
     private fun hookKeyThemeStyledAttributes(keyAttrRoles: Map<Int, KeyAttrRole>) {
         fun rememberIfNeeded(theme: Resources.Theme?, typedArray: TypedArray?, attrs: IntArray?) {
@@ -1641,18 +1675,9 @@ internal object WeTypeResourceHooks {
             candidateTextDrawContext.get()
         } else {
             null
-        }
-        if (context != null) {
-            return WeTypeSettings.getCandidateTextColorXposed(context)
-        }
-        if (!isCandidateDrawingStack()) return null
-        return WeTypeSettings.getCandidateTextColorXposed(isSystemDarkMode())
+        } ?: return null
+        return WeTypeSettings.getCandidateTextColorXposed(context)
     }
-
-    private fun isCandidateDrawingStack(): Boolean =
-        Thread.currentThread().stackTrace.any { element ->
-            element.className?.startsWith("com.tencent.wetype.plugin.hld.candidate.") == true
-        }
 
     private fun isSystemDarkMode(): Boolean =
         Resources.getSystem().configuration.uiMode and
