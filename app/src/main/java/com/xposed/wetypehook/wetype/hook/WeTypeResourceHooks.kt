@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -23,6 +24,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.TypedValue
 import android.util.Xml
 import android.view.View
@@ -70,7 +72,9 @@ internal object WeTypeResourceHooks {
         "com.tencent.wetype.plugin.hld.keyboard.selfdraw.bean.KeyData"
     private const val WETYPE_KEYBOARD_SELFDRAW_PREFIX =
         "com.tencent.wetype.plugin.hld.keyboard.selfdraw."
-    private const val WETYPE_FLOAT_KEY_POPUP_CLASS = "com.tencent.wetype.plugin.hld.floatview.f"
+    private const val WETYPE_FLOAT_KEY_DIMEN_CONFIG_CLASS = "com.tencent.wetype.plugin.hld.floatview.l"
+    private const val WETYPE_FLOAT_KEY_OUTLINE_CLASS = "com.tencent.wetype.plugin.hld.floatview.n"
+    private const val WETYPE_HOVER_SYMBOL_FLOAT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.floatview.p"
     private const val WETYPE_SYMBOL_SELECTOR_FLOAT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.floatview.q"
     private const val WETYPE_RESOURCE_DIAG_TAG = "WeTyperDiag"
     // KeyData.bgCorner renders ~10dp smaller than its numeric value; offset the stored dp radius.
@@ -139,7 +143,12 @@ internal object WeTypeResourceHooks {
     }
     @Volatile
     private var toolbarLogoViewId: Int? = null
+    @Volatile
+    private var customLogoProviderRetryAfterUptimeMs: Long = 0L
     private val firstCandidateTextDrawDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
+    private val selfDrawTextDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
     private val candidateTextDrawDepth = object : ThreadLocal<Int>() {
@@ -352,11 +361,51 @@ internal object WeTypeResourceHooks {
                     }
             }
             hookFirstCandidateTextTypeface(getReplacementTypeface)
+            hookSelfDrawKeyboardTextTypeface(getReplacementTypeface)
             Log.i("Success: Hook WeType font replacement")
         }.onFailure {
             Log.i("Failed: Hook WeType font replacement")
             Log.i(it)
         }
+    }
+
+    private fun hookSelfDrawKeyboardTextTypeface(getReplacementTypeface: () -> Typeface?) {
+        var guardedMethods = 0
+        arrayOf("h", "g", "f", "i", "b", "e").forEach { simpleName ->
+            val clazz = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.drawmethod.$simpleName")
+                ?: return@forEach
+            clazz.declaredMethods
+                .filter { method -> method.parameterTypes.any { it == Canvas::class.java } }
+                .forEach { method ->
+                    method.isAccessible = true
+                    method.hookBefore {
+                        selfDrawTextDepth.set((selfDrawTextDepth.get() ?: 0) + 1)
+                    }
+                    method.hookAfter {
+                        val depth = ((selfDrawTextDepth.get() ?: 1) - 1).coerceAtLeast(0)
+                        if (depth == 0) selfDrawTextDepth.remove() else selfDrawTextDepth.set(depth)
+                    }
+                    guardedMethods++
+                }
+        }
+        if (guardedMethods == 0) return
+        Canvas::class.java.declaredMethods.filter(::isCanvasTextDrawMethod).forEach { method ->
+            method.isAccessible = true
+            method.hookBefore { param ->
+                if ((selfDrawTextDepth.get() ?: 0) <= 0) return@hookBefore
+                val paint = findPaintArg(param.args) ?: return@hookBefore
+                val replacement = getReplacementTypeface() ?: return@hookBefore
+                param.setObjectExtra("wetyper_selfdraw_typeface_set", true)
+                param.setObjectExtra("wetyper_selfdraw_typeface", paint.typeface)
+                paint.typeface = replacement
+            }
+            method.hookAfter { param ->
+                if (param.getObjectExtra("wetyper_selfdraw_typeface_set") != true) return@hookAfter
+                findPaintArg(param.args)?.typeface =
+                    param.getObjectExtra("wetyper_selfdraw_typeface") as? Typeface
+            }
+        }
+        Log.i("Success: Hook self-draw keyboard text typeface guard count=$guardedMethods")
     }
 
     private fun hookFirstCandidateTextTypeface(getReplacementTypeface: () -> Typeface?) {
@@ -488,6 +537,64 @@ internal object WeTypeResourceHooks {
             Log.i("Failed to resolve resource IDs for: $unresolvedNames")
         }
         return result
+    }
+
+    fun hookTransparentDrawables(vararg resourceNames: String) {
+        runCatching {
+            val replacements = resourceNames.associateWith { Unit }
+            val resolved = resolveResourceIds(
+                replacements,
+                "com.tencent.wetype.plugin.hld.r",
+                "com.tencent.wetype.plugin.hld.u",
+                "com.tencent.wetype.plugin.hld.s"
+            ).keys
+            if (resolved.isEmpty()) return@runCatching
+
+            fun replace(param: XC_MethodHook.MethodHookParam) {
+                val resources = when (val owner = param.thisObject) {
+                    is Resources -> owner
+                    is TypedArray -> owner.resources
+                    else -> return
+                }
+                val resId = if (param.thisObject is TypedArray) {
+                    val index = param.args.getOrNull(0) as? Int ?: return
+                    (param.thisObject as TypedArray).getResourceId(index, 0)
+                } else {
+                    param.args.getOrNull(0) as? Int ?: return
+                }
+                if (resId !in resolved || !isWeTypeResource(resources, resId)) return
+                param.result = ColorDrawable(Color.TRANSPARENT)
+            }
+
+            Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType)
+                .hookAfter(::replace)
+            Resources::class.java.getMethod(
+                "getDrawable",
+                Int::class.javaPrimitiveType,
+                Resources.Theme::class.java
+            ).hookAfter(::replace)
+            runCatching {
+                Resources::class.java.getMethod(
+                    "getDrawableForDensity",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                ).hookAfter(::replace)
+            }
+            runCatching {
+                Resources::class.java.getMethod(
+                    "getDrawableForDensity",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Resources.Theme::class.java
+                ).hookAfter(::replace)
+            }
+            TypedArray::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType)
+                .hookAfter(::replace)
+            Log.i("Success: Hook transparent drawables: ${resourceNames.joinToString()}")
+        }.onFailure {
+            Log.i("Failed: Hook transparent drawables")
+            Log.i(it)
+        }
     }
 
     fun hookXmlDrawables(
@@ -1113,29 +1220,11 @@ internal object WeTypeResourceHooks {
      */
     fun hookFloatingKeyPopupCorner() {
         runCatching {
-            GradientDrawable::class.java.getMethod(
-                "setCornerRadius",
-                Float::class.javaPrimitiveType
-            ).hookBefore { param ->
-                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
-                param.args[0] = resolveFloatingKeyPopupBottomCornerPx()
-            }
-            GradientDrawable::class.java.getMethod(
-                "setCornerRadii",
-                FloatArray::class.java
-            ).hookBefore { param ->
-                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
-                val topRadius = resolveSymbolSelectorCornerRadiusPx()
-                val bottomRadius = resolveFloatingKeyPopupBottomCornerPx()
-                param.args[0] = floatArrayOf(
-                    topRadius, topRadius,
-                    topRadius, topRadius,
-                    bottomRadius, bottomRadius,
-                    bottomRadius, bottomRadius
-                )
-            }
+            hookFloatingKeyPopupOutlineConfig()
             hookFloatingKeyPopupDimenConfigCorner()
-            hookFloatingKeyPopupCanvasCorner()
+            hookHoverSymbolFloatViewOutlineClip()
+            hookHoverSymbolSelectedItemCorner()
+            hookNineKeyFloatingTextClip()
             Log.i("Success: Hook WeType floating key popup background corner")
         }.onFailure {
             Log.i("Failed: Hook WeType floating key popup background corner")
@@ -1143,14 +1232,175 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun hookHoverSymbolSelectedItemCorner() {
+        runCatching {
+            val hoverClass = loadClassOrNull(WETYPE_HOVER_SYMBOL_FLOAT_VIEW_CLASS)
+                ?: error("Failed to load HoverSymbolFloatView")
+            val holderClass = loadClassOrNull("com.tencent.wetype.plugin.hld.floatview.F")
+                ?: error("Failed to load HoverSymbol ViewHolder")
+            val selectMethod = hoverClass.declaredMethods.firstOrNull { method ->
+                method.returnType == Void.TYPE &&
+                    method.parameterTypes.contentEquals(
+                        arrayOf(holderClass, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                    )
+            } ?: error("HoverSymbol selection method not found")
+            selectMethod.hookAfter { param ->
+                if (param.args.getOrNull(2) != true) return@hookAfter
+                val holder = param.args.getOrNull(0) ?: return@hookAfter
+                val itemView = runCatching { XposedHelpers.callMethod(holder, "a") as? View }.getOrNull()
+                    ?: return@hookAfter
+                val radius = resolveFloatingKeyPopupBottomCornerPx()
+                    .coerceAtMost(itemView.height.takeIf { it > 0 }?.div(2f) ?: Float.MAX_VALUE)
+                val drawable = itemView.background?.current ?: itemView.background
+                (drawable as? GradientDrawable)?.cornerRadius = radius
+                itemView.clipToOutline = true
+                itemView.invalidateOutline()
+                itemView.invalidate()
+            }
+            Log.i("Success: Hook HoverSymbol selected item corner")
+        }.onFailure {
+            Log.i("Failed: Hook HoverSymbol selected item corner")
+            Log.i(it)
+        }
+    }
+
+    private fun hookNineKeyFloatingTextClip() {
+        runCatching {
+            val drawClass = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.drawmethod.e")
+                ?: error("Failed to load float-text draw method")
+            val buttonClass = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.j")
+                ?: error("Failed to load self-draw button")
+            val method = drawClass.getDeclaredMethod("b", Canvas::class.java, buttonClass)
+            method.hookBefore { param ->
+                val canvas = param.args.getOrNull(0) as? Canvas ?: return@hookBefore
+                val button = param.args.getOrNull(1) ?: return@hookBefore
+                val rect = runCatching { XposedHelpers.callMethod(button, "t") as? Rect }.getOrNull()
+                    ?: return@hookBefore
+                val radius = runCatching {
+                    (XposedHelpers.callMethod(button, "j") as Number).toFloat()
+                }.getOrDefault(0f).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
+                val saveCount = canvas.save()
+                val clipPath = Path().apply {
+                    addRoundRect(RectF(rect), radius, radius, Path.Direction.CW)
+                }
+                canvas.clipPath(clipPath)
+                param.setObjectExtra("wetyper_float_text_clip_save", saveCount)
+            }
+            method.hookAfter { param ->
+                val canvas = param.args.getOrNull(0) as? Canvas ?: return@hookAfter
+                val saveCount = param.getObjectExtra("wetyper_float_text_clip_save") as? Int ?: return@hookAfter
+                canvas.restoreToCount(saveCount)
+            }
+            Log.i("Success: Clip nine-key floating text to key corner")
+        }.onFailure {
+            Log.i("Failed: Clip nine-key floating text to key corner")
+            Log.i(it)
+        }
+    }
+
+    private fun hookHoverSymbolFloatViewOutlineClip() {
+        runCatching {
+            val hoverSymbolClass = loadClassOrNull(WETYPE_HOVER_SYMBOL_FLOAT_VIEW_CLASS)
+                ?: error("Failed to load HoverSymbolFloatView")
+            XposedBridge.hookAllConstructors(hoverSymbolClass, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val view = param.thisObject as? View ?: return
+                    // The host installs a Path-backed OutlineProvider but leaves clipping disabled,
+                    // allowing the first/last selected item to paint beyond the symbol-bar edge.
+                    view.clipToOutline = true
+                    (view as? ViewGroup)?.clipChildren = true
+                }
+            })
+            Log.i("Success: Clip HoverSymbolFloatView selected background to outline")
+        }.onFailure {
+            Log.i("Failed: Clip HoverSymbolFloatView selected background")
+            Log.i(it)
+        }
+    }
+
+    /**
+     * 3.5.2 builds the white preview as a Path in FloatViewOutline subclasses (Ha.g/Ha.o).
+     * The base outline receives FloatViewDimenConfig before it lazily builds that Path, so updating
+     * the config at this boundary also covers a config instance cached before our constructor hook.
+     */
+    private fun hookFloatingKeyPopupOutlineConfig() {
+        runCatching {
+            val configClass = loadClassOrNull(WETYPE_FLOAT_KEY_DIMEN_CONFIG_CLASS)
+                ?: error("Failed to load float view dimen config")
+            val outlineClass = loadClassOrNull(WETYPE_FLOAT_KEY_OUTLINE_CLASS)
+                ?: error("Failed to load float view outline")
+            val constructors = outlineClass.declaredConstructors.filter { constructor ->
+                constructor.parameterTypes.any { configClass.isAssignableFrom(it) }
+            }
+            check(constructors.isNotEmpty()) { "FloatViewOutline config constructor not found" }
+            constructors.forEach { constructor ->
+                XposedBridge.hookMethod(constructor, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val config = param.args.firstOrNull { configClass.isInstance(it) } ?: return
+                        val anchor = param.args.firstOrNull { it is Rect } as? Rect
+                        applyFloatingKeyPopupCornerFields(
+                            config,
+                            maxSmallRadiusPx = anchor?.width()?.takeIf { it > 0 }?.div(2f)
+                        )
+                    }
+                })
+            }
+            Log.i("Success: Hook Preview Path config boundary count=${constructors.size}")
+        }.onFailure {
+            Log.i("Failed: Hook Preview Path config boundary; using config fallback")
+            Log.i(it)
+        }
+    }
+
+    private fun applyFloatingKeyPopupCornerFields(
+        config: Any,
+        maxSmallRadiusPx: Float? = null
+    ) {
+        runCatching {
+            val requestedRadius = resolveFloatingKeyPopupBottomCornerPx()
+            val smallRadius = maxSmallRadiusPx?.let { requestedRadius.coerceAtMost(it) } ?: requestedRadius
+            // `d` controls the lower cover that meets the pressed key. `e` controls the blue
+            // long-press selection and the nine-key symbol-strip edge. Keep `c`, the large grey
+            // Preview body, on the host's original radius.
+            XposedHelpers.setFloatField(config, "d", smallRadius)
+            XposedHelpers.setFloatField(config, "e", smallRadius)
+        }.onFailure {
+            Log.i("Failed: Apply preview radius fields")
+            Log.i(it)
+        }
+    }
+
     private fun hookFloatingKeyPopupDimenConfigCorner() {
         runCatching {
-            val configClass = loadClassOrNull(WETYPE_FLOAT_KEY_POPUP_CLASS)
+            val configClass = loadClassOrNull(WETYPE_FLOAT_KEY_DIMEN_CONFIG_CLASS)
                 ?: error("Failed to load float view dimen config")
-            listOf("i", "j").forEach { methodName ->
-                configClass.getMethod(methodName).hookAfter { param ->
-                    param.result = resolvePopupInnerCornerRadiusPx(param.thisObject)
-                }
+            val cornerFields = arrayOf("d", "e")
+            val fieldsAvailable = cornerFields.all { fieldName ->
+                runCatching {
+                    configClass.getDeclaredField(fieldName).type == Float::class.javaPrimitiveType
+                }.getOrDefault(false)
+            }
+            if (fieldsAvailable) {
+                XposedBridge.hookAllConstructors(configClass, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        applyFloatingKeyPopupCornerFields(param.thisObject)
+                    }
+                })
+                Log.i("Success: Hook FloatViewDimenConfig cover/selected fields=d,e")
+            } else {
+                var getterCount = 0
+                configClass.declaredMethods
+                    .filter { method ->
+                        method.parameterTypes.isEmpty() &&
+                            method.returnType == Float::class.javaPrimitiveType &&
+                            method.name == "i" || method.name == "j"
+                    }
+                    .forEach { method ->
+                        method.hookAfter { it.result = resolveFloatingKeyPopupBottomCornerPx() }
+                        getterCount++
+                    }
+                check(getterCount > 0) { "FloatViewDimenConfig cover/selected corner fields not found" }
+                Log.i("Success: Hook FloatViewDimenConfig getter compatibility count=$getterCount")
             }
         }.onFailure {
             Log.i("Failed: Hook WeType floating key popup dimen corner")
@@ -1158,67 +1408,23 @@ internal object WeTypeResourceHooks {
         }
     }
 
-    private fun resolvePopupInnerCornerRadiusPx(config: Any?): Float {
-        val configuredRadius = resolveFloatingKeyPopupBottomCornerPx()
-        val outerRadius = runCatching {
-            config?.invokeMethodAs<Float>("h")
-        }.getOrNull()
-        return outerRadius?.let { configuredRadius.coerceAtMost(it) } ?: configuredRadius
-    }
-
-    private fun hookFloatingKeyPopupCanvasCorner() {
-        runCatching {
-            Canvas::class.java.getMethod(
-                "drawRoundRect",
-                RectF::class.java,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Paint::class.java
-            ).hookBefore { param ->
-                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
-                val radius = resolveFloatingKeyPopupBottomCornerPx()
-                param.args[1] = radius
-                param.args[2] = radius
-            }
-            Canvas::class.java.getMethod(
-                "drawRoundRect",
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Paint::class.java
-            ).hookBefore { param ->
-                if (!isFloatKeyPopupBackgroundStack()) return@hookBefore
-                val radius = resolveFloatingKeyPopupBottomCornerPx()
-                param.args[4] = radius
-                param.args[5] = radius
-            }
-        }.onFailure {
-            Log.i("Failed: Hook WeType floating key popup canvas corner fallback")
-            Log.i(it)
+    private fun resolveFloatingKeyPopupBottomCornerPx(): Float {
+        // KeyData.bgCorner is not a dp value. The host converts its 1080-wide design coordinate
+        // through WxImeUIUtil.A1() before drawing a key. Reuse that exact conversion so Preview and
+        // key caps receive the same physical radius; treating the preference as dp produced a
+        // 180px radius from the value 60 and made the Path self-intersect.
+        val designRadius = WeTypeSettings.getKeyCornerRadiusXposed() + KEY_CORNER_BGCORNER_OFFSET
+        return runCatching {
+            val utilClass = loadClassOrNull("com.tencent.wetype.plugin.hld.utils.l1")
+                ?: error("Failed to load WxImeUIUtil")
+            val instance = XposedHelpers.getStaticObjectField(utilClass, "a")
+            (XposedHelpers.callMethod(instance, "A1", designRadius) as Number).toFloat()
+        }.getOrElse {
+            // Raw design units are a safer fallback than density conversion because the keyboard
+            // itself also treats this setting as a design-space value.
+            designRadius.toFloat()
         }
     }
-
-    private fun isFloatKeyPopupBackgroundStack(): Boolean =
-        Thread.currentThread().stackTrace.any { element ->
-            element.className == WETYPE_FLOAT_KEY_POPUP_CLASS
-        }
-
-    private fun resolveSymbolSelectorCornerRadiusPx(): Float =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            (WeTypeSettings.getKeyCornerRadiusXposed() + KEY_CORNER_BGCORNER_OFFSET).toFloat(),
-            Resources.getSystem().displayMetrics
-        )
-
-    private fun resolveFloatingKeyPopupBottomCornerPx(): Float =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            WeTypeSettings.getKeyCornerRadiusXposed().toFloat(),
-            Resources.getSystem().displayMetrics
-        )
 
     fun hookCanvasTextOffset() {
         runCatching {
@@ -1952,7 +2158,11 @@ internal object WeTypeResourceHooks {
                 ?: error("Failed to resolve $CANDIDATE_PINYIN_CONTAINER_ID_NAME")
             candidateViewClass.getDeclaredMethod("onAttachedToWindow").hookAfter { param ->
                 val candidateView = param.thisObject as? View ?: return@hookAfter
-                val container = candidateView.findViewById<View>(containerId) ?: return@hookAfter
+                val container = runCatching {
+                    candidateViewClass.getDeclaredMethod("getStrikeContainerRl").also {
+                        it.isAccessible = true
+                    }.invoke(candidateView) as? View
+                }.getOrNull() ?: candidateView.findViewById<View>(containerId) ?: return@hookAfter
                 applyCandidatePinyinLeftMargin(container)
                 ensureCandidatePinyinMarginSync(container)
             }
@@ -2343,21 +2553,33 @@ internal object WeTypeResourceHooks {
         context: Context,
         resources: Resources,
         identity: String
-    ): Drawable? = runCatching {
+    ): Drawable? {
         val uri = Uri.parse("content://com.kevcore.wetyper.font-provider/toolbar_logo")
         val cacheFile = File(
-            context.cacheDir,
+            context.filesDir,
             "wetyper_toolbar_logo_${java.lang.Integer.toHexString(identity.hashCode())}${customLogoCacheExtension(identity)}"
         )
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
-        } ?: return@runCatching null
-        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
-        decodeCustomToolbarLogoDrawable(cacheFile, resources)
-    }.onFailure {
-        Log.i("Failed: Load custom toolbar logo from provider")
-        Log.i(it)
-    }.getOrNull()
+        if (cacheFile.isFile && cacheFile.length() > 0L) {
+            return runCatching { decodeCustomToolbarLogoDrawable(cacheFile, resources) }.getOrNull()
+        }
+        if (SystemClock.uptimeMillis() < customLogoProviderRetryAfterUptimeMs) return null
+        val refreshed = runCatching {
+            val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile, false).use { output -> input.copyTo(output) }
+            } ?: return@runCatching false
+            if (tempFile.length() <= 0L) return@runCatching false
+            if (cacheFile.exists()) cacheFile.delete()
+            tempFile.renameTo(cacheFile)
+        }.onFailure {
+            customLogoProviderRetryAfterUptimeMs = SystemClock.uptimeMillis() + 30_000L
+            Log.i("Failed: Refresh custom toolbar logo from provider; using host cache")
+            Log.i(it)
+        }.getOrDefault(false)
+        if (refreshed) customLogoProviderRetryAfterUptimeMs = 0L
+        if (!refreshed && (!cacheFile.isFile || cacheFile.length() <= 0L)) return null
+        return runCatching { decodeCustomToolbarLogoDrawable(cacheFile, resources) }.getOrNull()
+    }
 
     private fun decodeCustomToolbarLogoDrawable(file: File, resources: Resources): Drawable? {
         if (file.name.endsWith(".xml", ignoreCase = true)) {
@@ -2571,31 +2793,9 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookSettingKeyboardOpaqueBackground() {
-        if (!WeTypeSettings.isPanelHideEnabledXposed()) {
-            Log.i("Skip: opaque panel background disabled")
-            return
-        }
-        SETTING_OPAQUE_BACKGROUND_VIEW_CLASSES.forEach { className ->
-            runCatching {
-                val targetClass = loadClassOrNull(className)
-                    ?: error("Failed to load $className")
-                targetClass.getMethod(
-                    "k",
-                    Boolean::class.javaPrimitiveType
-                ).hookAfter { param ->
-                    applyOpaqueSettingKeyboardBackground(param.thisObject)
-                }
-                runCatching {
-                    targetClass.getMethod("onAttachedToWindow").hookAfter { param ->
-                        applyOpaqueSettingKeyboardBackground(param.thisObject)
-                    }
-                }
-                Log.i("Success: Hook opaque background for $className")
-            }.onFailure {
-                Log.i("Failed: Hook opaque background for $className")
-                Log.i(it)
-            }
-        }
+        // 3.5.2 owns the selection/settings page transition and background stack. Forcing an
+        // additional opaque layer here leaves the previous page visible underneath during animation.
+        Log.i("Skip: host-managed setting keyboard background on WeType 3.5.2")
     }
 
     private fun ensureCandidatePinyinMarginSync(view: View) {

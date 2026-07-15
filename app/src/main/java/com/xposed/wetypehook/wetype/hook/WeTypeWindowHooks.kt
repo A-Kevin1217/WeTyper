@@ -2,6 +2,7 @@ package com.xposed.wetypehook.wetype.hook
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -27,11 +28,9 @@ import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
-import android.view.Display
 import android.view.RoundedCorner
 import android.view.Gravity
 import android.view.View
@@ -56,8 +55,8 @@ import de.robv.android.xposed.XC_MethodHook
 import java.io.File
 import java.io.FileOutputStream
 import java.lang.ref.WeakReference
-import java.util.IdentityHashMap
 import java.util.WeakHashMap
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -68,11 +67,10 @@ import kotlin.math.sin
 private const val WETYPE_BLUR_APPLY_MAX_RETRY = 10
 private const val WETYPE_BACKGROUND_SETTLE_RETRY = 6
 private const val WETYPE_BACKGROUND_RETRY_DELAY_MS = 48L
-private const val WETYPE_FLOAT_BLUR_APPLY_MAX_RETRY = 4
-private const val WETYPE_FLOAT_BLUR_RETRY_DELAY_MS = 8L
 private const val WETYPE_COLLAPSED_IME_HEIGHT_THRESHOLD_PX = 2
 private const val WETYPE_HARDWARE_VIEW_CLASS_PREFIX = "com.tencent.wetype.plugin.hld.hardware."
-private const val WETYPE_FLOAT_CONTENT_VIEW_CLASS = "com.tencent.wetype.plugin.hld.float.e"
+private const val WETYPE_FLOAT_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.float."
+private const val WETYPE_FLOATVIEW_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.floatview."
 private const val WETYPE_PANEL_DIAG_TAG = "WeTyperDiag"
 private const val WETYPE_PANEL_REFRESH_DEDUP_MS = 220L
 private const val WETYPE_PANEL_RESTORE_GRACE_MS = 520L
@@ -90,15 +88,12 @@ private val WETYPE_PANEL_OVERLAY_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.emoji.ImeEmojiShowBoardView",
     "com.tencent.wetype.plugin.hld.keyboard.S29ClipboardCleanRecordKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingCustomToolbarView",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView"
+    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard"
 )
 
 private val WETYPE_PANEL_BACKGROUND_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.handwrite.ImeHandWriteKeyboardView",
     "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingRecyclerView",
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteFullScreenKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
@@ -432,6 +427,8 @@ private class WeTypeWallpaperDrawable(
 internal object WeTypeWindowHooks {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wallpaperBitmapCache = mutableMapOf<String, Bitmap>()
+    @Volatile
+    private var wallpaperProviderRetryAfterUptimeMs: Long = 0L
 
     private data class WallpaperSource(
         val file: File,
@@ -459,7 +456,9 @@ internal object WeTypeWindowHooks {
         var floatPopupRegisteredViews: MutableList<View> = mutableListOf(),
         var floatPopupHeightChangeListener: View.OnLayoutChangeListener? = null,
         var floatPopupBackgroundApplyToken: Int = 0,
-        var floatPopupClearedBackgrounds: MutableMap<View, Drawable?> = IdentityHashMap()
+        var floatPopupClearedBackgrounds: MutableMap<View, Drawable?> = IdentityHashMap(),
+        var floatPopupSetterLogKeys: MutableSet<String> = LinkedHashSet(),
+        var floatPopupOpaqueSnapshotLogged: Boolean = false
     )
 
     private data class BackgroundDrawableResult(
@@ -572,11 +571,14 @@ internal object WeTypeWindowHooks {
     private val panelSurfaceBackgroundGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
     }
-
-
+    private val floatPopupContentSetterGuard = object : ThreadLocal<Boolean>() {
+        override fun initialValue(): Boolean = false
+    }
     private val floatPopupWindowBackgroundGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
     }
+
+
 
     fun hookWindowBlur() {
         runCatching {
@@ -836,56 +838,36 @@ internal object WeTypeWindowHooks {
         runCatching {
             val popupWindowClass = loadClassOrNull("android.widget.PopupWindow")
             if (popupWindowClass != null) {
-                runCatching {
-                    popupWindowClass.getMethod(
-                        "showAtLocation",
-                        View::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
-                    ).hookAfter { param ->
-                        onFloatingPopupShown(param.thisObject)
+                val hookedSignatures = LinkedHashSet<String>()
+                val popupMethods = (popupWindowClass.declaredMethods.asSequence() + popupWindowClass.methods.asSequence())
+                    .filter { method ->
+                        method.name == "showAtLocation" ||
+                            method.name == "showAsDropDown" ||
+                            method.name == "invokePopup" ||
+                            method.name == "dismiss"
+                    }
+                    .distinctBy { method ->
+                        method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.name }
+                    }
+                    .toList()
+                popupMethods.forEach { method ->
+                    runCatching {
+                        method.isAccessible = true
+                        if (method.name == "dismiss") {
+                            method.hookAfter { param -> onFloatingPopupDismissed(param.thisObject) }
+                        } else {
+                            method.hookAfter { param -> onFloatingPopupShown(param.thisObject) }
+                        }
+                        hookedSignatures.add(
+                            method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.simpleName }
+                        )
                     }
                 }
                 runCatching {
-                    popupWindowClass.getMethod(
-                        "showAtLocation",
-                        IBinder::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
-                    ).hookAfter { param ->
-                        onFloatingPopupShown(param.thisObject)
-                    }
+                    popupWindowClass.getMethod("setBackgroundDrawable", Drawable::class.java)
+                        .hookBefore { param -> keepFloatPopupWindowBackgroundTransparent(param) }
                 }
-                runCatching {
-                    popupWindowClass.getMethod(
-                        "showAsDropDown",
-                        View::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
-                    ).hookAfter { param ->
-                        onFloatingPopupShown(param.thisObject)
-                    }
-                }
-                runCatching {
-                    popupWindowClass.getMethod(
-                        "showAsDropDown",
-                        View::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
-                    ).hookAfter { param ->
-                        onFloatingPopupShown(param.thisObject)
-                    }
-                }
-                runCatching {
-                    popupWindowClass.getMethod("dismiss").hookAfter { param ->
-                        onFloatingPopupDismissed(param.thisObject)
-                    }
-                }
-                hookFloatPopupWindowBackgroundSetter(popupWindowClass)
-                Log.i("Success: Hook WeType float keyboard blur")
+                Log.i("Success: Hook WeType float keyboard blur popupMethods=${hookedSignatures.size}")
             }
         }.onFailure {
             Log.i("Failed: Hook WeType float keyboard blur")
@@ -893,69 +875,79 @@ internal object WeTypeWindowHooks {
         }
 
         runCatching {
-            val windowManagerGlobalClass = loadClassOrNull("android.view.WindowManagerGlobal")
-            if (windowManagerGlobalClass != null) {
-                runCatching {
-                    windowManagerGlobalClass.getMethod(
-                        "addView",
-                        View::class.java,
-                        ViewGroup.LayoutParams::class.java,
-                        Display::class.java,
-                        Window::class.java
-                    ).hookAfter { param ->
-                        val view = param.args.getOrNull(0) as? View ?: return@hookAfter
-                        if (containsFloatPackageView(view) && containsFloatKeyboardView(view)) {
-                            onFloatingPopupViaWindowManager(view)
+            val hookedWindowManagerMethods = LinkedHashSet<String>()
+            listOf("android.view.WindowManagerGlobal", "android.view.WindowManagerImpl").forEach { className ->
+                val windowManagerClass = loadClassOrNull(className) ?: return@forEach
+                (windowManagerClass.declaredMethods.asSequence() + windowManagerClass.methods.asSequence())
+                    .filter { method ->
+                        method.name == "addView" &&
+                            method.parameterTypes.isNotEmpty() &&
+                            View::class.java.isAssignableFrom(method.parameterTypes[0])
+                    }
+                    .distinctBy { method ->
+                        method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.name }
+                    }
+                    .forEach { method ->
+                        runCatching {
+                            method.isAccessible = true
+                            method.hookAfter { param ->
+                                val view = param.args.getOrNull(0) as? View ?: return@hookAfter
+                                onFloatingPopupViaWindowManager(view)
+                            }
+                            hookedWindowManagerMethods.add(
+                                "$className#" + method.name +
+                                    method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.simpleName }
+                            )
                         }
                     }
-                }
             }
-        }
-    }
-
-    private fun hookFloatPopupWindowBackgroundSetter(popupWindowClass: Class<*>) {
-        runCatching {
-            popupWindowClass.getMethod("setBackgroundDrawable", Drawable::class.java)
-                .hookBefore { param -> keepFloatPopupWindowBackgroundTransparent(param) }
+            Log.i("Success: Hook WeType float keyboard WindowManager entries=${hookedWindowManagerMethods.size}")
+        }.onFailure {
+            Log.i("Failed: Hook WeType float keyboard WindowManager entries")
+            Log.i(it)
         }
     }
 
     private fun keepFloatPopupWindowBackgroundTransparent(param: XC_MethodHook.MethodHookParam) {
         if (floatPopupWindowBackgroundGuard.get() == true) return
         val popupWindow = param.thisObject ?: return
-        findFloatStateForPopupWindow(popupWindow) ?: return
+        val state = synchronized(weTypeWindowStates) {
+            weTypeWindowStates.values.firstOrNull { it.floatPopupWindow === popupWindow }
+        } ?: return
+        if (state.floatPopupDecor == null || state.floatPopupContent == null) return
         param.args[0] = ColorDrawable(Color.TRANSPARENT)
     }
 
     private fun onFloatingPopupViaWindowManager(view: View) {
         runCatching {
+            if (!containsFloatPackageView(view) || !containsFloatKeyboardView(view)) return@runCatching
             val contentView = if (view is ViewGroup && view.childCount > 0) view.getChildAt(0) else view
             synchronized(weTypeWindowStates) {
                 for ((inputMethodService, state) in weTypeWindowStates) {
-                    if (state.windowVisible) {
-                        applyFloatKeyboardBlur(inputMethodService, view, contentView, state)
-                        break
-                    }
+                    if (!state.windowVisible) continue
+                    applyFloatKeyboardBlur(inputMethodService, view, contentView, state)
+                    break
                 }
             }
+        }.onFailure {
+            Log.i("Failed: Process floating keyboard WindowManager view")
+            Log.i(it)
         }
     }
 
     private fun onFloatingPopupShown(popupWindow: Any) {
         runCatching {
             val contentView = popupWindow.invokeMethodAs<View>("getContentView") ?: return@runCatching
-            val className = contentView.javaClass.name
-            if (!className.startsWith("com.tencent.wetype.plugin.hld.float.") ||
-                !containsFloatKeyboardView(contentView)
-            ) {
-                return@runCatching
-            }
+            val rootMatches = contentView.javaClass.name.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX)
+            val keyboardMatches = containsFloatKeyboardView(contentView)
+            Log.i("$WETYPE_PANEL_DIAG_TAG: float popup show content=${contentView.javaClass.name} rootMatches=$rootMatches keyboardMatches=$keyboardMatches")
+            if (!rootMatches) return@runCatching
+            if (!keyboardMatches) return@runCatching
             synchronized(weTypeWindowStates) {
                 for ((inputMethodService, state) in weTypeWindowStates) {
-                    if (state.windowVisible) {
-                        applyFloatKeyboardBlur(inputMethodService, popupWindow, contentView, state)
-                        break
-                    }
+                    if (!state.windowVisible) continue
+                    applyFloatKeyboardBlur(inputMethodService, popupWindow, contentView, state)
+                    break
                 }
             }
         }.onFailure {
@@ -984,30 +976,25 @@ internal object WeTypeWindowHooks {
         state: WeTypeWindowState
     ) {
         val decorGroup = contentView.parent as? ViewGroup ?: return
-        if (state.floatPopupWindow === popupWindow || state.floatPopupContent === contentView || state.floatPopupDecor === decorGroup) {
-            state.inputMethodService = inputMethodService
-            clearFloatKeyboardRootBackgrounds(decorGroup, contentView, state)
-            clearFloatKeyboardBuiltInBackgrounds(contentView, state)
-            val height = resolveFloatPopupHeight(decorGroup, contentView)
-            updateFloatOverlayLayout(state.floatPopupCarrier, height)
-            updateFloatOverlayLayout(state.floatPopupHighlight, height)
-            return
-        }
+        if (state.floatPopupWindow === popupWindow) return
         removeFloatKeyboardCarrier(state)
 
         val context = contentView.context
         val originalBg = runCatching { popupWindow.invokeMethodAs<Drawable>("getBackground") }.getOrNull()
-        val token = ++state.floatPopupBackgroundApplyToken
+        state.floatPopupBackgroundApplyToken++
 
         state.floatPopupWindow = popupWindow
         state.floatPopupDecor = decorGroup
         state.floatPopupContent = contentView
         state.floatPopupOriginalBg = originalBg
+        state.floatPopupSetterLogKeys.clear()
+        state.floatPopupOpaqueSnapshotLogged = false
         state.inputMethodService = inputMethodService
 
         runCatching { popupWindow.invokeMethodAs<Any>("setBackgroundDrawable", ColorDrawable(Color.TRANSPARENT)) }
-        clearFloatKeyboardRootBackgrounds(decorGroup, contentView, state)
-        clearFloatKeyboardBuiltInBackgrounds(contentView, state)
+        clearFloatKeyboardReferenceTree(decorGroup, state)
+        clearFloatKeyboardReferenceTree(contentView, state)
+        Log.i("$WETYPE_PANEL_DIAG_TAG: float popup tree cleared saved=${state.floatPopupClearedBackgrounds.size} content=${contentView.javaClass.name} decor=${decorGroup.javaClass.name}")
 
         val cornerRadiusPx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
@@ -1040,7 +1027,7 @@ internal object WeTypeWindowHooks {
 
         applyContinuousCornerOutline(carrier, cornerRadii)
         applyContinuousCornerOutline(highlight, cornerRadii)
-        applyFloatCarrierBackground(carrier, context, cornerRadii, token, 0)
+        applyFloatCarrierBackground(carrier, decorGroup, context, cornerRadii)
         applyFloatHighlightBackground(highlight, context, cornerRadii)
         carrier.visibility = View.VISIBLE
         highlight.visibility = View.VISIBLE
@@ -1055,33 +1042,28 @@ internal object WeTypeWindowHooks {
     }
 
     private fun resolveFloatPopupHeight(decorGroup: ViewGroup, contentView: View): Int =
-        listOf(decorGroup.height, decorGroup.measuredHeight, contentView.height, contentView.measuredHeight)
-            .firstOrNull { it > 0 }
-            ?: 1
+        listOf(
+            decorGroup.height,
+            decorGroup.measuredHeight,
+            contentView.height,
+            contentView.measuredHeight
+        ).firstOrNull { it > 0 } ?: 1
 
     private fun applyFloatCarrierBackground(
         carrier: View,
+        decorGroup: ViewGroup,
         context: Context,
-        cornerRadii: WeTypeCornerRadii,
-        token: Int,
-        attempt: Int
+        cornerRadii: WeTypeCornerRadii
     ) {
-        if (carrier.parent == null) return
-        val state = findFloatStateForOverlay(carrier) ?: return
-        if (state.floatPopupCarrier !== carrier || state.floatPopupBackgroundApplyToken != token) return
-
         val result = createFloatBackgroundDrawableResult(
-            targetView = carrier,
+            targetView = decorGroup,
             context = context,
             cornerRadii = cornerRadii
         )
         carrier.background = result.drawable
-        carrier.invalidate()
-
-        if (!result.hasBlur && WeTypeSettings.getBlurRadiusXposed(context) > 0 && attempt < WETYPE_FLOAT_BLUR_APPLY_MAX_RETRY) {
-            carrier.postDelayed({
-                applyFloatCarrierBackground(carrier, context, cornerRadii, token, attempt + 1)
-            }, WETYPE_FLOAT_BLUR_RETRY_DELAY_MS * (attempt + 1))
+        Log.i("$WETYPE_PANEL_DIAG_TAG: float carrier background hasBlur=${result.hasBlur} target=${decorGroup.javaClass.name} size=${decorGroup.width}x${decorGroup.height}")
+        if (result.hasBlur) {
+            logFloatPopupOpaqueSnapshot(decorGroup)
         }
     }
 
@@ -1090,25 +1072,21 @@ internal object WeTypeWindowHooks {
         context: Context,
         cornerRadii: WeTypeCornerRadii
     ) {
+        if (!WeTypeSettings.isEdgeHighlightEnabledXposed(context)) return
         val color = WeTypeSettings.getCurrentBackgroundColorXposed(context)
-        val edgeHighlightEnabled = WeTypeSettings.isEdgeHighlightEnabledXposed(context)
         val edgeHighlightIntensity = WeTypeSettings.getEdgeHighlightIntensityXposed(context)
-        highlight.background = if (edgeHighlightEnabled) {
-            WeTypeBloomStrokeDrawable(
-                context = context,
-                cornerRadii = cornerRadii,
-                surfaceColor = color,
-                intensityScale = edgeHighlightIntensity / 100f
-            )
-        } else {
-            ColorDrawable(Color.TRANSPARENT)
-        }
+        highlight.background = WeTypeBloomStrokeDrawable(
+            context = context,
+            cornerRadii = cornerRadii,
+            surfaceColor = color,
+            intensityScale = edgeHighlightIntensity / 100f
+        )
         highlight.invalidate()
     }
 
     private fun removeFloatKeyboardCarrier(state: WeTypeWindowState) {
         state.floatPopupBackgroundApplyToken++
-        if (state.floatPopupWindow != null) {
+        if (state.floatPopupWindow != null && state.floatPopupOriginalBg != null) {
             val previousGuard = floatPopupWindowBackgroundGuard.get() == true
             floatPopupWindowBackgroundGuard.set(true)
             try {
@@ -1141,6 +1119,8 @@ internal object WeTypeWindowHooks {
         state.floatPopupHighlight = null
         state.floatPopupOriginalBg = null
         state.floatPopupHeightChangeListener = null
+        state.floatPopupSetterLogKeys.clear()
+        state.floatPopupOpaqueSnapshotLogged = false
     }
 
     private fun setupFloatKeyboardHeightListener(
@@ -1158,7 +1138,6 @@ internal object WeTypeWindowHooks {
         val listener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val oldHeight = oldBottom - oldTop
             val newHeight = bottom - top
-            if (oldHeight == newHeight) return@OnLayoutChangeListener
 
             runCatching {
                 if (!state.windowVisible) return@runCatching
@@ -1168,26 +1147,23 @@ internal object WeTypeWindowHooks {
                 }
                 val decor = state.floatPopupDecor ?: return@runCatching
                 val content = state.floatPopupContent ?: contentView
-                clearFloatKeyboardRootBackgrounds(decor, content, state)
-                clearFloatKeyboardBuiltInBackgrounds(content, state)
-                val decorHeight = resolveFloatPopupHeight(decor, content)
-                updateFloatOverlayLayout(state.floatPopupCarrier, decorHeight)
-                updateFloatOverlayLayout(state.floatPopupHighlight, decorHeight)
-                state.floatPopupCarrier?.let { carrier ->
-                    applyFloatCarrierBackground(
-                        carrier,
-                        context,
-                        cornerRadii,
-                        state.floatPopupBackgroundApplyToken,
-                        0
-                    )
-                }
-                state.floatPopupHighlight?.let { highlight ->
-                    applyFloatHighlightBackground(highlight, context, cornerRadii)
+                val heightChanged = oldHeight != newHeight
+                clearFloatKeyboardReferenceTree(decor, state)
+                clearFloatKeyboardReferenceTree(content, state)
+                if (heightChanged) {
+                    val decorHeight = resolveFloatPopupHeight(decor, content)
+                    updateFloatOverlayLayout(state.floatPopupCarrier, decorHeight)
+                    updateFloatOverlayLayout(state.floatPopupHighlight, decorHeight)
+                    state.floatPopupCarrier?.let { carrier ->
+                        applyFloatCarrierBackground(carrier, decor, context, cornerRadii)
+                    }
+                    state.floatPopupHighlight?.let { highlight ->
+                        applyFloatHighlightBackground(highlight, context, cornerRadii)
+                    }
                 }
                 state.inputMethodService = inputMethodService
             }.onFailure {
-                Log.i("Failed: Reapply float keyboard carrier on height change")
+                Log.i("Failed: Resize float keyboard carrier on height change")
                 Log.i(it)
             }
         }
@@ -1211,101 +1187,132 @@ internal object WeTypeWindowHooks {
         view.layoutParams = layoutParams
     }
 
-    private fun clearFloatKeyboardRootBackgrounds(
-        decorGroup: ViewGroup,
-        contentView: View,
-        state: WeTypeWindowState
-    ) {
-        if (!state.floatPopupClearedBackgrounds.containsKey(decorGroup)) {
-            state.floatPopupClearedBackgrounds[decorGroup] = decorGroup.background
-        }
-        decorGroup.background = null
-        if (!state.floatPopupClearedBackgrounds.containsKey(contentView)) {
-            state.floatPopupClearedBackgrounds[contentView] = contentView.background
-        }
-        contentView.background = null
-    }
-
-    private fun clearFloatKeyboardBuiltInBackgrounds(view: View, state: WeTypeWindowState) {
-        if (view.javaClass.name != WETYPE_FLOAT_CONTENT_VIEW_CLASS) return
-        arrayOf("I", "J", "K", "L").forEach { fieldName ->
-            val child = getFloatKeyboardFieldView(view, fieldName) ?: return@forEach
-            if (!state.floatPopupClearedBackgrounds.containsKey(child)) {
-                state.floatPopupClearedBackgrounds[child] = child.background
-            }
-            child.background = null
-        }
-        arrayOf("G", "H").forEach { fieldName ->
-            val image = getFloatKeyboardFieldView(view, fieldName) as? ImageView ?: return@forEach
-            if (!state.floatPopupClearedBackgrounds.containsKey(image)) {
-                state.floatPopupClearedBackgrounds[image] = image.background
-            }
-            image.background = null
-            if (WeTypeResourceHooks.isToolbarLogoView(image)) {
-                WeTypeResourceHooks.scheduleToolbarLogoReapplyInTree(image)
-                return@forEach
-            }
-            image.setImageDrawable(null)
-            image.alpha = 0f
-        }
-        WeTypeResourceHooks.scheduleToolbarLogoReapplyInTree(view)
-    }
-
-    private fun getFloatKeyboardFieldView(root: View, fieldName: String): View? = runCatching {
-        val field = root.javaClass.getDeclaredField(fieldName)
-        field.isAccessible = true
-        field.get(root) as? View
-    }.getOrNull()
-
-    private fun clearFloatKeyboardBackgroundTree(view: View, state: WeTypeWindowState) {
+    private fun clearFloatKeyboardReferenceTree(view: View, state: WeTypeWindowState) {
         if (isFloatOverlayView(view)) return
-        if (shouldClearFloatKeyboardBackground(view)) {
-            if (!state.floatPopupClearedBackgrounds.containsKey(view)) {
-                state.floatPopupClearedBackgrounds[view] = view.background
+
+        val previousGuard = floatPopupContentSetterGuard.get() == true
+        floatPopupContentSetterGuard.set(true)
+        try {
+            clearFloatKeyboardReferenceTreeInternal(view, state)
+        } finally {
+            floatPopupContentSetterGuard.set(previousGuard)
+        }
+    }
+
+    private fun clearFloatKeyboardReferenceTreeInternal(view: View, state: WeTypeWindowState) {
+        if (isFloatOverlayView(view)) return
+
+        val hadSavedValue = state.floatPopupClearedBackgrounds.containsKey(view)
+        val className = view.javaClass.name
+        val isHostView = className.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX) ||
+            className.startsWith(WETYPE_FLOATVIEW_PACKAGE_PREFIX) ||
+            className.startsWith("com.tencent.wetype.plugin.hld.") ||
+            className in FLOAT_KEYBOARD_VIEW_CLASSES
+        val isLargeNativeSurface = isLargeFloatNativeSurface(view, state)
+
+        if (isHostView || isLargeNativeSurface) {
+            if (!hadSavedValue) state.floatPopupClearedBackgrounds[view] = view.background
+            if (view is ViewGroup || className in FLOAT_KEYBOARD_VIEW_CLASSES) {
+                view.setBackgroundColor(Color.TRANSPARENT)
+            } else {
+                view.background = null
             }
-            view.background = null
         }
 
+        if (view is ImageView && view.scaleType == ImageView.ScaleType.FIT_XY) {
+            if (!hadSavedValue) state.floatPopupClearedBackgrounds[view] = view.drawable
+            view.setImageDrawable(null)
+        }
+
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                clearFloatKeyboardReferenceTreeInternal(view.getChildAt(index), state)
+            }
+        }
+    }
+
+    private fun logFloatPopupOpaqueSnapshot(decorGroup: ViewGroup) {
+        val state = synchronized(weTypeWindowStates) {
+            weTypeWindowStates.values.firstOrNull { it.floatPopupDecor === decorGroup }
+        } ?: return
+        if (state.floatPopupOpaqueSnapshotLogged) return
+        state.floatPopupOpaqueSnapshotLogged = true
+        val rows = ArrayList<String>()
+        collectFloatPopupSnapshot(decorGroup, state, rows, 0)
+        Log.i("$WETYPE_PANEL_DIAG_TAG: float opaque snapshot count=${rows.size} ${rows.joinToString(" | ")}")
+    }
+
+    private fun collectFloatPopupSnapshot(
+        view: View,
+        state: WeTypeWindowState,
+        rows: MutableList<String>,
+        depth: Int
+    ) {
+        if (rows.size >= 80 || isFloatOverlayView(view)) return
+        val tracked = state.floatPopupClearedBackgrounds.containsKey(view)
+        val background = view.background
+        val imageDrawable = (view as? ImageView)?.drawable
+        val className = view.javaClass.name
+        if (tracked || background != null || imageDrawable != null) {
+            rows.add(
+                "$depth:${className.substringAfterLast('.')}" +
+                    "#${Integer.toHexString(System.identityHashCode(view))}" +
+                    " bg=${background?.javaClass?.name?.substringAfterLast('.') ?: "null"}" +
+                    " img=${imageDrawable?.javaClass?.name?.substringAfterLast('.') ?: "null"}" +
+                    " alpha=${view.alpha} size=${view.width}x${view.height}" +
+                    " tracked=$tracked"
+            )
+        }
         val group = view as? ViewGroup ?: return
         for (index in 0 until group.childCount) {
-            clearFloatKeyboardBackgroundTree(group.getChildAt(index), state)
+            collectFloatPopupSnapshot(group.getChildAt(index), state, rows, depth + 1)
         }
+    }
+
+    private fun logFloatPopupSetterHit(state: WeTypeWindowState, view: View, setter: String, value: Any?) {
+        val key = "$setter:${view.javaClass.name}:${System.identityHashCode(view)}"
+        if (!state.floatPopupSetterLogKeys.add(key)) return
+        Log.i(
+            "$WETYPE_PANEL_DIAG_TAG: float setter blocked setter=$setter" +
+                " view=${view.javaClass.name}" +
+                " value=${value?.javaClass?.name ?: value}" +
+                " size=${view.width}x${view.height}"
+        )
+    }
+
+    private fun isLargeFloatNativeSurface(view: View, state: WeTypeWindowState): Boolean {
+        if (view.javaClass != View::class.java || view.background == null) return false
+        val content = state.floatPopupContent ?: return false
+        val contentWidth = listOf(content.width, content.measuredWidth).firstOrNull { it > 0 } ?: return false
+        val contentHeight = listOf(content.height, content.measuredHeight).firstOrNull { it > 0 } ?: return false
+        val viewWidth = listOf(view.width, view.measuredWidth).firstOrNull { it > 0 } ?: return false
+        val viewHeight = listOf(view.height, view.measuredHeight).firstOrNull { it > 0 } ?: return false
+        return viewWidth >= (contentWidth * 3 / 4) && viewHeight >= (contentHeight / 8)
     }
 
     private fun restoreFloatKeyboardBackgrounds(state: WeTypeWindowState) {
         if (state.floatPopupClearedBackgrounds.isEmpty()) return
-        state.floatPopupClearedBackgrounds.forEach { (view, background) ->
-            runCatching { view.background = background }
+        val previousGuard = floatPopupContentSetterGuard.get() == true
+        floatPopupContentSetterGuard.set(true)
+        try {
+            state.floatPopupClearedBackgrounds.forEach { (view, drawable) ->
+                runCatching {
+                    if (view is ImageView && view.scaleType == ImageView.ScaleType.FIT_XY) {
+                        view.setImageDrawable(drawable)
+                    } else {
+                        view.background = drawable
+                    }
+                }
+            }
+            state.floatPopupClearedBackgrounds.clear()
+        } finally {
+            floatPopupContentSetterGuard.set(previousGuard)
         }
-        state.floatPopupClearedBackgrounds.clear()
-    }
-
-    private fun shouldClearFloatKeyboardBackground(view: View): Boolean {
-        if (isFloatOverlayView(view)) return false
-        val className = view.javaClass.name
-        if (className.startsWith("com.tencent.wetype.plugin.hld.float.")) return true
-        if (className in FLOAT_KEYBOARD_VIEW_CLASSES) return true
-        if (view is ViewGroup && className.startsWith("com.tencent.wetype.plugin.hld.")) return true
-        return false
     }
 
     private fun isFloatOverlayView(view: View): Boolean {
         return view.tag == "WeTypeBlurCarrier_Float" || view.tag == "WeTypeBlurHighlight_Float"
     }
-
-    private fun findFloatStateForOverlay(view: View): WeTypeWindowState? =
-        synchronized(weTypeWindowStates) {
-            weTypeWindowStates.values.firstOrNull { state ->
-                state.floatPopupCarrier === view || state.floatPopupHighlight === view
-            }
-        }
-
-    private fun findFloatStateForPopupWindow(popupWindow: Any): WeTypeWindowState? =
-        synchronized(weTypeWindowStates) {
-            weTypeWindowStates.values.firstOrNull { state ->
-                state.floatPopupWindow === popupWindow
-            }
-        }
 
     private fun containsFloatKeyboardView(view: View): Boolean {
         val className = view.javaClass.name
@@ -1319,7 +1326,7 @@ internal object WeTypeWindowHooks {
 
     private fun containsFloatPackageView(view: View): Boolean {
         val className = view.javaClass.name
-        if (className.startsWith("com.tencent.wetype.plugin.hld.float.")) return true
+        if (className.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX)) return true
         val group = view as? ViewGroup ?: return false
         for (index in 0 until group.childCount) {
             if (containsFloatPackageView(group.getChildAt(index))) return true
@@ -1621,7 +1628,7 @@ internal object WeTypeWindowHooks {
         cornerRadii = cornerRadii,
         includeEdgeHighlight = false,
         includeTint = true,
-        includeWallpaper = true,
+        includeWallpaper = false,
         wallpaperTarget = "main"
     )
 
@@ -1772,7 +1779,7 @@ internal object WeTypeWindowHooks {
         context: Context,
         target: String,
         path: String
-    ): Drawable? = runCatching {
+    ): Drawable? {
         val segment = when (target) {
             "clipboard" -> "wallpaper_clipboard"
             "emoji" -> "wallpaper_emoji"
@@ -1781,17 +1788,40 @@ internal object WeTypeWindowHooks {
         val uri = Uri.parse("content://com.kevcore.wetyper.font-provider/$segment")
         val baseIdentity = "$target|provider|$path"
         val cacheFile = File(
-            context.cacheDir,
+            context.filesDir,
             "wetyper_keyboard_wallpaper_${java.lang.Integer.toHexString(baseIdentity.hashCode())}${wallpaperCacheExtension(path)}"
         )
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
-        } ?: return@runCatching null
-        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
-        if (shouldDecodeWallpaperAsDrawable(cacheFile.name)) {
-            decodeWallpaperAnimatedFile(cacheFile)
+        if (cacheFile.isFile && cacheFile.length() > 0L) {
+            return decodeWallpaperProviderCache(context, target, path, cacheFile)
+        }
+        if (SystemClock.uptimeMillis() < wallpaperProviderRetryAfterUptimeMs) return null
+        val refreshed = runCatching {
+            val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile, false).use { output -> input.copyTo(output) }
+            } ?: return@runCatching false
+            if (tempFile.length() <= 0L) return@runCatching false
+            if (cacheFile.exists()) cacheFile.delete()
+            tempFile.renameTo(cacheFile)
+        }.onFailure {
+            wallpaperProviderRetryAfterUptimeMs = SystemClock.uptimeMillis() + 30_000L
+            Log.i("Failed: Refresh keyboard wallpaper from provider; using host cache")
+            Log.i(it)
+        }.getOrDefault(false)
+        if (refreshed) wallpaperProviderRetryAfterUptimeMs = 0L
+        if (!refreshed && (!cacheFile.isFile || cacheFile.length() <= 0L)) return null
+        return decodeWallpaperProviderCache(context, target, path, cacheFile)
+    }
+
+    private fun decodeWallpaperProviderCache(
+        context: Context,
+        target: String,
+        path: String,
+        cacheFile: File
+    ): Drawable? = if (shouldDecodeWallpaperAsDrawable(cacheFile.name)) {
+            runCatching { decodeWallpaperAnimatedFile(cacheFile) }.getOrNull()
         } else {
-            loadWallpaperBitmap(context, wallpaperSource(target, path, cacheFile, "provider"))
+            loadWallpaperBitmap(context, wallpaperSource(target, path, cacheFile, "provider-cache"))
                 ?.let { bitmap ->
                     BitmapDrawable(context.resources, bitmap).apply {
                         gravity = Gravity.FILL
@@ -1799,10 +1829,6 @@ internal object WeTypeWindowHooks {
                     }
                 }
         }
-    }.onFailure {
-        Log.i("Failed: Load keyboard wallpaper from provider")
-        Log.i(it)
-    }.getOrNull()
 
     private fun wallpaperSource(target: String, path: String, file: File, source: String): WallpaperSource {
         val length = runCatching { if (file.isFile) file.length() else -1L }.getOrDefault(-1L)
@@ -1921,17 +1947,77 @@ internal object WeTypeWindowHooks {
     private fun hookPanelSurfaceBackgroundSetters() {
         runCatching {
             View::class.java.getMethod("setBackground", Drawable::class.java)
-                .hookBefore { param -> clearPanelSurfaceDrawableBackground(param) }
+                .hookBefore { param ->
+                    if (!clearFloatPopupDrawableBackground(param)) {
+                        clearPanelSurfaceDrawableBackground(param)
+                    }
+                }
         }
         runCatching {
             View::class.java.getMethod("setBackgroundDrawable", Drawable::class.java)
-                .hookBefore { param -> clearPanelSurfaceDrawableBackground(param) }
+                .hookBefore { param ->
+                    if (!clearFloatPopupDrawableBackground(param)) {
+                        clearPanelSurfaceDrawableBackground(param)
+                    }
+                }
         }
         runCatching {
             View::class.java.getMethod("setBackgroundColor", Int::class.javaPrimitiveType)
-                .hookBefore { param -> clearPanelSurfaceColorBackground(param) }
+                .hookBefore { param ->
+                    if (!clearFloatPopupColorBackground(param)) {
+                        clearPanelSurfaceColorBackground(param)
+                    }
+                }
+        }
+        runCatching {
+            ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java)
+                .hookBefore { param -> clearFloatPopupImageDrawable(param) }
         }
     }
+
+    private fun clearFloatPopupDrawableBackground(param: XC_MethodHook.MethodHookParam): Boolean {
+        if (floatPopupContentSetterGuard.get() == true) return false
+        val view = param.thisObject as? View ?: return false
+        val state = findActiveFloatStateForView(view) ?: return false
+        if (isFloatOverlayView(view)) return false
+        val className = view.javaClass.name
+        if (view is ViewGroup || className in FLOAT_KEYBOARD_VIEW_CLASSES) {
+            param.args[0] = Color.TRANSPARENT.toDrawable()
+        } else {
+            param.args[0] = null
+        }
+        state.floatPopupClearedBackgrounds.putIfAbsent(view, view.background)
+        logFloatPopupSetterHit(state, view, "background", param.args.getOrNull(0))
+        return true
+    }
+
+    private fun clearFloatPopupColorBackground(param: XC_MethodHook.MethodHookParam): Boolean {
+        if (floatPopupContentSetterGuard.get() == true) return false
+        val view = param.thisObject as? View ?: return false
+        val state = findActiveFloatStateForView(view) ?: return false
+        if (isFloatOverlayView(view)) return false
+        state.floatPopupClearedBackgrounds.putIfAbsent(view, view.background)
+        logFloatPopupSetterHit(state, view, "backgroundColor", param.args.getOrNull(0))
+        param.args[0] = Color.TRANSPARENT
+        return true
+    }
+
+    private fun clearFloatPopupImageDrawable(param: XC_MethodHook.MethodHookParam) {
+        if (floatPopupContentSetterGuard.get() == true) return
+        val imageView = param.thisObject as? ImageView ?: return
+        if (imageView.scaleType != ImageView.ScaleType.FIT_XY) return
+        val state = findActiveFloatStateForView(imageView) ?: return
+        state.floatPopupClearedBackgrounds.putIfAbsent(imageView, imageView.drawable)
+        logFloatPopupSetterHit(state, imageView, "imageDrawable", param.args.getOrNull(0))
+        param.args[0] = null
+    }
+
+    private fun findActiveFloatStateForView(view: View): WeTypeWindowState? =
+        synchronized(weTypeWindowStates) {
+            weTypeWindowStates.values.firstOrNull { state ->
+                state.floatPopupWindow != null && state.floatPopupClearedBackgrounds.containsKey(view)
+            }
+        }
 
     private fun clearPanelSurfaceDrawableBackground(param: XC_MethodHook.MethodHookParam) {
         if (panelSurfaceBackgroundGuard.get() == true) return
@@ -2008,8 +2094,18 @@ internal object WeTypeWindowHooks {
 
         if (!isKeyboardContainer) return
         if (panelHideActive && !isOverlay) {
-            diagPanel("keyboard added restore ${panelViewState(view)} active=$activePanelClassName")
-            restorePanelBackgroundViews(view.rootView ?: panelRootView ?: view)
+            val root = view.rootView ?: panelRootView ?: view
+            val activeOverlay = activePanelViewReference?.get()
+            if (activeOverlay != null && isVisiblePanelOverlay(activeOverlay)) {
+                // 3.5.2 can recreate the underlying Chinese/English keyboard while a clipboard,
+                // emoji or translation surface is still open. Restoring here exposes that new
+                // keyboard through the panel and also starts another expensive blur pass.
+                diagPanel("keyboard added keep overlay ${panelViewState(view)} active=${panelViewState(activeOverlay)}")
+                view.alpha = 0f
+            } else {
+                diagPanel("keyboard added validate ${panelViewState(view)} active=$activePanelClassName")
+                restorePanelBackgroundViewsIfNoPanelOverlay(root, "keyboard added")
+            }
         } else if (!panelHideActive) {
             restorePanelBackgroundViews(view.rootView ?: panelRootView)
         }
@@ -2435,7 +2531,9 @@ internal object WeTypeWindowHooks {
     }
 
     private fun isPanelOverlayView(view: View, className: String): Boolean {
-        if (className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW || className == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW) return true
+        // WeType 3.5.2 manages keyboard-setting pages and their delayed animations itself.
+        // Treating them as transparent overlays races the host and hides the toolbar/header.
+        if (isSettingPanelClass(className)) return false
         return className in WETYPE_PANEL_OVERLAY_CLASSES &&
             !isSettingPanelClass(className)
     }
@@ -2475,7 +2573,8 @@ internal object WeTypeWindowHooks {
     }
 
     private fun isProtectedPanelContentClass(className: String?): Boolean =
-        isSettingPanelClass(className)
+        isSettingPanelClass(className) ||
+            className?.startsWith("com.tencent.wetype.plugin.hld.translatingwhilewriting.") == true
 
     private fun shouldProtectSettingPanelContent(view: View, className: String?): Boolean {
         if (!isSettingPanelClass(className)) return false

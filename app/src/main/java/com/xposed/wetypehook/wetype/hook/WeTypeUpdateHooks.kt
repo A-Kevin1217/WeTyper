@@ -6,6 +6,8 @@ import com.xposed.wetypehook.xposed.hookReturnConstant
 import com.xposed.wetypehook.xposed.loadClassOrNull
 
 private const val RFIX_CLASS = "com.tencent.rfix.lib.RFix"
+private const val RFIX_PARAMS_CLASS = "com.tencent.rfix.lib.RFixParams"
+private const val RFIX_INITIALIZER_CLASS = "com.tencent.rfix.lib.RFixInitializer"
 private const val TINKER_PATCH_SERVICE_CLASS = "com.tencent.tinker.lib.service.TinkerPatchService"
 private const val OFFLINE_VOICE_UTIL_CLASS =
     "com.tencent.wetype.plugin.hld.rescenter.offlineVoice.b"
@@ -13,8 +15,45 @@ private const val OFFLINE_VOICE_UTIL_CLASS =
 internal object WeTypeUpdateHooks {
 
     fun hookDisableHotUpdate() {
+        hookRFixInitialization()
         hookRFixRequestConfig()
         hookTinkerPatchService()
+    }
+
+    private fun hookRFixInitialization() {
+        runCatching {
+            val paramsClass = loadClassOrNull(RFIX_PARAMS_CLASS)
+                ?: error("RFixParams class not found")
+            paramsClass.declaredMethods
+                .filter { method ->
+                    method.name == "setAutoRequestEnable" &&
+                        method.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType))
+                }
+                .forEach { method ->
+                    method.hookBefore { param -> param.args[0] = false }
+                }
+
+            val initializerClass = loadClassOrNull(RFIX_INITIALIZER_CLASS)
+                ?: error("RFixInitializer class not found")
+            initializerClass.declaredMethods
+                .filter { method -> method.name == "initialize" }
+                .forEach { method ->
+                    method.hookBefore { param ->
+                        val params = param.args.firstOrNull { paramsClass.isInstance(it) }
+                            ?: return@hookBefore
+                        runCatching {
+                            paramsClass.getMethod(
+                                "setAutoRequestEnable",
+                                Boolean::class.javaPrimitiveType
+                            ).invoke(params, false)
+                        }
+                    }
+                }
+            Log.i("Success: Disabled RFix auto request during initialization")
+        }.onFailure {
+            Log.i("Failed: Disable RFix initialization request")
+            Log.i(it)
+        }
     }
 
     fun hookOfflineVoiceDownloadGate() {

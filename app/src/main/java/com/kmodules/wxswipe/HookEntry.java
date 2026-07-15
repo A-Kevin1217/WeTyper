@@ -2235,6 +2235,10 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                     boolean configSaved = ActionConfig.applyConfigExtras(service, intent);
                     boolean personalizationSaved = ActionConfig.applyPersonalizationExtras(service, intent);
                     ActionConfig.forceReloadForHook();
+                    // The UI/background hooks keep their own merged XSharedPreferences snapshot.
+                    // Invalidate it together with ActionConfig so candidate and appearance values
+                    // take effect immediately after a cross-process settings broadcast.
+                    com.xposed.wetypehook.wetype.settings.WeTypeSettings.INSTANCE.initXposed();
                     diag("reload receiver action=" + action
                             + " extras=" + (intent.getBundleExtra(ActionConfig.EXTRA_CONFIG_BUNDLE) != null)
                             + " personalizationExtras=" + (intent.getBundleExtra(ActionConfig.EXTRA_PERSONALIZATION_BUNDLE) != null)
@@ -2390,28 +2394,30 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         if (panelAutoReturnHookInstalled) {
             return;
         }
-        panelAutoReturnHookInstalled = true;
-        hookClipboardAutoReturnClick(classLoader, catalog);
-        hookEmojiAutoReturnClick(classLoader,
+        int hookCount = hookClipboardAutoReturnClick(classLoader, catalog);
+        hookCount += hookEmojiAutoReturnClick(classLoader,
                 "com.tencent.wetype.plugin.hld.emoji.u",
                 "com.tencent.wetype.plugin.hld.emoji.b0",
                 "com.tencent.wetype.plugin.hld.sticker.p",
                 "com.tencent.wetype.plugin.hld.sticker.q",
                 "com.tencent.wetype.plugin.hld.sticker.j");
+        hookCount += hookEmojiContentPerformClick();
+        panelAutoReturnHookInstalled = hookCount > 0;
     }
 
-    private static void hookClipboardAutoReturnClick(ClassLoader classLoader, ClassCatalog catalog) {
-        hookClipboardRecordViewHolderClick(classLoader, catalog);
+    private static int hookClipboardAutoReturnClick(ClassLoader classLoader, ClassCatalog catalog) {
         Class<?> clazz = findClassSafe("com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView", classLoader);
         if (clazz == null) {
-            return;
+            return 0;
         }
+        int hookCount = 0;
         for (Method method : clazz.getDeclaredMethods()) {
             Class<?>[] params = method.getParameterTypes();
-            if (!"m".equals(method.getName())
-                    || method.getReturnType() != Void.TYPE
+            if (method.getReturnType() != Void.TYPE
                     || params.length != 2
-                    || params[1] != Integer.TYPE) {
+                    || params[1] != Integer.TYPE
+                    || params[0].isPrimitive()
+                    || !params[0].getName().startsWith("com.tencent.wetype.plugin.hld.clipboard.")) {
                 continue;
             }
             if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
@@ -2422,11 +2428,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                             ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
                             ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)) {
                         Object firstArg = param.args != null && param.args.length > 0 ? param.args[0] : null;
-                        int itemIndex = param.args != null && param.args.length > 1 && param.args[1] instanceof Integer
-                                ? (Integer) param.args[1]
-                                : -1;
-                        Object indexedRecord = findClipboardRecordAtIndex(param.thisObject, itemIndex);
-                        pinClipboardRecordToTopFromCandidates(context, firstArg, indexedRecord, param.thisObject);
+                        pinClipboardRecordToTopFromCandidates(context, firstArg, param.thisObject);
                     }
                     if (ActionConfig.getBooleanForHook(
                             ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
@@ -2435,9 +2437,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                     }
                 }
             })) {
+                hookCount++;
                 log("clipboard auto return hook installed: " + method);
             }
         }
+        return hookCount;
     }
 
     private static void hookClipboardRecordViewHolderClick(ClassLoader classLoader, ClassCatalog catalog) {
@@ -2478,11 +2482,9 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                             Context context = clicked != null ? clicked.getContext() : contextFromClipboardObject(param.thisObject);
                             pinClipboardRecordToTop(param.thisObject, context);
                         }
-                        if (ActionConfig.getBooleanForHook(
-                                ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
-                                ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)) {
-                            schedulePanelAutoReturn("clipboard_record");
-                        }
+                        // Auto-return is deliberately handled only by ImeClipboardScrollView.m(),
+                        // the host's stable record-commit callback. Generic ViewHolder onClick
+                        // listeners also receive toolbar/function-button clicks on WeType 3.5.2.
                     }
                 })) {
                     log("clipboard record auto return hook installed: " + method);
@@ -2531,7 +2533,7 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static boolean pinClipboardRecordToTop(Object holder, Context context) {
-        if (!isModuleActivated() || holder == null) {
+        if (holder == null) {
             return false;
         }
         try {
@@ -3059,10 +3061,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         return System.currentTimeMillis();
     }
 
-    private static void hookEmojiAutoReturnClick(ClassLoader classLoader, String... classNames) {
+    private static int hookEmojiAutoReturnClick(ClassLoader classLoader, String... classNames) {
         if (classNames == null) {
-            return;
+            return 0;
         }
+        int hookCount = 0;
         for (String className : classNames) {
             Class<?> clazz = findClassSafe(className, classLoader);
             if (clazz == null) {
@@ -3079,6 +3082,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                 if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
+                        View clicked = param.args != null && param.args.length > 0 && param.args[0] instanceof View
+                                ? (View) param.args[0] : null;
+                        if (!isViewResourceEntryName(clicked, "ime_click_emoji")) {
+                            return;
+                        }
                         if (ActionConfig.getBooleanForHook(
                                 ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
                                 ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)) {
@@ -3086,10 +3094,35 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
                         }
                     }
                 })) {
+                    hookCount++;
                     log("emoji auto return hook installed: " + method);
                 }
             }
         }
+        return hookCount;
+    }
+
+    private static int hookEmojiContentPerformClick() {
+        try {
+            Method method = View.class.getDeclaredMethod("performClick");
+            if (hookMethodOnce(method, new XC_MethodHook(XCallback.PRIORITY_LOWEST) {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    View clicked = param.thisObject instanceof View ? (View) param.thisObject : null;
+                    if (!isViewResourceEntryName(clicked, "ime_click_emoji")) return;
+                    if (ActionConfig.getBooleanForHook(
+                            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
+                            ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)) {
+                        schedulePanelAutoReturn("emoji");
+                    }
+                }
+            })) {
+                return 1;
+            }
+        } catch (Throwable throwable) {
+            log("emoji performClick hook failed", throwable);
+        }
+        return 0;
     }
 
     private static boolean isViewResourceEntryName(View view, String... names) {
@@ -3116,9 +3149,6 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static void schedulePanelAutoReturn(String reason) {
-        if (!isModuleActivated()) {
-            return;
-        }
         long now = System.currentTimeMillis();
         if (now - lastPanelAutoReturnMs >= 0L && now - lastPanelAutoReturnMs < 180L) {
             return;
@@ -3494,15 +3524,11 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
     }
 
     private static int swipeThresholdPx(View view, int configuredDp, float keyHeight) {
-        int configured = Math.max(1, Math.min(80, configuredDp));
+        int configured = Math.max(1, Math.min(160, configuredDp));
         int configuredPx = dp(view, configured);
         boolean stroke = isStrokeKeyboard(view);
         int minPx = dp(view, stroke ? 6 : 8);
-        int keyCap = Math.round(Math.max(1f, keyHeight) * (stroke ? 0.36f : 0.45f));
-        if (keyCap <= 0) {
-            return Math.max(minPx, configuredPx);
-        }
-        return Math.max(minPx, Math.min(configuredPx, keyCap));
+        return Math.max(minPx, configuredPx);
     }
 
     private static float estimateKeyHeight(View view, String keyId) {

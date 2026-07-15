@@ -314,6 +314,11 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             drawableReplacements = WETYPE_DRAWABLE_REPLACEMENTS,
             getModuleResources = ::getModuleResources
         )
+        WeTypeResourceHooks.hookTransparentDrawables(
+            "bg_floating_keyboard",
+            "bg_floating_keyboard_dark",
+            "bg_floating_keyboard_normal"
+        )
     }
 
     private fun hookWeTypeTransparentColors() {

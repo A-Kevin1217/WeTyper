@@ -253,7 +253,7 @@ final class ActionConfig {
             {"parastart", "段前"},
             {"paraend", "段后"},
             {"clipboard", "剪贴板"},
-            {"commonphrase", "快捷发送"},
+            {"commonphrase", "常用语"},
             {"imepicker", "输入法"},
             {"emojipanel", "表情"},
             {"symbolpanel", "符号"},

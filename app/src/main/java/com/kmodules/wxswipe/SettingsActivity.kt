@@ -919,7 +919,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var forcePLogoEnabled by remember(appearanceResetToken) {
         mutableStateOf(
             prefs.getBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED) &&
-                !prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
+                !prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED) &&
+                !prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED)
         )
     }
     var systemFontEnabled by remember(appearanceResetToken) {
@@ -983,7 +984,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var wallpaperUrlInput by remember { mutableStateOf("") }
     var wallpaperUrlTarget by remember { mutableStateOf(WallpaperTarget.MAIN) }
     var updatePrompt by remember { mutableStateOf<UpdateController.CheckResult?>(null) }
-    var windowAppearanceExpanded by remember { mutableStateOf(false) }
+    var windowAppearanceExpanded by remember { mutableStateOf(true) }
     var backgroundAppearanceExpanded by remember { mutableStateOf(false) }
     var candidateAppearanceExpanded by remember { mutableStateOf(false) }
     var keyToolbarAppearanceExpanded by remember { mutableStateOf(false) }
@@ -1094,7 +1095,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED, emojiWallpaperEnabled)
                 .putString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, emojiWallpaperName)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)
-                .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled)
+                .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)
                 .putBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, systemFontEnabled && !customFontEnabled)
                 .putBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, customFontEnabled)
@@ -1352,8 +1353,10 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         customLogoName = copied.first
         customLogoPath = copied.second
         customLogoEnabled = true
+        forcePLogoEnabled = false
         val saved = prefs.edit()
             .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, true)
+            .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, false)
             .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, copied.second)
             .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, copied.first)
             .commit()
@@ -1376,8 +1379,10 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             customLogoName = copied.first
             customLogoPath = copied.second
             customLogoEnabled = true
+            forcePLogoEnabled = false
             val saved = prefs.edit()
                 .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, true)
+                .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, false)
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, copied.second)
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, copied.first)
                 .commit()
@@ -1900,39 +1905,31 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 onToggle = { windowAppearanceExpanded = !windowAppearanceExpanded }
                             ) {
                                 M3Divider(colors)
-                                SwitchSliderPrefRow(
+                                SwitchPrefRow(
                                     prefs = prefs,
-                                    switchKey = ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
-                                    sliderKey = ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS,
+                                    key = ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
                                     title = "背景模糊",
                                     summary = "模糊键盘背景与底栏",
-                                    valueLabel = "模糊半径",
-                                    unit = "",
-                                    min = 0,
-                                    max = 100,
                                     resetToken = appearanceResetToken,
                                     colors = colors,
-                                    onSwitchChanged = { saveSettings(true) },
-                                    onSliderChanged = { saveSettings(false) }
+                                    onChanged = { saveSettings(true) }
                                 )
                                 M3Divider(colors)
-                                SwitchSliderPrefRow(
+                                SliderPrefRow(prefs, ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, "模糊半径", "", 0, 100, appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                SwitchPrefRow(
                                     prefs = prefs,
-                                    switchKey = ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
-                                    sliderKey = ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY,
+                                    key = ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
                                     title = "边缘高光",
                                     summary = "绘制键盘轮廓高光",
-                                    valueLabel = "高光强度",
-                                    unit = "",
-                                    min = 0,
-                                    max = 200,
                                     resetToken = appearanceResetToken,
                                     colors = colors,
-                                    onSwitchChanged = { saveSettings(true) },
-                                    onSliderChanged = { saveSettings(false) }
+                                    onChanged = { saveSettings(true) }
                                 )
                                 M3Divider(colors)
-                                SliderPrefRow(prefs, ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, "键盘圆角", "dp", 0, 56, appearanceResetToken, colors) { saveSettings(false) }
+                                SliderPrefRow(prefs, ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, "高光强度", "", 0, 200, appearanceResetToken, colors) { saveSettings(false) }
+                                M3Divider(colors)
+                                SliderPrefRow(prefs, ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, "键盘背景圆角", "dp", 0, 56, appearanceResetToken, colors) { saveSettings(false) }
                             }
                             ExpandableSettingsGroup(
                                 title = "候选栏",
@@ -2026,9 +2023,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 onCheckedChange = { enabled ->
                                     forcePLogoEnabled = enabled
                                     if (enabled) logoHideEnabled = false
+                                    if (enabled) customLogoEnabled = false
                                     prefs.edit()
                                         .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, enabled)
                                         .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, if (enabled) false else logoHideEnabled)
+                                        .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, if (enabled) false else customLogoEnabled)
                                         .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, if (enabled) true else !logoHideEnabled)
                                         .commit()
                                     saveSettings(false)
@@ -2042,8 +2041,10 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 colors = colors,
                                 onCheckedChange = { enabled ->
                                     customLogoEnabled = enabled
+                                    if (enabled) forcePLogoEnabled = false
                                     prefs.edit()
                                         .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, enabled)
+                                        .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, if (enabled) false else forcePLogoEnabled)
                                         .commit()
                                     saveSettings(false)
                                 }
@@ -4536,6 +4537,19 @@ private fun StepperRow(
     colors: M3Palette,
     onValueChange: (Int) -> Unit
 ) {
+    if (max - min > 40) {
+        SliderRow(
+            title = title,
+            summary = summary,
+            value = value,
+            min = min,
+            max = max,
+            colors = colors,
+            onValueChange = onValueChange,
+            onDragEnd = {}
+        )
+        return
+    }
     ToolboxItemSurface(colors = colors) {
         ListItem(
             headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
@@ -4627,13 +4641,8 @@ private fun PairedSliderPrefRow(
     colors: M3Palette,
     onChanged: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        CompactSliderPrefCard(
+    Column {
+        SliderPrefRow(
             prefs = prefs,
             key = firstKey,
             title = firstTitle,
@@ -4642,10 +4651,10 @@ private fun PairedSliderPrefRow(
             max = firstMax,
             resetToken = resetToken,
             colors = colors,
-            modifier = Modifier.weight(1f),
             onChanged = onChanged
         )
-        CompactSliderPrefCard(
+        M3Divider(colors)
+        SliderPrefRow(
             prefs = prefs,
             key = secondKey,
             title = secondTitle,
@@ -4654,7 +4663,6 @@ private fun PairedSliderPrefRow(
             max = secondMax,
             resetToken = resetToken,
             colors = colors,
-            modifier = Modifier.weight(1f),
             onChanged = onChanged
         )
     }
@@ -4786,7 +4794,11 @@ private fun SliderRow(
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(
                                     value = inputText,
-                                    onValueChange = { inputText = it.filter { c -> c.isDigit() } },
+                                    onValueChange = { raw ->
+                                        inputText = raw.filterIndexed { index, c ->
+                                            c.isDigit() || (c == '-' && index == 0 && min < 0)
+                                        }
+                                    },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                                 )
@@ -5445,7 +5457,11 @@ private fun syncPersonalizationPrefs(
         .putBoolean("candidate_first_color_follow_brand", candidateFirstFollowBrand)
         .putBoolean("logo_enabled", !prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED))
         .putBoolean("logo_hide_enabled", prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED))
-        .putBoolean("force_p_logo_enabled", prefs.getBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED))
+        .putBoolean(
+            "force_p_logo_enabled",
+            prefs.getBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED) &&
+                !prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED)
+        )
         .putBoolean("custom_logo_enabled", prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED))
         .putString("custom_logo_path", prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH)
         .putString("custom_logo_name", prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME)
