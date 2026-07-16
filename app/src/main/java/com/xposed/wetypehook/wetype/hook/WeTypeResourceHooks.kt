@@ -27,6 +27,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.TypedValue
 import android.util.Xml
+import android.view.InflateException
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import com.xposed.wetypehook.xposed.Log
@@ -53,12 +55,16 @@ import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_BORDER_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_COLOR_GROUP_ID
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.regex.Pattern
 import kotlin.math.roundToInt
 import de.robv.android.xposed.XposedBridge
 
@@ -179,10 +185,41 @@ internal object WeTypeResourceHooks {
     private val candidateBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val replacementFontBuilders = Collections.synchronizedMap(
-        WeakHashMap<Typeface.Builder, Boolean>()
+    @Volatile
+    private var createFromAssetFontAppliedLogged = false
+    private val numberSwitchJsonPattern = Pattern.compile(
+        "(\\\"id\\\":\\[\\\"num\\\",\\\"num\\\",\\\"num\\\"\\].*?)" +
+            "\\\"drawerType\\\":\\[\\\"imageType\\\",\\\"imageType\\\",\\\"imageType\\\"\\]",
+        Pattern.DOTALL
     )
-
+    private const val NUMBER_SWITCH_JSON_REPLACEMENT =
+        "\$1\"mainText\":[\"123\",\"123\",\"123\"]," +
+            "\"drawerType\":[\"normalType\",\"normalType\",\"normalType\"]"
+    private val numberSwitchKeyboardAssets = listOf(
+        "HandWrite",
+        "S1ChineseT9",
+        "S2ChineseQwerty",
+        "S3EnglishQwerty",
+        "S5Symbol",
+        "S7StrokeT9",
+        "S8DoublePinT9",
+        "S9DoublePinQwerty",
+        "S17WuBiQwerty"
+    )
+    @Volatile
+    private var numberSwitchJsonHookInstalled = false
+    @Volatile
+    private var numberSwitchJsonPatchLogged = false
+    @Volatile
+    private var zeroResourceIdColorFallbackInstalled = false
+    @Volatile
+    private var zeroResourceIdColorFallbackLogged = false
+    private val failedAsyncKeyboardPreloadLoggedLayouts = Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile
+    private var failedAsyncKeyboardPreloadFastFailInstalled = false
+    private val asyncKeyboardPreloadDepth = object : ThreadLocal<Int>() {
+        override fun initialValue(): Int = 0
+    }
     @Volatile
     private var cachedAppearanceColors: Map<String, Int>? = null
 
@@ -312,7 +349,7 @@ internal object WeTypeResourceHooks {
 
     fun hookFont(
         fontAsset: String,
-        moduleFontAsset: String,
+        enableNumberSwitchJsonPatch: Boolean = true,
         getReplacementTypeface: () -> Typeface?
     ) {
         runCatching {
@@ -323,49 +360,25 @@ internal object WeTypeResourceHooks {
             ).hookBefore { param ->
                 if (fontReplacementGuard.get() == true) return@hookBefore
                 val requestedAsset = param.args.getOrNull(1) as? String ?: return@hookBefore
-                if (!shouldReplaceWeTypeFont(requestedAsset, fontAsset, moduleFontAsset)) {
-                    return@hookBefore
-                }
+                if (requestedAsset != fontAsset) return@hookBefore
                 fontReplacementGuard.set(true)
                 try {
                     val replacement = getReplacementTypeface() ?: return@hookBefore
+                    if (!createFromAssetFontAppliedLogged) {
+                        createFromAssetFontAppliedLogged = true
+                        Log.i("Success: Apply strict reference font replacement asset=$requestedAsset")
+                    }
                     param.result = replacement
                 } finally {
                     fontReplacementGuard.set(false)
                 }
             }
-            runCatching {
-                XposedHelpers.findAndHookConstructor(
-                    Typeface.Builder::class.java,
-                    AssetManager::class.java,
-                    String::class.java,
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            val builder = param.thisObject as? Typeface.Builder ?: return
-                            val requestedAsset = param.args.getOrNull(1) as? String ?: return
-                            if (shouldReplaceWeTypeFont(requestedAsset, fontAsset, moduleFontAsset)) {
-                                replacementFontBuilders[builder] = true
-                            }
-                        }
-                    }
-                )
-                Typeface.Builder::class.java.getDeclaredMethod("build")
-                    .hookBefore { param ->
-                        if (fontReplacementGuard.get() == true) return@hookBefore
-                        val builder = param.thisObject as? Typeface.Builder ?: return@hookBefore
-                        if (replacementFontBuilders[builder] != true) return@hookBefore
-                        fontReplacementGuard.set(true)
-                        try {
-                            val replacement = getReplacementTypeface() ?: return@hookBefore
-                            param.result = replacement
-                        } finally {
-                            fontReplacementGuard.set(false)
-                        }
-                    }
+            if (enableNumberSwitchJsonPatch) {
+                hookNumberSwitchKeyJsonResource()
+            } else {
+                Log.i("Diagnostic: num/123 keyboard JSON patch disabled")
             }
-            hookFirstCandidateTextTypeface(getReplacementTypeface)
-            hookNumberSwitchKeyTextDrawer()
-            Log.i("Success: Hook WeType font replacement")
+            Log.i("Success: Hook strict reference font replacement createFromAsset only")
         }.onFailure {
             Log.i("Failed: Hook WeType font replacement")
             Log.i(it)
@@ -374,6 +387,191 @@ internal object WeTypeResourceHooks {
 
     @Volatile
     private var numberSwitchTypefaceAppliedLogged = false
+
+    fun hookNumberSwitchKeyJsonResource() {
+        if (numberSwitchJsonHookInstalled) return
+        numberSwitchJsonHookInstalled = true
+        runCatching {
+            listOf(
+                AssetManager::class.java.getDeclaredMethod(
+                    "open",
+                    String::class.java
+                ),
+                AssetManager::class.java.getDeclaredMethod(
+                    "open",
+                    String::class.java,
+                    Int::class.javaPrimitiveType
+                )
+            ).forEach { method ->
+                method.isAccessible = true
+                method.hookAfter { param ->
+                    val assetPath = param.args.getOrNull(0) as? String ?: return@hookAfter
+                    if (!shouldPatchNumberSwitchKeyboardAsset(assetPath)) return@hookAfter
+                    val source = param.result as? InputStream ?: return@hookAfter
+                    param.result = patchNumberSwitchKeyboardJson(assetPath, source)
+                }
+            }
+            Log.i("Success: Hook reference num/123 keyboard JSON resource")
+        }.onFailure {
+            numberSwitchJsonHookInstalled = false
+            Log.i("Failed: Hook reference num/123 keyboard JSON resource")
+            Log.i(it)
+        }
+    }
+
+    private fun shouldPatchNumberSwitchKeyboardAsset(assetPath: String): Boolean {
+        if (!assetPath.startsWith("keyboard/output/") || !assetPath.endsWith(".json")) {
+            return false
+        }
+        return numberSwitchKeyboardAssets.any(assetPath::contains)
+    }
+
+    private fun patchNumberSwitchKeyboardJson(
+        assetPath: String,
+        source: InputStream
+    ): InputStream {
+        val original = runCatching { source.use(InputStream::readBytes) }
+            .getOrElse {
+                Log.i("Failed: Read num/123 keyboard JSON asset=$assetPath")
+                Log.i(it)
+                return source
+            }
+        return runCatching {
+            val text = String(original, StandardCharsets.UTF_8)
+            val matcher = numberSwitchJsonPattern.matcher(text)
+            val matched = matcher.find()
+            if (!matched) return@runCatching ByteArrayInputStream(original)
+            val patched = matcher.replaceAll(NUMBER_SWITCH_JSON_REPLACEMENT)
+            if (!numberSwitchJsonPatchLogged) {
+                numberSwitchJsonPatchLogged = true
+                Log.i("Success: Apply reference num/123 JSON patch asset=$assetPath")
+            }
+            ByteArrayInputStream(patched.toByteArray(StandardCharsets.UTF_8))
+        }.getOrElse {
+            Log.i("Failed: Apply reference num/123 JSON patch asset=$assetPath")
+            Log.i(it)
+            ByteArrayInputStream(original)
+        }
+    }
+
+    fun hookZeroResourceIdColorFallback() {
+        if (zeroResourceIdColorFallbackInstalled) return
+        zeroResourceIdColorFallbackInstalled = true
+
+        fun isWxImeUiOptionalColorLookup(): Boolean {
+            var hasResourceHelper = false
+            var hasWxImeUiUtil = false
+            Throwable().stackTrace.forEach { frame ->
+                when {
+                    frame.className == "b7.e" && frame.methodName == "d" -> {
+                        hasResourceHelper = true
+                    }
+                    frame.className == "com.tencent.wetype.plugin.hld.utils.l1\$f" &&
+                        frame.methodName == "h" -> {
+                        hasWxImeUiUtil = true
+                    }
+                }
+            }
+            return hasResourceHelper && hasWxImeUiUtil
+        }
+
+        val methods = listOf(
+            Resources::class.java.getMethod("getColor", Int::class.javaPrimitiveType),
+            Resources::class.java.getMethod(
+                "getColor",
+                Int::class.javaPrimitiveType,
+                Resources.Theme::class.java
+            )
+        )
+        methods.forEach { method ->
+            method.hookBefore { param ->
+                if ((param.args.firstOrNull() as? Int) != 0) return@hookBefore
+                if (!isWxImeUiOptionalColorLookup()) return@hookBefore
+                param.result = Color.TRANSPARENT
+                if (!zeroResourceIdColorFallbackLogged) {
+                    zeroResourceIdColorFallbackLogged = true
+                    Log.i(
+                        "Success: Return transparent for WxImeUIUtil optional getColor(0) " +
+                            "signature=${method.parameterTypes.size}"
+                    )
+                }
+            }
+        }
+        Log.i("Success: Hook scoped zero color resource fallback count=${methods.size}")
+    }
+
+    fun hookFailedAsyncKeyboardPreloadFastFail() {
+        if (failedAsyncKeyboardPreloadFastFailInstalled) return
+        failedAsyncKeyboardPreloadFastFailInstalled = true
+
+        var hooked = 0
+        val taskClass = loadClassOrNull("l7.b\$c")
+        if (taskClass != null) {
+            runCatching {
+                val runMethod = taskClass.getDeclaredMethod("run").apply { isAccessible = true }
+                XposedBridge.hookMethod(runMethod, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        asyncKeyboardPreloadDepth.set((asyncKeyboardPreloadDepth.get() ?: 0) + 1)
+                    }
+
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val depth = (asyncKeyboardPreloadDepth.get() ?: 0) - 1
+                        if (depth > 0) {
+                            asyncKeyboardPreloadDepth.set(depth)
+                        } else {
+                            asyncKeyboardPreloadDepth.remove()
+                        }
+                    }
+                })
+                hooked++
+            }.onFailure {
+                Log.i("Failed: Hook WxAsyncLayoutInflater task run for preload fast-fail")
+                Log.i(it)
+            }
+        } else {
+            Log.i("Failed: Class not found: l7.b\$c")
+        }
+
+        runCatching {
+            val inflateMethod = LayoutInflater::class.java.getMethod(
+                "inflate",
+                Int::class.javaPrimitiveType,
+                ViewGroup::class.java,
+                Boolean::class.javaPrimitiveType
+            )
+            inflateMethod.hookBefore { param ->
+                if ((asyncKeyboardPreloadDepth.get() ?: 0) <= 0) return@hookBefore
+                val inflater = param.thisObject as? LayoutInflater ?: return@hookBefore
+                val resourceId = param.args.getOrNull(0) as? Int ?: return@hookBefore
+                val resourceName = runCatching {
+                    inflater.context.resources.getResourceName(resourceId)
+                }.getOrElse { "0x${Integer.toHexString(resourceId)}" }
+                if (!isKnownBrokenAsyncKeyboardPreloadLayout(resourceName)) return@hookBefore
+                if (failedAsyncKeyboardPreloadLoggedLayouts.add(resourceName)) {
+                    Log.i("Success: Fast-fail known-broken async keyboard preload layout=$resourceName")
+                }
+                param.throwable = InflateException(
+                    "WeTyper fast-fail known-broken async keyboard preload: $resourceName"
+                )
+            }
+            hooked++
+        }.onFailure {
+            Log.i("Failed: Hook LayoutInflater for preload fast-fail")
+            Log.i(it)
+        }
+
+        Log.i("Success: Hook async keyboard preload fast-fail count=$hooked")
+    }
+
+    private fun isKnownBrokenAsyncKeyboardPreloadLayout(resourceName: String): Boolean =
+        resourceName in setOf(
+            "com.tencent.wetype:layout/e0",
+            "com.tencent.wetype:layout/e1",
+            "com.tencent.wetype:layout/e2",
+            "com.tencent.wetype:layout/ef",
+            "com.tencent.wetype:layout/et",
+            "com.tencent.wetype:layout/ev"
+        )
 
     private fun hookNumberSwitchKeyTextDrawer() {
         val buttonClass = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.j")
@@ -410,42 +608,48 @@ internal object WeTypeResourceHooks {
     }
 
     private fun hookSelfDrawKeyboardTextTypeface(getReplacementTypeface: () -> Typeface?) {
-        var guardedMethods = 0
+        // v79: Replace Canvas drawText interception with constructor-time typeface replacement.
+        // Hook drawmethod constructors to replace text Paint typefaces once at creation time,
+        // instead of intercepting every Canvas drawText call per frame.
+        var hookedConstructors = 0
+        var reapplyMethods = 0
         arrayOf("h", "g", "f", "i", "b", "e").forEach { simpleName ->
             val clazz = loadClassOrNull("com.tencent.wetype.plugin.hld.keyboard.selfdraw.drawmethod.$simpleName")
                 ?: return@forEach
-            clazz.declaredMethods
-                .filter { method -> method.parameterTypes.any { it == Canvas::class.java } }
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookBefore {
-                        selfDrawTextDepth.set((selfDrawTextDepth.get() ?: 0) + 1)
+            runCatching {
+                XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val replacement = getReplacementTypeface() ?: return
+                        applyTypefaceToDrawerPaints(param.thisObject, replacement)
                     }
-                    method.hookAfter {
-                        val depth = ((selfDrawTextDepth.get() ?: 1) - 1).coerceAtLeast(0)
-                        if (depth == 0) selfDrawTextDepth.remove() else selfDrawTextDepth.set(depth)
-                    }
-                    guardedMethods++
+                })
+                hookedConstructors++
+            }
+        }
+        if (hookedConstructors > 0) {
+            Log.i("Success: Hook self-draw keyboard text typeface constructors=$hookedConstructors")
+        }
+    }
+
+    private fun applyTypefaceToDrawerPaints(drawer: Any, replacement: Typeface) {
+        var currentClass: Class<*>? = drawer.javaClass
+        while (currentClass != null &&
+            currentClass.name.startsWith(
+                "com.tencent.wetype.plugin.hld.keyboard.selfdraw.drawmethod."
+            )
+        ) {
+            currentClass.declaredFields.forEach { field ->
+                if (!Paint::class.java.isAssignableFrom(field.type)) return@forEach
+                val paint = runCatching {
+                    field.isAccessible = true
+                    field.get(drawer) as? Paint
+                }.getOrNull() ?: return@forEach
+                if (paint.typeface != null) {
+                    paint.typeface = replacement
                 }
-        }
-        if (guardedMethods == 0) return
-        Canvas::class.java.declaredMethods.filter(::isCanvasTextDrawMethod).forEach { method ->
-            method.isAccessible = true
-            method.hookBefore { param ->
-                if ((selfDrawTextDepth.get() ?: 0) <= 0) return@hookBefore
-                val paint = findPaintArg(param.args) ?: return@hookBefore
-                val replacement = getReplacementTypeface() ?: return@hookBefore
-                param.setObjectExtra("wetyper_selfdraw_typeface_set", true)
-                param.setObjectExtra("wetyper_selfdraw_typeface", paint.typeface)
-                paint.typeface = replacement
             }
-            method.hookAfter { param ->
-                if (param.getObjectExtra("wetyper_selfdraw_typeface_set") != true) return@hookAfter
-                findPaintArg(param.args)?.typeface =
-                    param.getObjectExtra("wetyper_selfdraw_typeface") as? Typeface
-            }
+            currentClass = currentClass.superclass
         }
-        Log.i("Success: Hook self-draw keyboard text typeface guard count=$guardedMethods")
     }
 
     private fun hookFirstCandidateTextTypeface(getReplacementTypeface: () -> Typeface?) {
@@ -483,27 +687,8 @@ internal object WeTypeResourceHooks {
                 }
             if (guardCount <= 0) error("Failed to find first candidate text draw methods")
 
-            Canvas::class.java.declaredMethods
-                .filter(::isCanvasTextDrawMethod)
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookBefore { param ->
-                        if ((firstCandidateTextDrawDepth.get() ?: 0) <= 0) return@hookBefore
-                        val paint = findPaintArg(param.args) ?: return@hookBefore
-                        val replacement = getReplacementTypeface() ?: return@hookBefore
-                        if (paint.typeface === replacement) return@hookBefore
-                        param.setObjectExtra("wetyper_original_first_candidate_typeface_has", true)
-                        param.setObjectExtra("wetyper_original_first_candidate_typeface", paint.typeface)
-                        paint.typeface = replacement
-                    }
-                    method.hookAfter { param ->
-                        if ((firstCandidateTextDrawDepth.get() ?: 0) <= 0) return@hookAfter
-                        val paint = findPaintArg(param.args) ?: return@hookAfter
-                        if (param.getObjectExtra("wetyper_original_first_candidate_typeface_has") == true) {
-                            paint.typeface = param.getObjectExtra("wetyper_original_first_candidate_typeface") as? Typeface
-                        }
-                    }
-                }
+            // Global Canvas drawText hooks removed in v79 for performance.
+            // The companion class font pipeline handles first candidate typeface.
             Log.i("Success: Hook first candidate text typeface guard count=$guardCount")
         }.onFailure {
             firstCandidateTypefaceHookInstalled = false
@@ -526,28 +711,6 @@ internal object WeTypeResourceHooks {
             if (value is Paint) return value
         }
         return null
-    }
-
-    private fun shouldReplaceWeTypeFont(
-        requestedAsset: String,
-        fontAsset: String,
-        moduleFontAsset: String
-    ): Boolean {
-        if (requestedAsset == fontAsset ||
-            requestedAsset == moduleFontAsset ||
-            requestedAsset.endsWith("/$moduleFontAsset")
-        ) {
-            return true
-        }
-        val normalized = requestedAsset.trimStart('/')
-        val lower = normalized.lowercase()
-        val isHostFont = lower.startsWith("fonts/") &&
-            (lower.endsWith(".ttf") || lower.endsWith(".otf"))
-        if (!isHostFont) return false
-        // The 123/function-key labels in current WeType builds are loaded from DIN/other font
-        // assets instead of WE-Regular. Only broaden replacement when the user explicitly
-        // requests system/custom fonts; otherwise keep all original host font assets untouched.
-        return WeTypeSettings.isSystemFontEnabledXposed() || WeTypeSettings.isCustomFontEnabledXposed()
     }
 
 
@@ -1461,40 +1624,8 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCanvasTextOffset() {
-        runCatching {
-            android.graphics.Canvas::class.java.getMethod(
-                "drawText",
-                String::class.java,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                android.graphics.Paint::class.java
-            ).hookBefore { param ->
-                val offsetX = WeTypeSettings.getTextOffsetXPxXposed()
-                val offsetY = WeTypeSettings.getTextOffsetYPxXposed()
-                if (offsetX == 0f && offsetY == 0f) return@hookBefore
-                param.args[1] = (param.args[1] as Float) + offsetX
-                param.args[2] = (param.args[2] as Float) + offsetY
-            }
-            android.graphics.Canvas::class.java.getMethod(
-                "drawText",
-                CharSequence::class.java,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                android.graphics.Paint::class.java
-            ).hookBefore { param ->
-                val offsetX = WeTypeSettings.getTextOffsetXPxXposed()
-                val offsetY = WeTypeSettings.getTextOffsetYPxXposed()
-                if (offsetX == 0f && offsetY == 0f) return@hookBefore
-                param.args[3] = (param.args[3] as Float) + offsetX
-                param.args[4] = (param.args[4] as Float) + offsetY
-            }
-            Log.i("Success: Hook Canvas text offset")
-        }.onFailure {
-            Log.i("Failed: Hook Canvas text offset")
-            Log.i(it)
-        }
+        // Global Canvas drawText hook removed in v79 for performance.
+        // Text offset feature temporarily disabled.
     }
 
     private fun resolveKeyColor(theme: Resources.Theme, role: KeyAttrRole): Int {
@@ -1578,7 +1709,7 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCandidateSpecialTextColor() {
-        hookCandidateCanvasTextColor()
+        // hookCandidateCanvasTextColor() removed in v79
         runCatching {
             val candidateWithExtraCompanionClass =
                 loadClassOrNull(CANDIDATE_WITH_EXTRA_COMPANION_CLASS)
@@ -1600,74 +1731,9 @@ internal object WeTypeResourceHooks {
     }
 
     private fun hookCandidateCanvasTextColor() {
-        if (candidateTextColorHookInstalled) return
-        candidateTextColorHookInstalled = true
-        runCatching {
-            hookCandidateTextDrawGuard()
-            Canvas::class.java.declaredMethods
-                .filter(::isCanvasTextDrawMethod)
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookBefore { param ->
-                        val color = currentWeTypeCandidateTextColor() ?: return@hookBefore
-                        val paint = findPaintArg(param.args) ?: return@hookBefore
-                        param.setObjectExtra("wetyper_original_candidate_text_color", paint.color)
-                        paint.color = color
-                    }
-                    method.hookAfter { param ->
-                        val original = param.getObjectExtra("wetyper_original_candidate_text_color") as? Int
-                            ?: return@hookAfter
-                        findPaintArg(param.args)?.color = original
-                    }
-                }
-            Log.i("Success: Hook candidate canvas text color")
-        }.onFailure {
-            candidateTextColorHookInstalled = false
-            Log.i("Failed: Hook candidate canvas text color")
-            Log.i(it)
-        }
-    }
-
-    private fun hookCandidateTextDrawGuard() {
-        val candidateViewClass = resolveCandidateSelfViewBaseClass()
-        var hookCount = 0
-        generateSequence(candidateViewClass as Class<*>?) { it.superclass }
-            .flatMap { it.declaredMethods.asSequence() }
-            .filter { method ->
-                method.returnType == Void.TYPE &&
-                    method.parameterTypes.size == 3 &&
-                    method.parameterTypes[0] == Context::class.java &&
-                    method.parameterTypes[1] == Canvas::class.java &&
-                    method.parameterTypes[2] == Rect::class.java
-            }
-            .forEach { method ->
-                method.isAccessible = true
-                method.hookBefore { param ->
-                    val context = param.args.getOrNull(0) as? Context
-                    param.setObjectExtra(
-                        "wetyper_previous_candidate_text_context",
-                        candidateTextDrawContext.get()
-                    )
-                    candidateTextDrawContext.set(context)
-                    candidateTextDrawDepth.set((candidateTextDrawDepth.get() ?: 0) + 1)
-                }
-                method.hookAfter { param ->
-                    val currentDepth = candidateTextDrawDepth.get() ?: return@hookAfter
-                    val depth = (currentDepth - 1).coerceAtLeast(0)
-                    val previousContext =
-                        param.getObjectExtra("wetyper_previous_candidate_text_context") as? Context
-                    if (depth == 0) {
-                        candidateTextDrawDepth.remove()
-                        candidateTextDrawContext.set(previousContext)
-                        if (previousContext == null) candidateTextDrawContext.remove()
-                    } else {
-                        candidateTextDrawDepth.set(depth)
-                        candidateTextDrawContext.set(previousContext)
-                    }
-                }
-                hookCount++
-            }
-        if (hookCount <= 0) error("Failed to find candidate text draw guard methods")
+        // Global Canvas drawText hook removed in v79 for performance.
+        // The companion class s(int) hook in hookCandidateSpecialTextColor() handles
+        // candidate text color for the standard candidate view pipeline.
     }
 
     private fun currentWeTypeCandidateTextColor(): Int? {
@@ -1932,38 +1998,8 @@ internal object WeTypeResourceHooks {
     }
 
     private fun hookCandidateBackgroundCanvasCorner() {
-        runCatching {
-            android.graphics.Canvas::class.java.getMethod(
-                "drawRoundRect",
-                android.graphics.RectF::class.java,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                android.graphics.Paint::class.java
-            ).hookBefore { param ->
-                if (!isCandidateBackgroundDrawActive()) return@hookBefore
-                val radius = resolveCandidateBackgroundCornerRadiusPx()
-                param.args[1] = radius
-                param.args[2] = radius
-            }
-            android.graphics.Canvas::class.java.getMethod(
-                "drawRoundRect",
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                android.graphics.Paint::class.java
-            ).hookBefore { param ->
-                if (!isCandidateBackgroundDrawActive()) return@hookBefore
-                val radius = resolveCandidateBackgroundCornerRadiusPx()
-                param.args[4] = radius
-                param.args[5] = radius
-            }
-        }.onFailure {
-            Log.i("Failed: Hook candidate background canvas corner fallback")
-            Log.i(it)
-        }
+        // Global Canvas drawRoundRect hook removed in v79 for performance.
+        // The GradientDrawable.setCornerRadii hook handles candidate background corners.
     }
 
     private fun isCandidateBackgroundDrawActive(): Boolean =

@@ -125,6 +125,10 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         log("loaded " + lpparam.packageName);
         PersonalizationDelegate.handleLoadPackage(lpparam);
         boolean referenceVisualHookActive = PersonalizationDelegate.shouldRunReferenceHook();
+        if (referenceVisualHookActive) {
+            diag("reference visual hook active; skip HookEntry legacy hooks");
+            return;
+        }
         ClassCatalog catalog = ClassCatalog.from(
                 lpparam.appInfo == null ? null : lpparam.appInfo.sourceDir,
                 lpparam.appInfo == null ? null : lpparam.appInfo.splitSourceDirs,
@@ -133,14 +137,12 @@ public final class HookEntry implements IXposedHookLoadPackage, IXposedHookZygot
         hookImeService(lpparam.classLoader, catalog);
         hookExactKeyboardMethods(lpparam.classLoader, catalog);
         hookHotUpdateBlockers(lpparam.classLoader);
-        if (!referenceVisualHookActive) {
-            hookCandidateColorResources();
-            hookCandidateTextColorMethods(lpparam.classLoader);
-            hookCandidateCanvasTextDrawing();
-            hookCandidateBackgroundAlpha(lpparam.classLoader);
-            hookCandidateBackgroundCorner(lpparam.classLoader);
-            hookCandidatePinyinLeftMargin(lpparam.classLoader);
-        }
+        hookCandidateColorResources();
+        hookCandidateTextColorMethods(lpparam.classLoader);
+        hookCandidateCanvasTextDrawing();
+        hookCandidateBackgroundAlpha(lpparam.classLoader);
+        hookCandidateBackgroundCorner(lpparam.classLoader);
+        hookCandidatePinyinLeftMargin(lpparam.classLoader);
         hookKeyLabelDrawing(lpparam.classLoader, catalog);
         hookStrokeKeyboardLabelDrawing(lpparam.classLoader);
         hookQwertyUpSymbols(lpparam.classLoader);

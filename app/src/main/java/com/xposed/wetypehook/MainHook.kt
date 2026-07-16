@@ -119,6 +119,10 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
         if (isWeType) {
             installWeTypeHooks(lpparam, packageName)
+            // v101 A/B: the reference module does not enter WeTyper through this module's
+            // generic MIUI bottom-bar/module-manager path. Keep WeType isolated from it so
+            // floating-keyboard switching cannot trigger those framework hooks.
+            return
         }
 
         if (!isMiuiImeSupport) return
@@ -144,11 +148,15 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         lpparam: XC_LoadPackage.LoadPackageParam,
         sourcePackage: String
     ) {
+        // v112: restore the complete settings-driven MainHook feature set while HookEntry
+        // continues to skip the legacy keyboard/touch/haptic/swipe hook chain.
         rememberHostApkPath(lpparam.appInfo?.sourceDir)
         hookActivationHeartbeat(sourcePackage)
         WeTypeSettings.configureStorage(sourcePackage)
         WeTypeSettings.initXposed()
         hookWeTypeFont()
+        WeTypeResourceHooks.hookZeroResourceIdColorFallback()
+        WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
         hookWeTypeTransparentColors()
         hookWeTypeXmlDrawables()
         hookWeTypeSelfDrawKeyColors()
@@ -168,6 +176,10 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         hookWeTypeAboutLogoEntry()
         WeTypeResourceHooks.hookKeyboardLogo()
         WeTypeResourceHooks.hookToolbarIconBackground()
+        Log.i(
+            "Diagnostic: WeTyper v112 complete source features with legacy hooks disabled " +
+                "package=$sourcePackage process=${lpparam.processName}"
+        )
     }
 
     private fun installBaseImeHooks(forceTransparentBottomView: Boolean) {
@@ -292,10 +304,17 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         )
     }
 
-    private fun hookWeTypeFont() {
+    private fun hookWeTypeReferenceModuleFont() {
         WeTypeResourceHooks.hookFont(
             fontAsset = WETYPE_FONT_ASSET,
-            moduleFontAsset = MODULE_WETYPE_FONT_ASSET,
+            getReplacementTypeface = ::getReferenceModuleAssetTypeface
+        )
+    }
+
+    private fun hookWeTypeFont(enableNumberSwitchJsonPatch: Boolean = true) {
+        WeTypeResourceHooks.hookFont(
+            fontAsset = WETYPE_FONT_ASSET,
+            enableNumberSwitchJsonPatch = enableNumberSwitchJsonPatch,
             getReplacementTypeface = {
                 when {
                     WeTypeSettings.isCustomFontEnabledXposed() -> {
@@ -616,6 +635,17 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             FileOutputStream(output, false).use { outputStream ->
                 input.copyTo(outputStream)
             }
+        }
+    }
+
+    private fun getReferenceModuleAssetTypeface(): Typeface {
+        moduleTypeface?.let { return it }
+        return Typeface.createFromAsset(
+            getModuleAssetManager(),
+            MODULE_WETYPE_FONT_ASSET
+        ).also {
+            moduleTypeface = it
+            Log.i("Success: Load reference Typeface from module AssetManager asset=$MODULE_WETYPE_FONT_ASSET")
         }
     }
 

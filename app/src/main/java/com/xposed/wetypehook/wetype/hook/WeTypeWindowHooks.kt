@@ -28,6 +28,7 @@ import android.inputmethodservice.InputMethodService
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
@@ -65,7 +66,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val WETYPE_BLUR_APPLY_MAX_RETRY = 10
-private const val WETYPE_BACKGROUND_SETTLE_RETRY = 6
+private const val WETYPE_BACKGROUND_SETTLE_RETRY = 3
 private const val WETYPE_BACKGROUND_RETRY_DELAY_MS = 48L
 private const val WETYPE_COLLAPSED_IME_HEIGHT_THRESHOLD_PX = 2
 private const val WETYPE_HARDWARE_VIEW_CLASS_PREFIX = "com.tencent.wetype.plugin.hld.hardware."
@@ -702,7 +703,6 @@ internal object WeTypeWindowHooks {
                     if (panelHideActive) {
                         restorePanelBackgroundViews(resolveRootView(inputMethodService))
                     }
-                    schedulePanelOverlayValidation(inputMethodService)
                     state.computedVisibleImeHeightPx = null
                     state.blurEligible = state.windowVisible
                 }
@@ -837,73 +837,81 @@ internal object WeTypeWindowHooks {
     fun hookFloatKeyboardBlur() {
         runCatching {
             val popupWindowClass = loadClassOrNull("android.widget.PopupWindow")
-            if (popupWindowClass != null) {
-                val hookedSignatures = LinkedHashSet<String>()
-                val popupMethods = (popupWindowClass.declaredMethods.asSequence() + popupWindowClass.methods.asSequence())
-                    .filter { method ->
-                        method.name == "showAtLocation" ||
-                            method.name == "showAsDropDown" ||
-                            method.name == "invokePopup" ||
-                            method.name == "dismiss"
-                    }
-                    .distinctBy { method ->
-                        method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.name }
-                    }
-                    .toList()
-                popupMethods.forEach { method ->
-                    runCatching {
-                        method.isAccessible = true
-                        if (method.name == "dismiss") {
-                            method.hookAfter { param -> onFloatingPopupDismissed(param.thisObject) }
-                        } else {
-                            method.hookAfter { param -> onFloatingPopupShown(param.thisObject) }
-                        }
-                        hookedSignatures.add(
-                            method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.simpleName }
-                        )
-                    }
-                }
+                ?: error("PopupWindow unavailable")
+            var popupMethods = 0
+
+            fun hookPopupShow(name: String, vararg parameterTypes: Class<*>) {
                 runCatching {
-                    popupWindowClass.getMethod("setBackgroundDrawable", Drawable::class.java)
-                        .hookBefore { param -> keepFloatPopupWindowBackgroundTransparent(param) }
+                    popupWindowClass.getMethod(name, *parameterTypes).hookAfter { param ->
+                        onFloatingPopupShown(param.thisObject)
+                    }
+                    popupMethods++
                 }
-                Log.i("Success: Hook WeType float keyboard blur popupMethods=${hookedSignatures.size}")
             }
+
+            // Match the reference APK exactly: four public show overloads and dismiss.
+            hookPopupShow(
+                "showAtLocation",
+                View::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            )
+            hookPopupShow(
+                "showAtLocation",
+                IBinder::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            )
+            hookPopupShow(
+                "showAsDropDown",
+                View::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            )
+            hookPopupShow(
+                "showAsDropDown",
+                View::class.java,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!,
+                Int::class.javaPrimitiveType!!
+            )
+            runCatching {
+                popupWindowClass.getMethod("dismiss").hookAfter { param ->
+                    onFloatingPopupDismissed(param.thisObject)
+                }
+                popupMethods++
+            }
+            Log.i("Success: Hook WeType float keyboard blur reference popupMethods=$popupMethods")
         }.onFailure {
             Log.i("Failed: Hook WeType float keyboard blur")
             Log.i(it)
         }
 
         runCatching {
-            val hookedWindowManagerMethods = LinkedHashSet<String>()
-            listOf("android.view.WindowManagerGlobal", "android.view.WindowManagerImpl").forEach { className ->
-                val windowManagerClass = loadClassOrNull(className) ?: return@forEach
-                (windowManagerClass.declaredMethods.asSequence() + windowManagerClass.methods.asSequence())
-                    .filter { method ->
-                        method.name == "addView" &&
-                            method.parameterTypes.isNotEmpty() &&
-                            View::class.java.isAssignableFrom(method.parameterTypes[0])
-                    }
-                    .distinctBy { method ->
-                        method.name + method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.name }
-                    }
-                    .forEach { method ->
-                        runCatching {
-                            method.isAccessible = true
-                            method.hookAfter { param ->
-                                val view = param.args.getOrNull(0) as? View ?: return@hookAfter
-                                onFloatingPopupViaWindowManager(view)
-                            }
-                            hookedWindowManagerMethods.add(
-                                "$className#" + method.name +
-                                    method.parameterTypes.joinToString(prefix = "(", postfix = ")") { it.simpleName }
-                            )
-                        }
-                    }
+            // Keep only WindowManagerGlobal, but resolve the platform's actual addView signature.
+            // Some ROMs add extra parameters (v80's exact 4-arg lookup failed on this device).
+            val windowManagerGlobal = loadClassOrNull("android.view.WindowManagerGlobal")
+                ?: error("WindowManagerGlobal unavailable")
+            val method = (windowManagerGlobal.declaredMethods.asSequence() + windowManagerGlobal.methods.asSequence())
+                .firstOrNull { candidate ->
+                    candidate.name == "addView" &&
+                        candidate.parameterTypes.size >= 2 &&
+                        View::class.java.isAssignableFrom(candidate.parameterTypes[0]) &&
+                        ViewGroup.LayoutParams::class.java.isAssignableFrom(candidate.parameterTypes[1])
+                } ?: error("WindowManagerGlobal.addView(View, LayoutParams, ...) not found")
+            method.isAccessible = true
+            method.hookAfter { param ->
+                val view = param.args.getOrNull(0) as? View ?: return@hookAfter
+                onFloatingPopupViaWindowManager(view)
             }
-            Log.i("Success: Hook WeType float keyboard WindowManager entries=${hookedWindowManagerMethods.size}")
+            Log.i(
+                "Success: Hook WeType float keyboard WindowManagerGlobal " +
+                    method.parameterTypes.joinToString(prefix = "addView(", postfix = ")") { it.simpleName }
+            )
         }.onFailure {
-            Log.i("Failed: Hook WeType float keyboard WindowManager entries")
+            Log.i("Failed: Hook WeType float keyboard WindowManagerGlobal entry")
             Log.i(it)
         }
     }
@@ -1918,8 +1926,10 @@ internal object WeTypeWindowHooks {
 
     private fun hookPanelHide() {
         runCatching {
+            // Match the reference package: panel switching observes only addView and visibility.
+            // The global alpha/background/image setter hooks added during v71 diagnostics are no
+            // longer needed after v73 precisely clears the two native floating-popup surfaces.
             hookViewGroupAddView()
-            hookPanelSurfaceBackgroundSetters()
             View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType)
                 .hookAfter { param ->
                     val view = param.thisObject as? View ?: return@hookAfter
@@ -1930,12 +1940,7 @@ internal object WeTypeWindowHooks {
                         handlePanelVisibilityHidden(view)
                     }
                 }
-            View::class.java.getMethod("setAlpha", Float::class.javaPrimitiveType)
-                .hookAfter { param ->
-                    val view = param.thisObject as? View ?: return@hookAfter
-                    restoreProtectedPanelContentAlpha(view)
-                }
-            Log.i("Success: Hook WeType panel hide")
+            Log.i("Success: Hook WeType panel hide (reference addView/visibility only)")
         }.onFailure {
             Log.i("Failed: Hook WeType panel hide")
             Log.i(it)
@@ -2066,44 +2071,16 @@ internal object WeTypeWindowHooks {
             return
         }
         val className = view.javaClass.name
-        if (shouldLogPanelView(className)) {
-            diagPanel("add ${panelViewState(view)} active=$activePanelClassName hide=$panelHideActive")
-        }
-        if (shouldProtectSettingPanelContent(view, className)) {
-            scheduleSettingPanelContentRestore(view)
-        }
-        if (shouldRestoreForSettingPanel(view, className)) {
-            diagPanel("restoreForSetting add ${panelViewState(view)} active=$activePanelClassName")
-            restoreForSettingPanel(view)
-            return
-        }
-        val isOverlay = isPanelOverlayView(view, className)
-        val isKeyboardContainer = isWeTypeKeyboardContainer(view, className)
-        if (isOverlay && view.visibility == View.VISIBLE) {
-            diagPanel("activateByAdd ${panelViewState(view)} active=$activePanelClassName")
+        if (isPanelOverlayView(view, className) && view.visibility == View.VISIBLE) {
             activatePanelHideForOverlay(view, className)
             return
         }
-
         if (panelHideActive && isPanelSurfaceBackgroundView(view, className)) {
-            diagPanel("clearSurfaceByAdd ${panelViewState(view)} active=$activePanelClassName")
             clearPanelSurfaceBackgrounds(view)
         }
-
-        if (!isKeyboardContainer) return
-        if (panelHideActive && !isOverlay) {
+        if (panelHideActive && isWeTypeKeyboardContainer(view, className)) {
             val root = view.rootView ?: panelRootView ?: view
-            val activeOverlay = activePanelViewReference?.get()
-            if (activeOverlay != null && isVisiblePanelOverlay(activeOverlay)) {
-                // 3.5.2 can recreate the underlying Chinese/English keyboard while a clipboard,
-                // emoji or translation surface is still open. Restoring here exposes that new
-                // keyboard through the panel and also starts another expensive blur pass.
-                diagPanel("keyboard added keep overlay ${panelViewState(view)} active=${panelViewState(activeOverlay)}")
-                view.alpha = 0f
-            } else {
-                diagPanel("keyboard added validate ${panelViewState(view)} active=$activePanelClassName")
-                restorePanelBackgroundViewsIfNoPanelOverlay(root, "keyboard added")
-            }
+            view.post { restorePanelBackgroundViewsIfNoPanelOverlay(root, "keyboard added") }
         }
     }
 
@@ -2114,49 +2091,21 @@ internal object WeTypeWindowHooks {
             return
         }
         val className = view.javaClass.name
-        if (shouldLogPanelView(className)) {
-            diagPanel("visible ${panelViewState(view)} active=$activePanelClassName hide=$panelHideActive")
-        }
-        if (shouldProtectSettingPanelContent(view, className)) {
-            scheduleSettingPanelContentRestore(view)
-        }
-        if (shouldRestoreForSettingPanel(view, className)) {
-            diagPanel("restoreForSetting visible ${panelViewState(view)} active=$activePanelClassName")
-            restoreForSettingPanel(view)
-            return
-        }
-        val isOverlay = isPanelOverlayView(view, className)
-        val isBackground = isPanelBackgroundView(view, className)
-        if (isOverlay && view.visibility == View.VISIBLE) {
-            diagPanel("activateByVisible ${panelViewState(view)} active=$activePanelClassName")
+        if (isPanelOverlayView(view, className) && view.visibility == View.VISIBLE) {
             activatePanelHideForOverlay(view, className)
             return
         }
-
-        if (panelHideActive &&
-            isBackground &&
-            view.visibility == View.VISIBLE
-        ) {
-            diagPanel("restoreIfNoOverlay background ${panelViewState(view)} active=$activePanelClassName")
-            restorePanelBackgroundViewsIfNoPanelOverlay(
-                view.rootView ?: panelRootView ?: view,
-                "background visible"
-            )
+        if (panelHideActive && isPanelBackgroundView(view, className)) {
+            val root = view.rootView ?: panelRootView ?: view
+            view.post { restorePanelBackgroundViewsIfNoPanelOverlay(root, "background visible") }
         }
     }
 
     private fun handlePanelVisibilityHidden(view: View) {
         val className = view.javaClass.name
         if (!panelHideActive || !isPanelOverlayView(view, className)) return
-        val activePanel = activePanelViewReference?.get()
-        if (activePanel != null && activePanel !== view && isVisiblePanelOverlay(activePanel)) {
-            diagPanel("hiddenIgnore inactive=${panelViewState(view)} active=${panelViewState(activePanel)}")
-            return
-        }
         val root = view.rootView ?: panelRootView ?: view
-        if (restoreCustomToolbarIfVisible(root, "hidden")) return
-        scheduleCustomToolbarRestoreIfVisible(root)
-        scheduleRestoreIfNoPanelOverlay(root)
+        view.post { restorePanelBackgroundViewsIfNoPanelOverlay(root, "overlay hidden") }
     }
 
     private fun scheduleCustomToolbarRestoreIfVisible(root: View) {
@@ -2179,43 +2128,22 @@ internal object WeTypeWindowHooks {
     }
 
     private fun activatePanelHideForOverlay(view: View, className: String) {
-        val preferredOverlay = if (isSettingPanelClass(className)) {
-            // 设置页之间切换时，以当前触发的面板为准；旧面板可能还处于 VISIBLE，
-            // 继续按优先级选择会把工具栏页/键盘选择页互相盖住。
+        val preferredOverlay = choosePreferredPanelOverlay(
+            findVisiblePanelOverlay(view.rootView),
             view
-        } else {
-            choosePreferredPanelOverlay(
-                findVisiblePanelOverlay(view.rootView),
-                view
-            ) ?: view
-        }
-        diagPanel("activate requested=${shortPanelClassName(className)} preferred=${panelViewState(preferredOverlay)}")
-        if (shouldSkipDuplicatePanelRefresh(preferredOverlay)) {
-            diagPanel("activateSkipDuplicate preferred=${panelViewState(preferredOverlay)} active=$activePanelClassName")
-            rememberActivePanelOverlay(preferredOverlay)
-            refreshPanelWindowSurface(preferredOverlay)
-            stabilizeSettingPanelOverlay(preferredOverlay)
-            return
-        }
+        ) ?: view
         rememberActivePanelOverlay(preferredOverlay)
-        refreshPanelWindowSurface(preferredOverlay)
-        stabilizeSettingPanelOverlay(preferredOverlay)
-        hidePanelBackgroundViewsNowAndLater(preferredOverlay)
+        preferredOverlay.post { hidePanelBackgroundViews(preferredOverlay) }
     }
 
     private fun rememberActivePanelOverlay(view: View) {
-        val currentActivePanel = activePanelViewReference?.get()
-        if (currentActivePanel !== view || activePanelClassName != view.javaClass.name) {
+        if (activePanelViewReference?.get() !== view || activePanelClassName != view.javaClass.name) {
             activePanelActivatedUptimeMs = SystemClock.uptimeMillis()
         }
         panelHideActive = true
         panelRootView = view.rootView
         activePanelClassName = view.javaClass.name
         activePanelViewReference = WeakReference(view)
-        currentInputMethodService?.let { inputMethodService ->
-            view.post { scheduleWindowBlur(inputMethodService) }
-            view.postDelayed({ scheduleWindowBlur(inputMethodService) }, 96L)
-        }
     }
 
     private fun isCurrentActivePanel(view: View?): Boolean {
