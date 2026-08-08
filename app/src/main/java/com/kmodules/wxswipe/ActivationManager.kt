@@ -124,8 +124,8 @@ object ActivationManager {
             return ActivationResult.Invalid("本地激活信息缺少激活码")
         }
 
-        clearActivationIfNetworkBlocked(context)?.let {
-            return ActivationResult.Invalid(it)
+        networkBlockReason(context)?.let { reason ->
+            return ActivationResult.Error(reason)
         }
 
         if (!force) {
@@ -134,6 +134,7 @@ object ActivationManager {
 
         return when (val validationResult = LicenseValidator.checkLicense(context, licenseKey)) {
             is LicenseValidator.ValidationResult.Success -> {
+                ActivationService.recordServerVerification(context)
                 ActivationResult.Success(validationResult.message)
             }
             is LicenseValidator.ValidationResult.Invalid -> {
@@ -141,8 +142,7 @@ object ActivationManager {
                 ActivationResult.Invalid(validationResult.message)
             }
             is LicenseValidator.ValidationResult.Error -> {
-                ActivationService.clearActivation(context)
-                ActivationResult.Error("无法连接激活码 API，已禁用所有功能")
+                ActivationResult.Success("当前无法联网校验，保留现有 Hook；设置已进入只读模式")
             }
         }
     }
@@ -151,9 +151,18 @@ object ActivationManager {
      * 检查是否已激活
      */
     fun isActivated(context: Context): Boolean {
-        return ActivationService.isActivated(context) &&
-            ActivationService.validateActivation(context) &&
-            !NetworkAccessGuard.isAppNetworkBlocked(context)
+        if (!ActivationService.isActivated(context) ||
+            !ActivationService.validateActivation(context)
+        ) return false
+        if (!ActivationService.hasValidatedNetwork(context) &&
+            ActivationService.isLongOfflineExpired(context)
+        ) {
+            // Offline/backend timeout must not invalidate an otherwise valid
+            // local activation. Keep the gate enabled; the UI's read-only
+            // guard already prevents edits until a validated network returns.
+            return true
+        }
+        return true
     }
     
     /**
@@ -192,10 +201,11 @@ object ActivationManager {
     }
     
     private fun clearActivationIfNetworkBlocked(context: Context): String? {
+        return networkBlockReason(context)
+    }
+
+    private fun networkBlockReason(context: Context): String? {
         val message = NetworkAccessGuard.getBlockReason(context) ?: return null
-        if (ActivationService.isActivated(context)) {
-            ActivationService.clearActivation(context)
-        }
         return message
     }
     

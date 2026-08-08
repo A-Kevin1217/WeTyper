@@ -91,7 +91,8 @@ public final class CustomFontProvider extends ContentProvider {
                 ActionConfig.KEY_UI_CUSTOM_FONT_PATH,
                 ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH
         );
-        return validateFontFile(fontsDir, savedPath);
+        File saved = validateFontFile(fontsDir, savedPath);
+        return saved != null ? saved : newestAllowedFile(fontsDir, "custom_font", true);
     }
 
     private static File validateFontFile(File fontsDir, String path) {
@@ -121,7 +122,19 @@ public final class CustomFontProvider extends ContentProvider {
                 pathKey,
                 ActionConfig.DEFAULT_UI_BG_WALLPAPER_PATH
         );
-        return validateWallpaperFile(wallpapersDir, savedPath);
+        File saved = validateWallpaperFile(wallpapersDir, savedPath);
+        if (saved != null) {
+            return saved;
+        }
+        String prefix;
+        if (ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_PATH.equals(pathKey)) {
+            prefix = "keyboard_wallpaper_clipboard";
+        } else if (ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_PATH.equals(pathKey)) {
+            prefix = "keyboard_wallpaper_emoji";
+        } else {
+            prefix = "keyboard_wallpaper_main";
+        }
+        return newestAllowedFile(wallpapersDir, prefix, false);
     }
 
     private static File validateWallpaperFile(File wallpapersDir, String path) {
@@ -134,7 +147,31 @@ public final class CustomFontProvider extends ContentProvider {
                 ActionConfig.KEY_UI_CUSTOM_LOGO_PATH,
                 ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH
         );
-        return validateLogoFile(logosDir, savedPath);
+        File saved = validateLogoFile(logosDir, savedPath);
+        return saved != null ? saved : newestAllowedFile(logosDir, "toolbar_logo", false);
+    }
+
+    private static File newestAllowedFile(File allowedDir, String prefix, boolean font) {
+        File[] files = allowedDir.listFiles();
+        if (files == null) {
+            return null;
+        }
+        File newest = null;
+        for (File file : files) {
+            if (!file.isFile() || !file.getName().startsWith(prefix)) {
+                continue;
+            }
+            if (font ? !isFontName(file.getName()) : !isImageName(file.getName())) {
+                continue;
+            }
+            File validated = font
+                    ? validateFontFile(allowedDir, file.getAbsolutePath())
+                    : validateImageFile(allowedDir, file.getAbsolutePath());
+            if (validated != null && (newest == null || validated.lastModified() > newest.lastModified())) {
+                newest = validated;
+            }
+        }
+        return newest;
     }
 
     private static File validateImageFile(File allowedDir, String path) {

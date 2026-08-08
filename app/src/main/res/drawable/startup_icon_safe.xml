@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep artwork inside the platform splash icon safe zone; the source PNG has opaque edge pixels. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="28dp"
+    android:insetTop="28dp"
+    android:insetRight="28dp"
+    android:insetBottom="28dp">
+    <bitmap
+        android:src="@drawable/icon"
+        android:antialias="true"
+        android:filter="true"
+        android:gravity="center" />
+</inset>

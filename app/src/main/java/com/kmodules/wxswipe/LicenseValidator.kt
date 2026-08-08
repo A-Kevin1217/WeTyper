@@ -57,6 +57,39 @@ object LicenseValidator {
     }
 
     /**
+     * Restore using an explicit stable candidate list. This is used by NPatch
+     * embedded settings before the Compose UI reads activation, so avoid
+     * generating a new random fallback ID on a clean embedded host profile.
+     */
+    suspend fun restoreActivationByStableDeviceIds(
+        context: Context,
+        candidates: List<String>
+    ): ValidationResult {
+        return withContext(Dispatchers.IO) {
+            try {
+                val stableCandidates = candidates
+                    .map(String::trim)
+                    .filter(String::isNotBlank)
+                    .distinct()
+                if (stableCandidates.isEmpty()) {
+                    return@withContext ValidationResult.Error("没有可用于恢复的稳定设备 ID")
+                }
+                val response = BackendApiClient.postJson(
+                    "/api/restore",
+                    buildDevicePayload(stableCandidates.first(), stableCandidates)
+                )
+                return@withContext handleActivationResponse(context, response)
+            } catch (e: BackendApiClient.ApiException) {
+                Log.e(TAG, "稳定设备 ID 自动恢复接口异常: code=${e.apiCode}, status=${e.statusCode}", e)
+                return@withContext e.toValidationResult()
+            } catch (e: Exception) {
+                Log.e(TAG, "稳定设备 ID 自动恢复失败", e)
+                ValidationResult.Error("自动恢复激活失败，请检查网络后重试")
+            }
+        }
+    }
+
+    /**
      * 检查当前本地激活码在服务端是否仍然有效。
      * 与 activate 不同，这里只校验状态，不会重新写入激活时间。
      */
@@ -102,8 +135,16 @@ object LicenseValidator {
 
     private fun buildDevicePayload(context: Context): JSONObject {
         val deviceId = ActivationService.getDeviceId(context)
+        return buildDevicePayload(deviceId, ActivationService.getDeviceIdCandidates(context))
+    }
+
+    private fun buildDevicePayload(deviceId: String, deviceIdCandidates: List<String>): JSONObject {
         val candidates = JSONArray()
-        ActivationService.getDeviceIdCandidates(context).forEach { candidates.put(it) }
+        deviceIdCandidates
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .distinct()
+            .forEach { candidates.put(it) }
         return JSONObject()
             .put("deviceId", deviceId)
             .put("deviceIdCandidates", candidates)
@@ -120,7 +161,14 @@ object LicenseValidator {
             if (licenseKey.isBlank()) {
                 return ValidationResult.Error("服务响应缺少激活码")
             }
-            ActivationService.saveActivation(context, licenseKey)
+            val responseDeviceId = response.optString("deviceId", "").trim()
+            val deviceId = responseDeviceId.ifBlank { ActivationService.getDeviceId(context) }
+            ActivationService.saveActivationFromBackend(
+                context = context,
+                licenseKey = licenseKey,
+                deviceId = deviceId,
+                deviceIdCandidates = ActivationService.getStableDeviceIdCandidates(context)
+            )
             return ValidationResult.Success(message.ifBlank { "激活成功" })
         }
         return ValidationResult.Invalid(message.ifBlank { "激活失败" })

@@ -1,6 +1,13 @@
--keep class com.kevcore.wetyper.HookEntry { *; }
+-keep class com.kevcore.wetyper.ModernModuleEntry { public <init>(); }
+-keep class com.xposed.wetypehook.xposed.ModernXposedBackend { public <init>(...); *; }
 -keep class com.kevcore.wetyper.StatusReceiver { *; }
 -keep class com.kevcore.wetyper.SettingsActivity { *; }
 -keep class com.xposed.wetypehook.MainHook { *; }
 -keep class com.xposed.wetypehook.wetype.settings.WeTypeSettings { *; }
--dontwarn de.robv.android.xposed.**
+-dontwarn io.github.libxposed.annotation.**
+-adaptresourcefilecontents META-INF/xposed/java_init.list
+-keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {
+    public <init>();
+}
+-keep class com.kevcore.wetyper.ShizukuImeRestartUserService { public <init>(...); *; }
+-keep class com.kevcore.wetyper.IShizukuImeRestartService$Stub { *; }

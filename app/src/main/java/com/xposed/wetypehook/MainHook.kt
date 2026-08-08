@@ -1,24 +1,69 @@
 package com.xposed.wetypehook
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.Signature
 import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.net.Uri
+import android.os.Binder
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
+import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.LayoutInflater
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.ViewTreeObserver
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.kevcore.wetyper.HostRuntimeDefaultsHostBridge
+import com.kevcore.wetyper.ImeActionKeyColorRuntime
+import com.kevcore.wetyper.ModernActionSettings
+import com.kevcore.wetyper.ModernActivationRevalidator
+import com.kevcore.wetyper.ModernConfigReloadHooks
+import com.kevcore.wetyper.WeTypeEmbeddedSettings
+import com.kevcore.wetyper.ModernExpandedCandidateHooks
+import com.kevcore.wetyper.ModernKeyLabelHooks
+import com.kevcore.wetyper.ModernPanelHooks
+import com.kevcore.wetyper.ModernVoiceUiHooks
+import com.kevcore.wetyper.MiuiBottomBarPolicy
+import com.kevcore.wetyper.NpResourceLifecyclePolicy
+import com.kevcore.wetyper.OppoBottomBarPolicy
+import com.kevcore.wetyper.R
+import com.kevcore.wetyper.ModernSwipeHooks
+import com.kevcore.wetyper.WeTypeClipboardHistoryHostBridge
+import com.kevcore.wetyper.WeTypeClipboardLimitHooks
 import com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks
 import com.xposed.wetypehook.wetype.hook.WeTypeUpdateHooks
-import com.xposed.wetypehook.wetype.hook.WeTypeWindowHooks
+import com.xposed.wetypehook.wetype.hook.WeTypeAppearanceHooks
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.findMethod
+import com.xposed.wetypehook.xposed.findMethodInHierarchy
 import com.xposed.wetypehook.xposed.getObjectAs
 import com.xposed.wetypehook.xposed.getStaticObject
 import com.xposed.wetypehook.xposed.hookAfter
@@ -31,25 +76,40 @@ import com.xposed.wetypehook.xposed.loadClassOrNull
 import com.xposed.wetypehook.xposed.putStaticObject
 import com.xposed.wetypehook.xposed.sameAs
 import dalvik.system.BaseDexClassLoader
-import de.robv.android.xposed.IXposedHookLoadPackage
-import de.robv.android.xposed.IXposedHookZygoteInit
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import dalvik.system.DexFile
+import org.luckypray.dexkit.DexKitBridge
 import java.io.File
 import java.io.FileOutputStream
-import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.lang.ref.WeakReference
+import java.util.ArrayDeque
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 private const val TAG = "miuiime"
 private const val WETYPE_PACKAGE = "com.tencent.wetype"
+private const val MIUI_PHRASE_PACKAGE = "com.miui.phrase"
+private const val MIUI_INPUT_PROVIDER = "com.miui.provider.InputProvider"
 private const val INPUT_METHOD_BOTTOM_MANAGER = "com.miui.inputmethod.InputMethodBottomManager"
-private const val WETYPE_ABOUT_ACTIVITY = "com.tencent.wetype.plugin.hld.ui.ImeAboutActivity"
-private const val WETYPE_ABOUT_LOGO_TAG_KEY = 0x4D495549
-private const val WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY = 0x4D49554A
-private const val WETYPE_ABOUT_LOGO_DOUBLE_CLICK_MS = 450L
+private const val WETYPE_MAIN_SETTING_ACTIVITY = "com.tencent.wetype.plugin.hld.reactnative.activity.ImeMainSettingActivity"
+private const val WETYPE_REACT_ROOT_VIEW = "com.tencent.wetype.plugin.hld.reactnative.view.c"
+private const val WETYPE_REACT_SCROLL_VIEW = "com.facebook.react.views.scroll.ReactScrollView"
+private const val WETYPE_HOME_MODULE_ENTRY_TAG_KEY = 0x4D495549
+private const val WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY = 0x4D49554A
+private const val WETYPE_HOME_MODULE_ENTRY_STYLE_TAG_KEY = 0x4D49554B
+private const val WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY = 0x4D49554C
+private const val WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY = 0x4D49554D
+private const val WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY = 0x4D49554E
+private const val WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY = 0x4D49554F
+private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 23
+private const val WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS = 750L
+private const val OPPO_BOTTOM_BAR_ICON_TAG_KEY = 0x4F505049
+private const val OPPO_BOTTOM_BAR_SCAN_DELAY_MS = 100L
 private const val WETYPE_FONT_ASSET = "fonts/WE-Regular.ttf"
-private const val MODULE_WETYPE_FONT_ASSET = "WE-Regular.ttf"
+private const val MODULE_WETYPE_FONT_ASSET = WETYPE_FONT_ASSET
 private const val TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT = 0xFFF5F5F5.toInt()
 private const val TRANSPARENT_BOTTOM_VIEW_LIGHT_CONTENT = 0xFF202020.toInt()
 
@@ -68,7 +128,7 @@ private val WETYPE_DRAWABLE_REPLACEMENTS = mapOf(
     "ime_keyboard_full_gradient_bg_color_dark" to R.drawable.wetype_full_gradient_bg_dark
 )
 
-class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
+class MainHook {
     private val miuiImeList = setOf(
         "com.iflytek.inputmethod.miui",
         "com.sohu.inputmethod.sogou.xiaomi",
@@ -77,12 +137,21 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         "com.xiaomi.type"
     )
     private val installedHookTokens = ConcurrentHashMap.newKeySet<String>()
+    private val monitoredImeInputFrames = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
+    private val originalImeContentBottomPaddings = WeakHashMap<View, Int>()
+    private val originalFullscreenAreaHeights = WeakHashMap<ViewGroup, IntArray>()
+    private val adjustedImeContentViews = WeakHashMap<ViewGroup, WeakReference<View>>()
+    private val miuiBottomFrameViews = WeakHashMap<
+        ViewGroup,
+        Triple<WeakReference<ViewGroup>, WeakReference<View>, WeakReference<View>>
+    >()
     private var navBarColor: Int? = null
     private var bottomViewSourceColor: Int? = null
     private lateinit var modulePath: String
     private var moduleAssetManager: AssetManager? = null
     private var moduleResources: Resources? = null
     private var moduleTypeface: Typeface? = null
+    private var moduleResourceStamp: String? = null
     private var customTypeface: Typeface? = null
     private var customTypefacePath: String? = null
     private var hostTypeface: Typeface? = null
@@ -90,70 +159,190 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     private var hostApkPath: String? = null
     @Volatile
     private var hostContext: Context? = null
+    private var homeModuleActivityReference: WeakReference<Activity>? = null
+    private val homeModuleScrollOffsetDpByActivity = WeakHashMap<Activity, Int>()
+    private val homeModuleScrollOffsetPxByActivity = WeakHashMap<Activity, Int>()
+    private var lastHomeModuleScrollDiagnosticUptimeMs = 0L
     private var assetManagerAddAssetPathMethod: Method? = null
-    private var viewListenerInfoField: Field? = null
-    private var onClickListenerField: Field? = null
+    @Volatile
+    private var activatedWeTypeFeatureHooksInstalled = false
 
-    override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam) {
-        modulePath = startupParam.modulePath
-        ModuleRuntime.updateModuleApkPath(startupParam.modulePath)
-    }
+    private data class HomeModuleEntryTracker(
+        val root: FrameLayout,
+        val listener: ViewTreeObserver.OnPreDrawListener,
+        var headerAnchorReference: WeakReference<View>? = null,
+        var titleViewReference: WeakReference<TextView>? = null,
+        var lastRightEdgePx: Int = 0,
+        var lastLeftPx: Int = 0,
+        var lastTopPx: Int = 0,
+        var lastWidthPx: Int = 0,
+        var lastHeightPx: Int = 0,
+        var lastOffsetPx: Int = 0,
+        var lastCollapseProgress: Float = 0f,
+        var lastRightEdgeSource: String = "none",
+        var hasLastFrame: Boolean = false,
+        var lastAnchorScanUptimeMs: Long = 0L
+    )
 
-    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        HookEnvironment.init(lpparam.classLoader, TAG)
-
-        val isMiuiImeSupport = PropertyUtils["ro.miui.support_miui_ime_bottom", "0"] == "1"
-
-        if (lpparam.packageName == "android") {
-            if (isMiuiImeSupport) {
-                startPermissionHook()
-            }
-        } else {
-            startHook(lpparam, isMiuiImeSupport)
+    fun initModern(moduleApkPath: String?) {
+        if (!moduleApkPath.isNullOrBlank()) {
+            modulePath = moduleApkPath
+            ModuleRuntime.updateModuleApkPath(moduleApkPath)
         }
+        ModernConfigReloadHooks.setModuleResourceInvalidator(::invalidateModuleResources)
     }
 
-    private fun startHook(lpparam: XC_LoadPackage.LoadPackageParam, isMiuiImeSupport: Boolean) {
-        val packageName = lpparam.packageName
-        val isWeType = packageName == WETYPE_PACKAGE
+    fun rememberEmbeddedModuleCandidate(apkPath: String?) {
+        ModuleRuntime.updateModuleApkPathFromEmbeddedCandidate(apkPath)
+    }
 
-        if (isWeType) {
-            installWeTypeHooks(lpparam, packageName)
-            // v101 A/B: the reference module does not enter WeTyper through this module's
-            // generic MIUI bottom-bar/module-manager path. Keep WeType isolated from it so
-            // floating-keyboard switching cannot trigger those framework hooks.
+    fun handleModernPackage(
+        packageName: String,
+        processName: String,
+        appInfo: ApplicationInfo?,
+        classLoader: ClassLoader
+    ) {
+        HookEnvironment.init(classLoader, TAG)
+        if (packageName == MIUI_PHRASE_PACKAGE) {
+            startPackageValidationHook(appInfo?.sourceDir, classLoader)
             return
         }
-
-        if (!isMiuiImeSupport) return
-
-        Log.i("miuiime is supported")
-
-        val isNonCustomize = packageName !in miuiImeList
-        if (isNonCustomize) {
-            installBaseImeHooks(isWeType)
+        bindModernPreferences()
+        val miuiBottomEnabled = MiuiBottomBarPolicy.shouldInstall(
+            miuiEnabled = ModernActionSettings.isMiuiBottomEnabled()
+        )
+        if (packageName == "android") {
+            if (miuiBottomEnabled && ModernActionSettings.isMiuiUnlockSupportEnabled()) {
+                startPermissionHook()
+            }
+            return
         }
+        startHook(packageName, processName, appInfo, classLoader, miuiBottomEnabled)
+    }
 
+    private fun bindModernPreferences() {
+        bindModernPreference("swipe_actions") { preferences ->
+            ModernActionSettings.bindRemotePreferences(preferences)
+        }
+        bindModernPreference("wetype_settings") { preferences ->
+            ModernActionSettings.bindPersonalizationPreferences(preferences)
+        }
+        bindModernPreference("wetyper_activation") { preferences ->
+            com.kevcore.wetyper.ActivationService.bindEmbeddedPreferences(preferences)
+        }
+    }
+
+    private fun bindModernPreference(name: String, binder: (SharedPreferences) -> Unit) {
+        val preferences = HookEnvironment.remotePreferencesOrNull(name)
+        if (preferences == null) {
+            Log.i("Diagnostic: Modern remote preferences unavailable name=$name; continue startup")
+            return
+        }
+        runCatching {
+            binder(preferences)
+        }.onFailure {
+            Log.i("Diagnostic: Modern remote preferences bind failed name=$name: ${it.message}")
+        }
+    }
+
+    private fun startHook(
+        packageName: String,
+        processName: String,
+        appInfo: ApplicationInfo?,
+        classLoader: ClassLoader,
+        miuiBottomEnabled: Boolean
+    ) {
+        val isWeType = packageName == WETYPE_PACKAGE
+        if (isWeType) {
+            installWeTypeHooks(packageName, processName, appInfo)
+        }
+        if (!miuiBottomEnabled) return
+
+        Log.i("miuiime is supported and enabled")
+        val isNonCustomize = packageName !in miuiImeList
+        installBaseImeHooks(
+            unlockSupport = true,
+            disableXiaoAi = true,
+            customizeColor = false
+        )
         hookDeleteNotSupportIme(
             "android.inputmethodservice.InputMethodServiceInjector\$MiuiSwitchInputMethodListener",
-            lpparam.classLoader
+            classLoader
         )
-
         hookInputMethodModuleManager(isNonCustomize)
+        Log.i("Success: Install activation-independent MIUI/HyperOS IME unlock hooks")
+        if (!ModernActionSettings.isModuleActivated()) return
 
+        if (isNonCustomize && !isWeType) {
+            val injectorClass = loadClassOrNull("android.inputmethodservice.InputMethodServiceInjector")
+                ?: loadClassOrNull("android.inputmethodservice.InputMethodServiceStubImpl")
+            injectorClass?.let { setPhraseBgColor(it, false) }
+        }
         Log.i("Hook MIUI IME Done!")
     }
 
     private fun installWeTypeHooks(
-        lpparam: XC_LoadPackage.LoadPackageParam,
-        sourcePackage: String
+        sourcePackage: String,
+        processName: String,
+        appInfo: ApplicationInfo?
     ) {
-        // v112: restore the complete settings-driven MainHook feature set while HookEntry
-        // continues to skip the legacy keyboard/touch/haptic/swipe hook chain.
-        rememberHostApkPath(lpparam.appInfo?.sourceDir)
-        hookActivationHeartbeat(sourcePackage)
+        rememberHostApkPath(appInfo?.sourceDir)
         WeTypeSettings.configureStorage(sourcePackage)
         WeTypeSettings.initXposed()
+        hookActivationHeartbeat(sourcePackage, processName)
+        hookWeTypeDisableHotUpdate()
+        hookWeTypeOfflineVoiceDownloadGate()
+        hookWeTypeLocalSignatureCompatibility()
+        hookWeTypeMigrationDiagnostics()
+
+        val isImeProcess = processName.endsWith(":hld")
+        if (!isImeProcess) {
+            hookWeTypeIntentEntry()
+            hookWeTypeHomeModuleSettingsEntry()
+            Log.i(
+                "Diagnostic: WeTyper settings entry only " +
+                    "package=$sourcePackage process=$processName imeProcess=false"
+            )
+            return
+        }
+
+        ModernConfigReloadHooks.setFeatureHooksInstalled(false)
+        installActivatedWeTypeFeatureHooks(sourcePackage, processName, "package-ready")
+    }
+
+    private fun installActivatedWeTypeFeatureHooks(
+        sourcePackage: String,
+        processName: String,
+        reason: String
+    ) {
+        if (activatedWeTypeFeatureHooksInstalled) return
+        if (!processName.endsWith(":hld")) return
+        if (!ModernActionSettings.isModuleActivated()) {
+            Log.i("Skip: WeTyper feature hooks disabled because module is not activated reason=$reason")
+            return
+        }
+
+        installOppoTransparentNavigationBarHookIfEnabled()
+        installOppoFunctionalBottomBarIconHookIfEnabled()
+
+        // MIUI's InputMethodBottomManager paints an opaque navigation color after the
+        // keyboard window is attached. Keep that host-owned layer transparent so the
+        // window blur/background carrier can actually show through when enabled.
+        if (MiuiBottomBarPolicy.shouldInstall(
+                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled()
+            )
+        ) {
+            loadClassOrNull("android.inputmethodservice.InputMethodServiceInjector")
+                ?.let { setPhraseBgColor(it, true) }
+        }
+
+        val classLoader = HookEnvironment.resolveClassLoader(null) ?: return
+        WeTypeClipboardLimitHooks.install(classLoader)
+        ModernSwipeHooks.install(classLoader)
+        ModernPanelHooks.install(classLoader)
+        ModernExpandedCandidateHooks.install(classLoader)
+        ModernVoiceUiHooks.install(classLoader)
+        ModernKeyLabelHooks.install()
         hookWeTypeFont()
         WeTypeResourceHooks.hookZeroResourceIdColorFallback()
         WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
@@ -162,33 +351,224 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         hookWeTypeSelfDrawKeyColors()
         hookWeTypeKeyboardKeyCorner()
         hookWeTypeFloatingKeyPopupCorner()
-        hookWeTypeCandidateSpecialTextColor()
-        hookWeTypeCandidateBackgroundAlpha()
         hookWeTypeCandidateBackgroundLeftMargin()
-        hookWeTypeCandidateBackgroundCorner()
         hookWeTypeCandidatePinyinLeftMargin()
-        hookWeTypeSettingKeyboardOpaqueBackground()
         hookWeTypeWindowBlur()
         hookWeTypeWindowCorner()
-        hookWeTypeDisableHotUpdate()
-        hookWeTypeOfflineVoiceDownloadGate()
-        hookWeTypeIntentEntry()
-        hookWeTypeAboutLogoEntry()
         WeTypeResourceHooks.hookKeyboardLogo()
         WeTypeResourceHooks.hookToolbarIconBackground()
+        activatedWeTypeFeatureHooksInstalled = true
+        ModernConfigReloadHooks.setFeatureHooksInstalled(true)
         Log.i(
-            "Diagnostic: WeTyper v112 complete source features with legacy hooks disabled " +
-                "package=$sourcePackage process=${lpparam.processName}"
+            "Diagnostic: WeTyper activated native API feature set " +
+                "package=$sourcePackage process=$processName imeProcess=true reason=$reason"
         )
     }
 
-    private fun installBaseImeHooks(forceTransparentBottomView: Boolean) {
+    private fun installOppoTransparentNavigationBarHookIfEnabled() {
+        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
+        if (!OppoBottomBarPolicy.shouldInstall(
+                moduleActivated = ModernActionSettings.isModuleActivated(),
+                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
+                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
+                oppoFamily = oppoFamily
+            )
+        ) return
+
+        val token = "oppoBottom:PhoneWindow#setNavigationBarColor"
+        if (!installedHookTokens.add(token)) return
+        runCatching {
+            findMethod("com.android.internal.policy.PhoneWindow") {
+                name == "setNavigationBarColor" && parameterTypes.sameAs(Int::class.java)
+            }.apply {
+                hookBefore { param -> param.args[0] = Color.TRANSPARENT }
+                hookAfter { param ->
+                    val window = param.thisObject as? Window ?: return@hookAfter
+                    val darkMode = Resources.getSystem().configuration.uiMode and
+                        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                    val appearance = if (darkMode) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    window.insetsController?.setSystemBarsAppearance(
+                        appearance,
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    )
+                }
+            }
+            Log.i("Success: Hook independent OPPO/OnePlus transparent navigation bar")
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.i("Failed: Hook independent OPPO/OnePlus transparent navigation bar")
+            Log.i(it)
+        }
+    }
+
+    private fun installOppoFunctionalBottomBarIconHookIfEnabled() {
+        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
+        if (!OppoBottomBarPolicy.shouldInstall(
+                moduleActivated = ModernActionSettings.isModuleActivated(),
+                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
+                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
+                oppoFamily = oppoFamily
+            )
+        ) return
+
+        val token = "oppoBottom:functionIcons"
+        if (!installedHookTokens.add(token)) return
+        val failureLogger = throttledOppoBottomIconLogger()
+        runCatching {
+            val classLoader = HookEnvironment.resolveClassLoader(null) ?: error("ClassLoader unavailable")
+            val iconProvider = OppoBottomBarIconProvider(failureLogger)
+            findMethod(
+                "android.view.ViewGroup",
+                classLoader
+            ) {
+                name == "addView" && parameterTypes.sameAs(
+                    View::class.java,
+                    Int::class.javaPrimitiveType!!,
+                    ViewGroup.LayoutParams::class.java
+                )
+            }.hookAfter { param ->
+                val added = param.args.getOrNull(0) as? View ?: return@hookAfter
+                added.postDelayed({ scanOppoBottomBarIcons(added, iconProvider, failureLogger) }, OPPO_BOTTOM_BAR_SCAN_DELAY_MS)
+            }
+            findMethod("android.view.View", classLoader) {
+                name == "setVisibility" && parameterTypes.sameAs(Int::class.javaPrimitiveType!!)
+            }.hookAfter { param ->
+                val view = param.thisObject as? View ?: return@hookAfter
+                if (view.visibility == View.VISIBLE) {
+                    view.post { scanOppoBottomBarIcons(view, iconProvider, failureLogger) }
+                }
+            }
+            findMethod(
+                "android.inputmethodservice.InputMethodService",
+                classLoader
+            ) {
+                name == "onStartInputView" && parameterTypes.size == 2
+            }.hookAfter { param ->
+                val service = param.thisObject as? InputMethodService ?: return@hookAfter
+                val root = service.window?.window?.decorView ?: return@hookAfter
+                root.postDelayed({ scanOppoBottomBarIcons(root, iconProvider, failureLogger) }, OPPO_BOTTOM_BAR_SCAN_DELAY_MS)
+            }
+            listOf("onWindowHidden", "hideWindow", "onDestroy").forEach { methodName ->
+                runCatching {
+                    findMethod(
+                        "android.inputmethodservice.InputMethodService",
+                        classLoader
+                    ) { name == methodName && parameterTypes.isEmpty() }.hookAfter { param ->
+                        val service = param.thisObject as? InputMethodService ?: return@hookAfter
+                        val root = service.window?.window?.decorView ?: return@hookAfter
+                        root.post { scanOppoBottomBarIcons(root, iconProvider, failureLogger) }
+                    }
+                }.onFailure { failureLogger("optional lifecycle hook $methodName unavailable", it) }
+            }
+            Log.i("Success: Hook independent OPPO/OnePlus functional bottom bar icons")
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.i("Failed: Hook independent OPPO/OnePlus functional bottom bar icons")
+            Log.i(it)
+        }
+    }
+
+    private fun scanOppoBottomBarIcons(
+        root: View,
+        iconProvider: OppoBottomBarIconProvider,
+        failureLogger: (String, Throwable?) -> Unit
+    ) {
+        runCatching { replaceOppoBottomBarIconIfTarget(root, iconProvider) }
+            .onFailure { failureLogger("scan root failed class=${root.javaClass.name}", it) }
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                scanOppoBottomBarIcons(root.getChildAt(index), iconProvider, failureLogger)
+            }
+        }
+    }
+
+    private fun replaceOppoBottomBarIconIfTarget(
+        view: View,
+        iconProvider: OppoBottomBarIconProvider
+    ) {
+        val role = OppoBottomBarPolicy.iconRoleForViewId(view.id) ?: return
+        val uiMode = view.resources.configuration.uiMode
+        val tint = OppoBottomBarPolicy.iconTintForUiMode(uiMode)
+        val icon = iconProvider.newDrawable(view, role) ?: return
+        val appliedTag = "${role.name}:$tint:${iconProvider.identityFor(role)}"
+        if (view.getTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY) == appliedTag) return
+        icon.mutate().setColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        runCatching { view.foreground = icon }
+            .onSuccess {
+                view.background?.alpha = 0
+                (view as? android.widget.ImageView)?.drawable?.alpha = 0
+                view.setTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY, appliedTag)
+            }
+            .onFailure { view.setTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY, null) }
+            .getOrThrow()
+    }
+
+    private inner class OppoBottomBarIconProvider(
+        private val failureLogger: (String, Throwable?) -> Unit
+    ) {
+        private var backConstantState: Drawable.ConstantState? = null
+        private var recentAppsConstantState: Drawable.ConstantState? = null
+
+        fun identityFor(role: OppoBottomBarPolicy.IconRole): String = when (role) {
+            OppoBottomBarPolicy.IconRole.BACK -> "back:${backConstantState.hashCode()}"
+            OppoBottomBarPolicy.IconRole.RECENT_APPS -> "recent_apps:${recentAppsConstantState.hashCode()}"
+        }
+
+        fun newDrawable(view: View, role: OppoBottomBarPolicy.IconRole): Drawable? {
+            val constantState = constantStateFor(view, role) ?: return null
+            return constantState.newDrawable(view.resources).mutate()
+        }
+
+        private fun constantStateFor(view: View, role: OppoBottomBarPolicy.IconRole): Drawable.ConstantState? {
+            val cached = when (role) {
+                OppoBottomBarPolicy.IconRole.BACK -> backConstantState
+                OppoBottomBarPolicy.IconRole.RECENT_APPS -> recentAppsConstantState
+            }
+            if (cached != null) return cached
+            val resId = when (role) {
+                OppoBottomBarPolicy.IconRole.BACK -> R.drawable.back
+                OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.recent_apps
+            }
+            val state = runCatching {
+                getModuleResources(view.resources).getDrawable(resId, view.context.theme).constantState
+            }.onFailure {
+                failureLogger("module drawable load failed role=$role resId=$resId", it)
+            }.getOrNull()
+            if (state == null) {
+                failureLogger("module drawable constantState missing role=$role resId=$resId", null)
+                return null
+            }
+            when (role) {
+                OppoBottomBarPolicy.IconRole.BACK -> backConstantState = state
+                OppoBottomBarPolicy.IconRole.RECENT_APPS -> recentAppsConstantState = state
+            }
+            return state
+        }
+    }
+
+    private fun throttledOppoBottomIconLogger(): (String, Throwable?) -> Unit {
+        var lastLogMs = 0L
+        return { message, throwable ->
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastLogMs > 30_000L) {
+                lastLogMs = now
+                Log.i("Fail-closed: OPPO bottom bar icon hook $message")
+                throwable?.let { Log.i(it) }
+            }
+        }
+    }
+
+    private fun installBaseImeHooks(
+        unlockSupport: Boolean,
+        disableXiaoAi: Boolean,
+        customizeColor: Boolean
+    ) {
         val injectorClass = loadClassOrNull("android.inputmethodservice.InputMethodServiceInjector")
             ?: loadClassOrNull("android.inputmethodservice.InputMethodServiceStubImpl")
         injectorClass?.let { clazz ->
-            hookSIsImeSupport(clazz)
-            hookIsXiaoAiEnable(clazz)
-            setPhraseBgColor(clazz, forceTransparentBottomView)
+            if (unlockSupport) hookSIsImeSupport(clazz)
+            if (disableXiaoAi) hookIsXiaoAiEnable(clazz)
+            if (customizeColor) setPhraseBgColor(clazz, false)
         } ?: Log.e("Failed:Class not found: InputMethodServiceInjector")
     }
 
@@ -236,8 +616,174 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         if (isNonCustomize) {
             hookSIsImeSupport(bottomManagerClass)
             hookIsXiaoAiEnable(bottomManagerClass)
+            hookMiuiBottomInsetCompatibility(bottomManagerClass)
         }
         hookSupportImeList(bottomManagerClass)
+    }
+
+    private fun hookMiuiBottomInsetCompatibility(clazz: Class<*>) {
+        val token = classHookToken("miuiBottomInsetCompatibility", clazz)
+        if (!installedHookTokens.add(token)) return
+        val hookInstalled = runCatching {
+            clazz.findMethod {
+                name == "addMiuiBottomView" && Modifier.isStatic(modifiers) &&
+                    parameterTypes.size >= 6 &&
+                    Context::class.java.isAssignableFrom(parameterTypes[0]) &&
+                    LayoutInflater::class.java.isAssignableFrom(parameterTypes[1]) &&
+                    ViewGroup::class.java.isAssignableFrom(parameterTypes[2]) &&
+                    ViewGroup::class.java.isAssignableFrom(parameterTypes[3]) &&
+                    View::class.java.isAssignableFrom(parameterTypes[4]) &&
+                    View::class.java.isAssignableFrom(parameterTypes[5])
+            }.hookAfter { param ->
+                val fullscreenArea = param.args.getOrNull(2) as? ViewGroup ?: return@hookAfter
+                val inputFrame = param.args.getOrNull(3) as? ViewGroup ?: return@hookAfter
+                val rootView = param.args.getOrNull(4) as? View ?: return@hookAfter
+                val bottomArea = param.args.getOrNull(5) as? View ?: return@hookAfter
+                registerMiuiBottomFrame(fullscreenArea, inputFrame, rootView, bottomArea)
+            }
+            true
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.i("Failed:Hook MIUI bottom inset compatibility")
+            Log.i(it)
+        }.getOrDefault(false)
+        if (!hookInstalled) return
+        clazz.declaredMethods
+            .filter { it.name == "onWindowShown" || it.name == "changeViewForMiuiBottom" }
+            .forEach { method ->
+                runCatching {
+                    method.isAccessible = true
+                    method.hookAfter { reconcileCurrentImeFrame(clazz) }
+                }.onFailure {
+                    Log.i("Failed:Hook MIUI bottom inset lifecycle method ${method.name}")
+                    Log.i(it)
+                }
+            }
+    }
+
+    private fun registerMiuiBottomFrame(
+        fullscreenArea: ViewGroup,
+        inputFrame: ViewGroup,
+        rootView: View,
+        bottomArea: View
+    ) {
+        miuiBottomFrameViews[inputFrame] = Triple(
+            WeakReference(fullscreenArea), WeakReference(rootView), WeakReference(bottomArea)
+        )
+        if (monitoredImeInputFrames.add(inputFrame)) {
+            inputFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                reconcileMiuiBottomFrame(inputFrame)
+            }
+        }
+        inputFrame.post { reconcileMiuiBottomFrame(inputFrame) }
+    }
+
+    private fun reconcileCurrentImeFrame(clazz: Class<*>) {
+        val currentInputFrame = runCatching {
+            clazz.getStaticObject("sBottomViewHelper")?.getObjectAs<ViewGroup>("mInputFrame")
+        }.getOrNull()
+        val inputFrames = currentInputFrame?.let(::listOf) ?: miuiBottomFrameViews.keys.toList()
+        inputFrames.forEach { inputFrame ->
+            inputFrame.post { reconcileMiuiBottomFrame(inputFrame) }
+            inputFrame.postDelayed({ reconcileMiuiBottomFrame(inputFrame) }, 100L)
+        }
+    }
+
+    private fun reconcileMiuiBottomFrame(inputFrame: ViewGroup) {
+        val frameViews = miuiBottomFrameViews[inputFrame] ?: return
+        val fullscreenArea = frameViews.first.get() ?: return
+        val rootView = frameViews.second.get() ?: return
+        val bottomArea = frameViews.third.get() ?: return
+        val contentView = (0 until inputFrame.childCount)
+            .firstNotNullOfOrNull { index -> inputFrame.getChildAt(index).takeIf { it.visibility == View.VISIBLE } }
+        val navigationInset = rootView.rootWindowInsets
+            ?.getInsets(WindowInsets.Type.navigationBars())?.bottom
+        if (navigationInset == null || navigationInset <= 0 ||
+            !isBottomAreaActive(rootView, inputFrame, bottomArea, navigationInset) || contentView == null
+        ) {
+            restoreMiuiBottomFrame(inputFrame, fullscreenArea)
+            return
+        }
+        val adjustedContent = adjustedImeContentViews[inputFrame]?.get()
+        if (adjustedContent != null && adjustedContent !== contentView) {
+            restoreMiuiBottomFrame(inputFrame, fullscreenArea)
+        }
+        val originalPadding = originalImeContentBottomPaddings[contentView]
+        val alreadyAdjusted = adjustedImeContentViews[inputFrame]?.get() === contentView &&
+            originalPadding == navigationInset && contentView.paddingBottom == 0
+        val fillsInputFrame = inputFrame.paddingBottom == 0 &&
+            contentView.top == inputFrame.paddingTop && contentView.bottom == inputFrame.height
+        if (!fillsInputFrame || (contentView.paddingBottom != navigationInset && !alreadyAdjusted)) {
+            if (adjustedImeContentViews[inputFrame]?.get() === contentView) {
+                restoreMiuiBottomFrame(inputFrame, fullscreenArea)
+            }
+            return
+        }
+        originalImeContentBottomPaddings.putIfAbsent(contentView, contentView.paddingBottom)
+        if (!alreadyAdjusted) {
+            contentView.setPadding(
+                contentView.paddingLeft,
+                contentView.paddingTop,
+                contentView.paddingRight,
+                contentView.paddingBottom - navigationInset
+            )
+        }
+        adjustedImeContentViews[inputFrame] = WeakReference(contentView)
+        if (!expandFullscreenArea(fullscreenArea, navigationInset)) {
+            restoreMiuiBottomFrame(inputFrame, fullscreenArea)
+        }
+    }
+
+    private fun expandFullscreenArea(fullscreenArea: ViewGroup, navigationInset: Int): Boolean {
+        val params = fullscreenArea.layoutParams ?: return false
+        val previous = originalFullscreenAreaHeights[fullscreenArea]
+        val currentHeight = params.height
+        val baseHeight = when {
+            previous == null -> currentHeight
+            currentHeight == previous[2] && navigationInset == previous[1] -> return true
+            currentHeight == previous[2] || currentHeight == previous[0] -> previous[0]
+            else -> currentHeight
+        }
+        val targetHeight = if (baseHeight >= 0) baseHeight + navigationInset
+            else fullscreenArea.measuredHeight + navigationInset
+        originalFullscreenAreaHeights[fullscreenArea] = intArrayOf(baseHeight, navigationInset, targetHeight)
+        if (currentHeight != targetHeight) {
+            params.height = targetHeight
+            fullscreenArea.layoutParams = params
+        }
+        return true
+    }
+
+    private fun restoreMiuiBottomFrame(inputFrame: ViewGroup, fullscreenArea: ViewGroup) {
+        adjustedImeContentViews.remove(inputFrame)?.get()?.let { view ->
+            val paddingBottom = originalImeContentBottomPaddings.remove(view)
+            if (paddingBottom != null && view.paddingBottom == 0) {
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, paddingBottom)
+            }
+        }
+        val height = originalFullscreenAreaHeights.remove(fullscreenArea) ?: return
+        val params = fullscreenArea.layoutParams ?: return
+        if (params.height == height[2]) {
+            params.height = height[0]
+            fullscreenArea.layoutParams = params
+        }
+    }
+
+    private fun isBottomAreaActive(
+        rootView: View,
+        inputFrame: View,
+        bottomArea: View,
+        navigationInset: Int
+    ): Boolean {
+        if (!bottomArea.isShown || bottomArea.height < navigationInset) return false
+        val rootLocation = IntArray(2)
+        val inputLocation = IntArray(2)
+        val bottomLocation = IntArray(2)
+        rootView.getLocationOnScreen(rootLocation)
+        inputFrame.getLocationOnScreen(inputLocation)
+        bottomArea.getLocationOnScreen(bottomLocation)
+        return bottomLocation[1] + bottomArea.height == rootLocation[1] + rootView.height &&
+            inputLocation[1] + inputFrame.height == bottomLocation[1]
     }
 
     private fun hookSupportImeList(clazz: Class<*>) {
@@ -258,26 +804,109 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }
     }
 
-    private fun hookActivationHeartbeat(sourcePackage: String) {
+    private fun hookActivationHeartbeat(sourcePackage: String, processName: String) {
         findMethod("android.app.Application") {
             name == "attach" && parameterTypes.sameAs(Context::class.java)
         }.hookAfter { param ->
             val context = param.args[0] as? Context ?: return@hookAfter
             rememberHostContext(context)
+            ModernActionSettings.bindHookContext(context)
+            ModernConfigReloadHooks.bindProcess(
+                context,
+                runCatching { modulePath }.getOrNull(),
+                processName
+            )
+            if (processName.endsWith(":hld")) {
+                WeTypeClipboardHistoryHostBridge.install(context, context.classLoader)
+                HostRuntimeDefaultsHostBridge.install(context)
+            }
+            if (com.kevcore.wetyper.NetworkAccessGuard.isAppNetworkBlocked(context)) {
+                com.kevcore.wetyper.ActivationService.clearActivation(context)
+                com.kevcore.wetyper.ActivationService.syncActivationToHookConfig(context, false)
+                runCatching {
+                    context.sendBroadcast(
+                        android.content.Intent("com.kevcore.wetyper.action.RESTART_IME")
+                            .setPackage(WETYPE_PACKAGE)
+                            .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND)
+                    )
+                }
+                Log.i("Success: Revoke activation because network permission/app-op is disabled")
+                return@hookAfter
+            }
+            if (!com.kevcore.wetyper.ActivationService.hasValidatedNetwork(context) &&
+                com.kevcore.wetyper.ActivationService.isLongOfflineExpired(context)
+            ) {
+                Log.i("Diagnostic: Preserve activation while offline/backend verification is unavailable")
+            }
             WeTypeSettings.configureHostOriginalDefaults(context)
-            WeTypeSettings.ensureHostSnapshot(context)
+            if (ModernActionSettings.isModuleActivated()) {
+                WeTypeSettings.ensureHostSnapshot(context)
+            }
+            installActivatedWeTypeFeatureHooks(sourcePackage, processName, "application-attach")
             notifyActivationHeartbeat(context, sourcePackage)
         }
+
+        fun updateImeActionKeyColors(param: com.xposed.wetypehook.xposed.HookParam) {
+            val service = param.thisObject as? InputMethodService ?: return
+            if (service.packageName != sourcePackage) return
+            val editorInfo = param.args.firstOrNull { it is EditorInfo } as? EditorInfo
+            val changed = ImeActionKeyColorRuntime.update(editorInfo)
+            if (changed || editorInfo != null) {
+                WeTypeResourceHooks.refreshImeActionKeyColors(service.window?.window?.decorView)
+            }
+        }
+
+        findMethod("android.inputmethodservice.InputMethodService") {
+            name == "onStartInput" && parameterTypes.size == 2
+        }.hookAfter { param -> updateImeActionKeyColors(param) }
 
         findMethod("android.inputmethodservice.InputMethodService") {
             name == "onStartInputView" && parameterTypes.size == 2
         }.hookAfter { param ->
+            updateImeActionKeyColors(param)
             val service = param.thisObject as? InputMethodService ?: return@hookAfter
             if (service.packageName != sourcePackage) return@hookAfter
             rememberHostContext(service)
-            WeTypeSettings.configureHostOriginalDefaults(service)
-            WeTypeSettings.ensureHostSnapshot(service)
+            ModernActionSettings.bindHookContext(service)
+            ModernConfigReloadHooks.bindProcess(
+                service,
+                runCatching { modulePath }.getOrNull(),
+                processName
+            )
+            ModernSwipeHooks.bindImeService(service)
+            ModernConfigReloadHooks.bindImeService(service)
+            ModernConfigReloadHooks.markImeReady("onStartInputView")
+            ModernActivationRevalidator.bind(service)
+            if (ModernActionSettings.isModuleActivated()) {
+                installActivatedWeTypeFeatureHooks(sourcePackage, processName, "onStartInputView")
+                WeTypeSettings.configureHostOriginalDefaults(service)
+                WeTypeSettings.ensureHostSnapshot(service)
+                installDeferredCandidateHooks()
+            }
             notifyActivationHeartbeat(service, sourcePackage)
+        }
+    }
+
+    private fun installDeferredCandidateHooks() {
+        val candidateSelfViewReady = loadClassOrNull(
+            "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d"
+        ) != null
+        if (!candidateSelfViewReady) {
+            Log.i("Deferred: candidate classes are not ready; retry on next input view")
+            return
+        }
+
+        val token = "$WETYPE_PACKAGE:deferredCandidateHooks"
+        if (!installedHookTokens.add(token)) return
+        runCatching {
+            hookWeTypeCandidateSpecialTextColor()
+            hookWeTypeCandidateBackgroundAlpha()
+            hookWeTypeCandidateBackgroundCorner()
+            Log.i("Success: Install deferred candidate hooks after input view ready")
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.i("Failed: Install deferred candidate hooks")
+            Log.i(it)
         }
     }
 
@@ -346,6 +975,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
     private fun hookWeTypeSelfDrawKeyColors() {
         WeTypeResourceHooks.hookSelfDrawKeyColors()
+        WeTypeResourceHooks.hookT9SymbolRailBorder()
     }
 
     private fun hookWeTypeKeyboardKeyCorner() {
@@ -376,15 +1006,15 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         WeTypeResourceHooks.hookCandidatePinyinLeftMargin()
     }
 
-    private fun hookWeTypeSettingKeyboardOpaqueBackground() {
-        WeTypeResourceHooks.hookSettingKeyboardOpaqueBackground()
-    }
-
     private fun hookWeTypeWindowCorner() {
-        WeTypeWindowHooks.hookWindowCorner()
+        WeTypeAppearanceHooks.hookWindowCorner()
     }
 
     private fun hookWeTypeDisableHotUpdate() {
+        if (!WeTypeSettings.isDisableHotUpdateXposed()) {
+            Log.i("Skip: WeType hot update blocking disabled by settings")
+            return
+        }
         WeTypeUpdateHooks.hookDisableHotUpdate()
     }
 
@@ -392,105 +1022,1261 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         WeTypeUpdateHooks.hookOfflineVoiceDownloadGate()
     }
 
+    private fun hookWeTypeLocalSignatureCompatibility() {
+        runCatching {
+            val preferredClassLoader = loadClassOrNull(
+                "com.tencent.wetype.plugin.hld.rescenter.offlineVoice.b"
+            )?.classLoader ?: HookEnvironment.resolveClassLoader(null)
+            val candidates = linkedSetOf<java.lang.reflect.Method>()
+
+            fun collect(clazz: Class<*>) {
+                clazz.declaredMethods.filterTo(candidates) { method ->
+                    method.parameterTypes.size == 2 &&
+                        method.parameterTypes.all { type ->
+                            type.isArray && type.componentType == Signature::class.java
+                        } &&
+                        method.returnType == Boolean::class.javaPrimitiveType
+                }
+            }
+
+            loadClassOrNull(
+                "com.tencent.wetype.plugin.hld.utils.r1",
+                preferredClassLoader
+            )?.let(::collect)
+
+            if (candidates.isEmpty()) {
+                val apkPath = hostApkPath
+                    ?: error("Host APK path unavailable for signature comparator scan")
+                val dex = DexFile(apkPath)
+                try {
+                    val entries = dex.entries()
+                    while (entries.hasMoreElements()) {
+                        val className = entries.nextElement()
+                        if (!className.startsWith("com.tencent.wetype.plugin.hld.utils.")) continue
+                        loadClassOrNull(className, preferredClassLoader)?.let(::collect)
+                    }
+                } finally {
+                    runCatching { dex.close() }
+                }
+            }
+
+            val target = candidates.singleOrNull()
+            if (target == null) {
+                Log.i(
+                    "Diagnostic: Skip local WeType signature compatibility comparator candidates=" +
+                        candidates.size + " methods=" + candidates.joinToString { method ->
+                            "${method.declaringClass.name}.${method.name}"
+                        }
+                )
+                return@runCatching
+            }
+            val token = classHookToken("localSignatureComparator:${target.name}", target.declaringClass)
+            if (!installedHookTokens.add(token)) return@runCatching
+            target.hookReturnConstant(true)
+            Log.i(
+                "Success: Hook local WeType signature compatibility comparator " +
+                    "method=${target.declaringClass.name}.${target.name}"
+            )
+        }.onFailure {
+            Log.i("Failed: Hook local WeType signature compatibility comparator")
+            Log.i(it)
+        }
+    }
+
+    private fun hookWeTypeMigrationDiagnostics() {
+        runCatching {
+            val clazz = loadClassOrNull("com.tencent.wetype.plugin.hld.engine.b")
+                ?: error("Migration engine bridge class not found")
+            val candidates = clazz.declaredMethods.filter { method ->
+                method.parameterTypes.contentEquals(
+                    arrayOf(String::class.java, String::class.java)
+                ) && method.returnType == Boolean::class.javaPrimitiveType
+            }
+            if (candidates.size != 2) {
+                Log.i(
+                    "Diagnostic: Skip migration engine result hooks candidates=" +
+                        candidates.joinToString { it.name }
+                )
+                return@runCatching
+            }
+            candidates.forEach { method ->
+                val token = classHookToken("migrationEngine:${method.name}", clazz)
+                if (!installedHookTokens.add(token)) return@forEach
+                method.hookAfter { param ->
+                    val path = param.args.getOrNull(0) as? String
+                    val file = path?.let(::File)
+                    Log.i(
+                        "Diagnostic: Migration engine result method=${method.name} " +
+                            "success=${param.result == true} " +
+                            "fileExists=${file?.exists() == true} " +
+                            "fileSize=${file?.takeIf(File::exists)?.length() ?: -1L}"
+                    )
+                }
+            }
+            Log.i(
+                "Success: Hook migration engine import/export diagnostics methods=" +
+                    candidates.joinToString { it.name }
+            )
+        }.onFailure {
+            Log.i("Failed: Hook migration engine import/export diagnostics")
+            Log.i(it)
+        }
+    }
+
     private fun hookWeTypeWindowBlur() {
-        WeTypeWindowHooks.hookWindowBlur()
-        WeTypeWindowHooks.hookFloatKeyboardBlur()
+        WeTypeAppearanceHooks.hookWindowBlur()
+        WeTypeAppearanceHooks.hookFloatKeyboardBlur()
     }
 
     private fun hookWeTypeIntentEntry() {
         Log.i("Skip: embedded WeType settings intent entry is disabled in WeTyper")
     }
 
-    private fun hookWeTypeAboutLogoEntry() {
-        val token = "$WETYPE_ABOUT_ACTIVITY:logoEntry"
+    private fun hookWeTypeHomeModuleSettingsEntry() {
+        val token = "$WETYPE_MAIN_SETTING_ACTIVITY:homeModuleEntry"
         if (!installedHookTokens.add(token)) return
         runCatching {
-            runCatching {
-                findMethod(WETYPE_ABOUT_ACTIVITY) {
-                    name == "onCreate" && parameterTypes.sameAs(Bundle::class.java)
-                }.hookAfter { param ->
-                    val activity = param.thisObject as? Activity ?: return@hookAfter
-                    bindWeTypeAboutLogoClickWhenReady(activity)
-                }
+            val activityClass = loadClassOrNull(WETYPE_MAIN_SETTING_ACTIVITY)
+                ?: throw ClassNotFoundException(WETYPE_MAIN_SETTING_ACTIVITY)
+            activityClass.findMethodInHierarchy {
+                name == "onCreate" && parameterTypes.sameAs(Bundle::class.java)
+            }.hookAfter { param ->
+                val activity = param.thisObject as? Activity ?: return@hookAfter
+                scheduleAttachWeTypeHomeModuleEntry(activity)
             }
-            findMethod(WETYPE_ABOUT_ACTIVITY) {
+            activityClass.findMethodInHierarchy {
                 name == "onResume" && parameterTypes.isEmpty()
             }.hookAfter { param ->
                 val activity = param.thisObject as? Activity ?: return@hookAfter
-                bindWeTypeAboutLogoClickWhenReady(activity)
+                scheduleAttachWeTypeHomeModuleEntry(activity)
             }
-            Log.i("Success: Hook WeType about logo entry")
+            activityClass.findMethodInHierarchy {
+                name == "onActivityResult" && parameterTypes.sameAs(
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Intent::class.java
+                )
+            }.hookAfter { param ->
+                val activity = param.thisObject as? Activity ?: return@hookAfter
+                if (activity.javaClass.name != WETYPE_MAIN_SETTING_ACTIVITY) return@hookAfter
+                WeTypeEmbeddedSettings.dispatchActivityResult(
+                    activity,
+                    param.args[0] as Int,
+                    param.args[1] as Int,
+                    param.args[2] as? Intent
+                )
+            }
+            loadClassOrNull(WETYPE_REACT_ROOT_VIEW)?.let { rootClass ->
+                val hookedReactJsEvent = rootClass.declaredMethods
+                    .firstOrNull { method ->
+                        method.name == "A" && method.parameterTypes.size == 1
+                    }
+                    ?.apply {
+                        isAccessible = true
+                        hookAfter { param ->
+                            val rootView = param.thisObject as? View ?: return@hookAfter
+                            val offsetDp = extractWeTypeHomeScrollOffsetDpFromEvent(param.args.firstOrNull())
+                                ?: return@hookAfter
+                            scheduleSyncWeTypeHomeModuleEntryFromReactRoot(rootView, offsetDp)
+                        }
+                    } != null
+                if (hookedReactJsEvent) {
+                    Log.i("Success: Hook WeType home RN scroll event callback")
+                } else {
+                    Log.i("Diagnostic: WeType home RN scroll event callback not found")
+                }
+
+                val hookedOffsetCallback = rootClass.declaredMethods
+                    .firstOrNull { method ->
+                        method.name == "B" &&
+                            method.parameterTypes.sameAs(Int::class.javaPrimitiveType!!)
+                    }
+                    ?.apply {
+                        isAccessible = true
+                        hookAfter { param ->
+                            val rootView = param.thisObject as? View ?: return@hookAfter
+                            val offsetDp = (param.args.firstOrNull() as? Number)?.toInt()
+                            scheduleSyncWeTypeHomeModuleEntryFromReactRoot(rootView, offsetDp)
+                        }
+                    } != null
+                if (hookedOffsetCallback) {
+                    Log.i("Success: Hook WeType home RN scroll offset callback")
+                } else {
+                    Log.i("Diagnostic: WeType home RN scroll offset callback not found")
+                }
+            } ?: Log.i("Diagnostic: WeType home RN root view class not found")
+            hookWeTypeHomeReactScrollView()
+            Log.i("Success: Hook WeType home module settings entry")
         }.onFailure {
             installedHookTokens.remove(token)
-            Log.e("Failed: Hook WeType about logo entry")
+            Log.e("Failed: Hook WeType home module settings entry")
             Log.i(it)
         }
     }
 
-    private fun bindWeTypeAboutLogoClickWhenReady(activity: Activity) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        activity.window?.decorView?.post {
-            if (!activity.isFinishing && !activity.isDestroyed) {
-                hookWeTypeAboutLogoClick(activity)
+    private fun hookWeTypeHomeReactScrollView() {
+        runCatching {
+            val scrollClass = loadClassOrNull(WETYPE_REACT_SCROLL_VIEW)
+                ?: run {
+                    Log.i("Diagnostic: WeType home ReactScrollView class not found")
+                    return
+                }
+            val token = classHookToken("homeModuleEntry:onScrollChanged", scrollClass)
+            if (!installedHookTokens.add(token)) return
+            scrollClass.findMethodInHierarchy {
+                name == "onScrollChanged" && parameterTypes.sameAs(
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!
+                )
+            }.hookAfter { param ->
+                val scrollView = param.thisObject as? View ?: return@hookAfter
+                val scrollYPx = (param.args.getOrNull(1) as? Number)?.toInt() ?: return@hookAfter
+                scheduleSyncWeTypeHomeModuleEntryFromReactScrollView(scrollView, scrollYPx)
             }
+            Log.i("Success: Hook WeType home ReactScrollView onScrollChanged")
+        }.onFailure {
+            Log.i("Failed: Hook WeType home ReactScrollView onScrollChanged")
+            Log.i(it)
         }
     }
 
-    private fun hookWeTypeAboutLogoClick(activity: Activity) {
-        runCatching {
-            if (activity.isFinishing || activity.isDestroyed) return
-            val decorView = activity.window?.decorView ?: return
-            val logoView = findFirstViewByClassName(decorView, "com.tencent.wetype.plugin.hld.view.ImeRadiusImageView") ?: return
-            if (logoView.getTag(WETYPE_ABOUT_LOGO_TAG_KEY) == true) return
-
-            logoView.isClickable = true
-            logoView.setTag(WETYPE_ABOUT_LOGO_TAG_KEY, true)
-            logoView.setOnClickListener { view ->
-                val now = android.os.SystemClock.uptimeMillis()
-                val lastClick = view.getTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY) as? Long ?: 0L
-                view.setTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY, now)
-                if (now - lastClick > WETYPE_ABOUT_LOGO_DOUBLE_CLICK_MS) return@setOnClickListener
-                view.setTag(WETYPE_ABOUT_LOGO_LAST_CLICK_TAG_KEY, 0L)
-                runCatching {
-                    WeTypeHostLauncher.tryShow(activity)
+    private fun scheduleAttachWeTypeHomeModuleEntry(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        homeModuleActivityReference = WeakReference(activity)
+        val decorView = activity.window?.decorView ?: return
+        longArrayOf(0L, 80L, 180L, 360L, 720L, 1_200L, 2_400L, 4_800L).forEach { delayMs ->
+            decorView.postDelayed({
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    syncWeTypeHomeModuleEntry(activity)
                 }
+            }, delayMs)
+        }
+    }
+
+    private fun findActivityFromContext(context: Context?): Activity? {
+        var current = context
+        var depth = 0
+        while (current != null && depth < 8) {
+            if (current is Activity) return current
+            current = (current as? ContextWrapper)?.baseContext
+            depth++
+        }
+        return null
+    }
+
+    private fun scheduleSyncWeTypeHomeModuleEntryFromReactRoot(rootView: View, offsetDp: Int?) {
+        rootView.postOnAnimation {
+            val activity = findActivityFromContext(rootView.context)
+                ?: homeModuleActivityReference?.get()
+                ?: return@postOnAnimation
+            if (activity.javaClass.name != WETYPE_MAIN_SETTING_ACTIVITY ||
+                activity.isFinishing ||
+                activity.isDestroyed
+            ) {
+                return@postOnAnimation
+            }
+            val resolvedOffsetDp = offsetDp
+                ?: readWeTypeHomeCurrentOffsetDpFromRoot(rootView)
+                ?: 0
+            synchronized(homeModuleScrollOffsetDpByActivity) {
+                homeModuleScrollOffsetDpByActivity[activity] = resolvedOffsetDp.coerceAtLeast(0)
+            }
+            syncWeTypeHomeModuleEntry(activity, logDiagnostic = false)
+        }
+    }
+
+    private fun scheduleSyncWeTypeHomeModuleEntryFromReactScrollView(scrollView: View, scrollYPx: Int) {
+        scrollView.postOnAnimation {
+            val activity = findActivityFromContext(scrollView.context)
+                ?: homeModuleActivityReference?.get()
+                ?: return@postOnAnimation
+            if (activity.javaClass.name != WETYPE_MAIN_SETTING_ACTIVITY ||
+                activity.isFinishing ||
+                activity.isDestroyed
+            ) {
+                return@postOnAnimation
+            }
+            val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return@postOnAnimation
+            if (!isViewDescendantOf(scrollView, content)) return@postOnAnimation
+            findWeTypeReactRootView(content)?.let { rootView ->
+                if (!isViewDescendantOf(scrollView, rootView)) return@postOnAnimation
+            }
+            val clampedScroll = scrollYPx.coerceAtLeast(0)
+            synchronized(homeModuleScrollOffsetPxByActivity) {
+                homeModuleScrollOffsetPxByActivity[activity] = clampedScroll
+            }
+            val now = SystemClock.uptimeMillis()
+            if (now - lastHomeModuleScrollDiagnosticUptimeMs > 1_500L) {
+                lastHomeModuleScrollDiagnosticUptimeMs = now
+                Log.i(
+                    "Diagnostic: WeType home ReactScrollView scrollY=$clampedScroll " +
+                        "view=${describeHomeView(scrollView)}"
+                )
+            }
+            syncWeTypeHomeModuleEntry(activity, logDiagnostic = false)
+        }
+    }
+
+    private fun extractWeTypeHomeScrollOffsetDpFromEvent(event: Any?): Int? {
+        if (event == null) return null
+        val eventName = runCatching {
+            event.javaClass.methods
+                .firstOrNull { it.name == "getEventName" && it.parameterTypes.isEmpty() }
+                ?.invoke(event) as? String
+        }.getOrNull()
+        if (eventName != "RNOnScrollEvent") return null
+
+        val params = runCatching {
+            event.javaClass.methods
+                .firstOrNull { it.name == "getParams" && it.parameterTypes.isEmpty() }
+                ?.invoke(event)
+        }.getOrNull()
+        val data = readReadableMapChild(params, "data")
+        val contentOffset = readReadableMapChild(data, "contentOffset")
+        return readReadableMapNumber(contentOffset, "y")?.toInt()
+    }
+
+    private fun readReadableMapChild(map: Any?, key: String): Any? {
+        if (map == null) return null
+        return runCatching {
+            map.javaClass.methods
+                .firstOrNull { it.name == "getMap" && it.parameterTypes.sameAs(String::class.java) }
+                ?.invoke(map, key)
+        }.getOrNull()
+    }
+
+    private fun readReadableMapNumber(map: Any?, key: String): Double? {
+        if (map == null) return null
+        runCatching {
+            map.javaClass.methods
+                .firstOrNull { it.name == "getDouble" && it.parameterTypes.sameAs(String::class.java) }
+                ?.invoke(map, key)
+        }.getOrNull()?.let { value ->
+            (value as? Number)?.toDouble()?.let { return it }
+        }
+        return runCatching {
+            map.javaClass.methods
+                .firstOrNull { it.name == "getInt" && it.parameterTypes.sameAs(String::class.java) }
+                ?.invoke(map, key)
+        }.getOrNull()?.let { value ->
+            (value as? Number)?.toDouble()
+        }
+    }
+
+    private fun syncWeTypeHomeModuleEntry(activity: Activity, logDiagnostic: Boolean = true) {
+        runCatching {
+            val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
+            if (content.width <= 0 || content.height <= 0) {
+                content.post { syncWeTypeHomeModuleEntry(activity) }
+                return
+            }
+            var existingEntry = findHomeModuleEntryView(content)
+            if (existingEntry != null && existingEntry.getTag(WETYPE_HOME_MODULE_ENTRY_STYLE_TAG_KEY) != WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION) {
+                removeHomeModuleEntryTracker(existingEntry)
+                (existingEntry.parent as? ViewGroup)?.removeView(existingEntry)
+                Log.i("Diagnostic: Removed stale WeType home module entry style=${existingEntry.getTag(WETYPE_HOME_MODULE_ENTRY_STYLE_TAG_KEY)}")
+                existingEntry = null
+            }
+            val entry = existingEntry ?: createWeTypeHomeModuleEntry(activity)
+            val currentParent = entry.parent as? ViewGroup
+            if (currentParent == null) {
+                content.addView(entry, baseHomeModuleOverlayLayoutParams(activity))
+            } else if (currentParent === content && entry.layoutParams !is FrameLayout.LayoutParams) {
+                entry.layoutParams = baseHomeModuleOverlayLayoutParams(activity)
+            }
+            installHomeModuleEntryTracker(activity, content, entry)
+            val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker
+            updateHomeModuleEntryOverlayPosition(activity, content, entry)
+            if (entry.parent === content) {
+                entry.bringToFront()
+            }
+            entry.requestLayout()
+            entry.invalidate()
+            val entryParent = entry.parent as? ViewGroup
+            if (logDiagnostic) {
+                Log.i(
+                    "Diagnostic: WeType home self-drawn module entry attached " +
+                        "content=${describeHomeView(content)} mode=fixed-overlay/react-scroll " +
+                        "entryParent=${describeHomeView(entryParent)} " +
+                        "contentSize=${content.width}x${content.height} " +
+                        "frame=(${tracker?.lastLeftPx},${tracker?.lastTopPx},${tracker?.lastWidthPx}x${tracker?.lastHeightPx}) " +
+                        "rightSource=${tracker?.lastRightEdgeSource} right=${tracker?.lastRightEdgePx} " +
+                        "offsetPx=${tracker?.lastOffsetPx} collapse=${tracker?.lastCollapseProgress} " +
+                        "entry=${describeHomeView(entry)} " +
+                        "params=${describeLayoutParams(entry.layoutParams)} rect=${describeGlobalVisibleRect(entry)}"
+                )
             }
         }.onFailure {
-            Log.e("Failed:Attach WeType about logo click hook")
+            Log.e("Failed: Sync WeType home self-drawn settings entry")
             Log.i(it)
         }
     }
 
-    private fun findFirstViewByClassName(view: View?, className: String): View? {
+    private fun baseHomeModuleOverlayLayoutParams(activity: Activity): FrameLayout.LayoutParams {
+        val width = dp(activity, 164f)
+        val height = dp(activity, 52f)
+        return FrameLayout.LayoutParams(width, height).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+    }
+
+    private fun installHomeModuleEntryTracker(activity: Activity, root: FrameLayout, entry: View) {
+        val existing = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker
+        if (existing?.root === root) return
+        existing?.root?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(existing.listener)
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (activity.isFinishing || activity.isDestroyed || !isViewDescendantOf(entry, root)) {
+                removeHomeModuleEntryTracker(entry)
+                return@OnPreDrawListener true
+            }
+            updateHomeModuleEntryOverlayPosition(activity, root, entry)
+            true
+        }
+        entry.setTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY, HomeModuleEntryTracker(root, listener))
+        root.viewTreeObserver.addOnPreDrawListener(listener)
+        entry.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                removeHomeModuleEntryTracker(v)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
+    }
+
+    private fun removeHomeModuleEntryTracker(entry: View) {
+        val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker ?: return
+        tracker.root.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(tracker.listener)
+        entry.setTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY, null)
+    }
+
+    private fun updateHomeModuleEntryOverlayPosition(activity: Activity, content: FrameLayout, entry: View) {
+        val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker ?: return
+        val entryParent = entry.parent as? ViewGroup
+        if (entryParent != null && entryParent !== content) {
+            entryParent.removeView(entry)
+            content.addView(entry, baseHomeModuleOverlayLayoutParams(activity))
+        }
+
+        val params = (entry.layoutParams as? FrameLayout.LayoutParams) ?: baseHomeModuleOverlayLayoutParams(activity)
+        val offsetPx = resolveWeTypeHomeCurrentOffsetPx(activity)
+        val collapseProgress = (offsetPx / dp(activity, 96f).toFloat()).coerceIn(0f, 1f)
+        val (width, height) = applyHomeModuleEntryFixedPresentation(
+            activity,
+            entry,
+            null,
+            collapseProgress
+        )
+        val targetTop = lerpInt(dp(activity, 74f), dp(activity, 22f), collapseProgress)
+        val targetRight = resolveWeTypeHomeFallbackContentRight(activity, content)
+        val rightEdgeSource = "center-column-fixed"
+        val minLeft = dp(activity, 12f)
+        val maxLeft = (content.width - width - dp(activity, 12f)).coerceAtLeast(minLeft)
+        val left = (targetRight - width).coerceIn(minLeft, maxLeft)
+        val minTop = dp(activity, 16f)
+        val maxTop = (content.height - height - dp(activity, 8f)).coerceAtLeast(minTop)
+        val top = targetTop.coerceIn(minTop, maxTop)
+        tracker.lastRightEdgePx = targetRight
+        tracker.lastLeftPx = left
+        tracker.lastTopPx = top
+        tracker.lastWidthPx = width
+        tracker.lastHeightPx = height
+        tracker.lastOffsetPx = offsetPx
+        tracker.lastCollapseProgress = collapseProgress
+        tracker.lastRightEdgeSource = rightEdgeSource
+        tracker.hasLastFrame = true
+        val layoutChanged = params.width != width ||
+            params.height != height ||
+            params.gravity != (Gravity.TOP or Gravity.START) ||
+            params.leftMargin != left ||
+            params.topMargin != top ||
+            params.rightMargin != 0 ||
+            params.bottomMargin != 0
+        params.width = width
+        params.height = height
+        params.gravity = Gravity.TOP or Gravity.START
+        params.leftMargin = left
+        params.topMargin = top
+        params.rightMargin = 0
+        params.bottomMargin = 0
+        if (layoutChanged || entry.layoutParams !== params) entry.layoutParams = params
+        // Keep FrameLayout margins as the source of truth. setX/setY rewrites the
+        // rendered position and pins the entry to the root's top-left corner.
+        entry.translationX = 0f
+        entry.translationY = 0f
+        entry.scaleX = 1f
+        entry.scaleY = 1f
+        entry.alpha = lerpFloat(0.96f, 0.88f, collapseProgress)
+        entry.visibility = View.VISIBLE
+    }
+
+    private fun refreshHomeModuleEntryAnchors(
+        content: FrameLayout,
+        tracker: HomeModuleEntryTracker,
+        force: Boolean = false
+    ) {
+        val now = SystemClock.uptimeMillis()
+        if (!force && now - tracker.lastAnchorScanUptimeMs < WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS) return
+        tracker.lastAnchorScanUptimeMs = now
+
+        val title = findWeTypeHomeBrandTitleView(content)
+        val header = (
+            findWeTypeHomeHeaderAnchor(content, title)
+                ?: findWeTypeHomeHeaderNearFeatureCard(content, null)
+            )?.takeIf { isWeTypeHomeTopHeaderAnchor(content, it) }
+
+        if (title != null) tracker.titleViewReference = WeakReference(title)
+        if (header != null) tracker.headerAnchorReference = WeakReference(header)
+    }
+
+    private fun isHomeModuleEntryAnchorAttached(content: ViewGroup, anchor: View?): Boolean {
+        return anchor != null && anchor.isAttachedToWindow && isViewDescendantOf(anchor, content)
+    }
+
+    private fun findWeTypeHomeHeaderAnchor(
+        root: ViewGroup,
+        knownTitle: TextView? = null
+    ): View? {
+        val title = knownTitle ?: findWeTypeHomeBrandTitleView(root)
+        if (title != null) {
+            return findCompactHomeHeaderAncestor(title, root) ?: title
+        }
+        return findCompactHomeHeaderGroup(root, root)
+    }
+
+    private fun isWeTypeHomeTopHeaderAnchor(root: ViewGroup, anchor: View): Boolean {
+        if (isHomeModuleEntryTagged(anchor) || !anchor.isShown || anchor.width <= 0 || anchor.height <= 0) return false
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!anchor.getGlobalVisibleRect(rect) || !root.getGlobalVisibleRect(rootRect)) return false
+        val relativeTop = rect.top - rootRect.top
+        val relativeBottom = rect.bottom - rootRect.top
+        if (relativeBottom < -dp(root.context, 16f)) return false
+        if (relativeTop > dp(root.context, 220f)) return false
+        return true
+    }
+
+    private fun findWeTypeHomeHeaderNearFeatureCard(root: ViewGroup, entry: View?): View? {
+        val feature = findWeTypeHomeFeatureCard(root, entry) ?: return null
+        val featureRect = Rect()
+        val rootRect = Rect()
+        if (!feature.getGlobalVisibleRect(featureRect) || !root.getGlobalVisibleRect(rootRect)) return null
+
+        var best: View? = null
+        var bestScore = Int.MIN_VALUE
+        fun visit(view: View, depth: Int) {
+            if (depth > 18 || view === feature || view === entry || isHomeModuleEntryTagged(view)) return
+            val score = scoreWeTypeHomeHeaderNearFeatureCandidate(view, root, rootRect, featureRect)
+            if (score > bestScore) {
+                best = view
+                bestScore = score
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    visit(view.getChildAt(index), depth + 1)
+                }
+            }
+        }
+        visit(root, 0)
+        return best?.takeIf { bestScore >= 24 }
+    }
+
+    private fun scoreWeTypeHomeHeaderNearFeatureCandidate(
+        view: View,
+        root: ViewGroup,
+        rootRect: Rect,
+        featureRect: Rect
+    ): Int {
+        if (view === root || view.width <= 0 || view.height <= 0 || !view.isShown) return Int.MIN_VALUE
+        val rect = Rect()
+        if (!view.getGlobalVisibleRect(rect)) return Int.MIN_VALUE
+        val relativeTop = rect.top - rootRect.top
+        val relativeLeft = rect.left - rootRect.left
+        val featureTop = featureRect.top - rootRect.top
+        if (relativeTop < 0 || relativeTop >= featureTop) return Int.MIN_VALUE
+        if (featureTop - relativeTop > dp(root.context, 176f)) return Int.MIN_VALUE
+        if (relativeLeft < 0 || relativeLeft > root.width * 0.64f) return Int.MIN_VALUE
+        if (view.width > root.width * 0.72f) return Int.MIN_VALUE
+        if (view.height !in dp(root.context, 28f)..dp(root.context, 136f)) return Int.MIN_VALUE
+
+        val texts = collectViewText(view, 6).joinToString(" ")
+        var score = 0
+        if (texts.contains("微信输入法")) score += 72
+        if (texts.contains("简洁") || texts.contains("好用") || texts.contains("打字快")) score += 16
+        if (view is TextView) score += 8
+        if (view is ViewGroup && view.childCount in 1..8) score += 10
+        if (relativeTop in dp(root.context, 36f)..dp(root.context, 132f)) score += 10
+        score += (32 - kotlin.math.abs((featureTop - relativeTop) - dp(root.context, 86f)) / dp(root.context, 8f))
+            .coerceAtLeast(0)
+        if (view.width in dp(root.context, 96f)..dp(root.context, 520f)) score += 8
+        if (view.height in dp(root.context, 42f)..dp(root.context, 112f)) score += 8
+        if (view.javaClass.name.contains("React")) score += 4
+        if (view.background != null) score -= 4
+        if (score == 0) return Int.MIN_VALUE
+        return score
+    }
+
+    private fun findCompactHomeHeaderAncestor(title: TextView, root: ViewGroup): View? {
+        var current = title.parent as? View
+        var best: View? = null
+        var bestScore = Int.MIN_VALUE
+        var depth = 0
+        while (current != null && current !== root && depth < 8) {
+            val score = scoreCompactHomeHeaderCandidate(current, root, requireTextSignal = true)
+            if (score > bestScore) {
+                best = current
+                bestScore = score
+            }
+            current = current.parent as? View
+            depth++
+        }
+        return best?.takeIf { bestScore >= 28 }
+    }
+
+    private fun findCompactHomeHeaderGroup(searchRoot: ViewGroup, root: ViewGroup): View? {
+        var best: View? = null
+        var bestScore = Int.MIN_VALUE
+        fun visit(view: View, depth: Int) {
+            if (depth > 10 || isHomeModuleEntryTagged(view)) return
+            val score = scoreCompactHomeHeaderCandidate(view, root, requireTextSignal = true)
+            if (score > bestScore) {
+                best = view
+                bestScore = score
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    visit(view.getChildAt(index), depth + 1)
+                }
+            }
+        }
+        visit(searchRoot, 0)
+        return best?.takeIf { bestScore >= 30 }
+    }
+
+    private fun scoreCompactHomeHeaderCandidate(view: View, root: ViewGroup, requireTextSignal: Boolean): Int {
+        if (view === root || view.width <= 0 || view.height <= 0 || !view.isShown) return Int.MIN_VALUE
+        if (view !is ViewGroup && requireTextSignal) return Int.MIN_VALUE
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!view.getGlobalVisibleRect(rect) || !root.getGlobalVisibleRect(rootRect)) return Int.MIN_VALUE
+        val relativeTop = rect.top - rootRect.top
+        val relativeLeft = rect.left - rootRect.left
+        if (relativeTop < 0 || relativeTop > dp(root.context, 180f)) return Int.MIN_VALUE
+        if (relativeLeft < 0 || relativeLeft > root.width * 0.62f) return Int.MIN_VALUE
+        if (view.width >= root.width * 0.72f) return Int.MIN_VALUE
+        val minHeight = dp(root.context, 34f)
+        val maxHeight = dp(root.context, 132f)
+        if (view.height < minHeight || view.height > maxHeight) return Int.MIN_VALUE
+        val texts = collectViewText(view, 4).joinToString(" ")
+        val hasBrandText = texts.contains("微信输入法")
+        val hasSubtitleText = texts.contains("简洁") || texts.contains("好用") || texts.contains("打字快")
+        if (!hasBrandText) return Int.MIN_VALUE
+        var score = 0
+        if (hasBrandText) score += 52
+        if (hasSubtitleText) score += 18
+        if (view is ViewGroup && view.childCount in 2..8) score += 12
+        if (relativeLeft <= dp(root.context, 96f)) score += 10
+        if (relativeTop in dp(root.context, 36f)..dp(root.context, 132f)) score += 10
+        if (view.width in dp(root.context, 160f)..dp(root.context, 460f)) score += 10
+        if (view.height in dp(root.context, 46f)..dp(root.context, 98f)) score += 8
+        if (view.javaClass.name.contains("React")) score += 3
+        return score
+    }
+
+    private fun findWeTypeHomeTitleView(root: ViewGroup): TextView? = findWeTypeHomeBrandTitleView(root)
+
+    private fun findWeTypeHomeBrandTitleView(root: ViewGroup): TextView? {
+        var best: TextView? = null
+        var bestScore = Int.MIN_VALUE
+        fun visit(view: View, depth: Int) {
+            if (depth > 20 || isHomeModuleEntryTagged(view)) return
+            if (view is TextView) {
+                val score = scoreWeTypeHomeTitleCandidate(view, root)
+                if (score > bestScore) {
+                    best = view
+                    bestScore = score
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    visit(view.getChildAt(index), depth + 1)
+                }
+            }
+        }
+        visit(root, 0)
+        return best?.takeIf { bestScore >= 24 }
+    }
+
+    private fun scoreWeTypeHomeTitleCandidate(view: TextView, root: ViewGroup): Int {
+        if (view.width <= 0 || view.height <= 0 || !view.isShown) return Int.MIN_VALUE
+        val text = view.text?.toString()?.trim().orEmpty()
+        if (text.isBlank()) return Int.MIN_VALUE
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!view.getGlobalVisibleRect(rect) || !root.getGlobalVisibleRect(rootRect)) return Int.MIN_VALUE
+        val relativeTop = rect.top - rootRect.top
+        if (relativeTop < -dp(root.context, 48f) || relativeTop > dp(root.context, 180f)) return Int.MIN_VALUE
+        var score = 0
+        if (text == "微信输入法") score += 80
+        if (text.contains("微信输入法")) score += 42
+        if (text == "设置") return Int.MIN_VALUE
+        if (view.textSize >= dp(root.context, 18f)) score += 8
+        if (view.textSize >= dp(root.context, 22f)) score += 8
+        if (relativeTop <= dp(root.context, 84f)) score += 8
+        if (rect.left - rootRect.left <= dp(root.context, 56f)) score += 6
+        if (view.maxLines == 1) score += 3
+        if (view.javaClass.name.contains("React")) score += 2
+        return score
+    }
+
+    private fun findHomeModuleEntryView(content: ViewGroup): View? {
+        for (i in 0 until content.childCount) {
+            val child = content.getChildAt(i)
+            if (isHomeModuleEntryTagged(child)) return child
+            if (child is ViewGroup) {
+                val nested = findHomeModuleEntryView(child)
+                if (nested != null) return nested
+            }
+        }
+        return null
+    }
+
+    private fun applyHomeModuleEntryFixedPresentation(
+        activity: Activity,
+        entry: View,
+        anchorHeight: Int?,
+        collapseProgress: Float
+    ): Pair<Int, Int> {
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val width = lerpInt(dp(activity, 232f), dp(activity, 212f), collapse)
+        val expandedHeight = (anchorHeight ?: dp(activity, 56f)).coerceIn(dp(activity, 52f), dp(activity, 60f))
+        val height = lerpInt(expandedHeight, dp(activity, 46f), collapse)
+        entry.minimumWidth = width
+        entry.minimumHeight = height
+        entry.setPadding(
+            lerpInt(dp(activity, 14f), dp(activity, 12f), collapse),
+            lerpInt(dp(activity, 7f), dp(activity, 5f), collapse),
+            lerpInt(dp(activity, 16f), dp(activity, 14f), collapse),
+            lerpInt(dp(activity, 7f), dp(activity, 5f), collapse)
+        )
+        (entry.background as? GradientDrawable)?.cornerRadius = lerpInt(dp(activity, 14f), dp(activity, 12f), collapse).toFloat()
+
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY) as? TextView)?.let { icon ->
+            val iconSize = lerpInt(dp(activity, 34f), dp(activity, 30f), collapse)
+            val iconParams = (icon.layoutParams as? LinearLayout.LayoutParams)
+                ?: LinearLayout.LayoutParams(iconSize, iconSize)
+            iconParams.width = iconSize
+            iconParams.height = iconSize
+            icon.layoutParams = iconParams
+            icon.textSize = lerpFloat(15f, 13.5f, collapse)
+            (icon.background as? GradientDrawable)?.cornerRadius = lerpInt(dp(activity, 10f), dp(activity, 9f), collapse).toFloat()
+        }
+
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY) as? LinearLayout)?.let { column ->
+            column.setPadding(lerpInt(dp(activity, 12f), dp(activity, 10f), collapse), 0, 0, 0)
+        }
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY) as? TextView)?.let { title ->
+            title.textSize = lerpFloat(14f, 12.5f, collapse)
+        }
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY) as? TextView)?.let { subtitle ->
+            subtitle.textSize = lerpFloat(11f, 9.5f, collapse)
+            subtitle.alpha = 0.78f * (1f - collapse)
+            subtitle.visibility = View.VISIBLE
+            (subtitle.layoutParams as? LinearLayout.LayoutParams)?.let { subtitleParams ->
+                subtitleParams.topMargin = lerpInt(dp(activity, 4f), 0, collapse)
+                subtitle.layoutParams = subtitleParams
+            }
+        }
+        return width to height
+    }
+
+    private fun isWeTypeHomeStableBrandFrame(root: ViewGroup, anchor: View): Boolean {
+        if (isHomeModuleEntryTagged(anchor) || !anchor.isShown || anchor.width <= 0 || anchor.height <= 0) return false
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!anchor.getGlobalVisibleRect(rect) || !root.getGlobalVisibleRect(rootRect)) return false
+        val relativeTop = rect.top - rootRect.top
+        val relativeLeft = rect.left - rootRect.left
+        if (relativeTop < -dp(root.context, 24f) || relativeTop > dp(root.context, 180f)) return false
+        if (relativeLeft < 0 || relativeLeft > (root.width * 0.68f).toInt()) return false
+        if (rect.width() > (root.width * 0.72f).toInt()) return false
+        if (rect.height() !in dp(root.context, 28f)..dp(root.context, 96f)) return false
+        return true
+    }
+
+    private fun isWeTypeHomeCardRightReference(root: ViewGroup, view: View): Boolean {
+        if (view === root || isHomeModuleEntryTagged(view) || !view.isShown || view.width <= 0 || view.height <= 0) {
+            return false
+        }
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!view.getGlobalVisibleRect(rect) || !root.getGlobalVisibleRect(rootRect)) return false
+        val relativeLeft = rect.left - rootRect.left
+        val relativeRight = rect.right - rootRect.left
+        val minInset = dp(root.context, 8f)
+        if (relativeLeft < minInset) return false
+        if (relativeRight > root.width - minInset) return false
+        if (rect.width() > root.width - minInset * 2) return false
+        if (rect.width() < (root.width * 0.48f).toInt()) return false
+        return true
+    }
+
+    private fun resolveWeTypeHomeFallbackContentRight(activity: Activity, content: ViewGroup): Int {
+        val minInset = dp(activity, 24f)
+        val inferredColumnWidth = (content.width * 0.54f).toInt()
+            .coerceIn(dp(activity, 180f), (content.width - minInset * 2).coerceAtLeast(dp(activity, 180f)))
+        return (content.width / 2 + inferredColumnWidth / 2)
+            .coerceIn(minInset, content.width - minInset)
+    }
+
+    private fun resolveWeTypeHomeCurrentOffsetPx(activity: Activity): Int {
+        synchronized(homeModuleScrollOffsetPxByActivity) {
+            homeModuleScrollOffsetPxByActivity[activity]
+        }?.let { offsetPx ->
+            return offsetPx.coerceAtLeast(0)
+        }
+        synchronized(homeModuleScrollOffsetDpByActivity) {
+            homeModuleScrollOffsetDpByActivity[activity]
+        }?.let { offsetDp ->
+            return dp(activity, offsetDp.coerceAtLeast(0).toFloat())
+        }
+        val offsetDp = readWeTypeHomeCurrentOffsetDp(activity)
+        if (offsetDp <= 0) return 0
+        return dp(activity, offsetDp.toFloat())
+    }
+
+    private fun readWeTypeHomeCurrentOffsetDp(activity: Activity): Int {
+        readWeTypeHomeCurrentOffsetDpFromRoot(
+            runCatching {
+                activity.javaClass.methods
+                    .firstOrNull { it.name == "getMReactRootView" && it.parameterTypes.isEmpty() }
+                    ?.invoke(activity)
+            }.getOrNull()
+        )?.let { return it }
+
+        val decor = activity.window?.decorView
+        return findWeTypeReactRootView(decor)
+            ?.let(::readWeTypeHomeCurrentOffsetDpFromRoot)
+            ?: 0
+    }
+
+    private fun readWeTypeHomeCurrentOffsetDpFromRoot(rootView: Any?): Int? {
+        if (rootView == null) return null
+        runCatching {
+            val method = rootView.javaClass.declaredMethods
+                .firstOrNull { it.name == "getCurrentOffsetFromRn" && it.parameterTypes.isEmpty() }
+                ?: rootView.javaClass.methods
+                    .firstOrNull { it.name == "getCurrentOffsetFromRn" && it.parameterTypes.isEmpty() }
+            if (method != null) {
+                method.isAccessible = true
+                val value = (method.invoke(rootView) as? Number)?.toInt()
+                if (value != null) return value
+            }
+        }
+        return runCatching {
+            val field = rootView.javaClass.declaredFields
+                .firstOrNull { it.name == "currentOffsetFromRn" }
+            field?.isAccessible = true
+            (field?.get(rootView) as? Number)?.toInt()
+        }.getOrNull()
+    }
+
+    private fun findWeTypeReactRootView(view: View?): View? {
         if (view == null) return null
-        if (view.javaClass.name == className) return view
-        if (view is android.view.ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val found = findFirstViewByClassName(view.getChildAt(i), className)
+        val className = view.javaClass.name
+        if (className == "com.tencent.wetype.plugin.hld.reactnative.view.c" ||
+            (className.contains("reactnative.view") && className.endsWith(".c"))
+        ) {
+            return view
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                val found = findWeTypeReactRootView(view.getChildAt(index))
                 if (found != null) return found
             }
         }
         return null
     }
 
-    private fun resolveOnClickListener(view: View): View.OnClickListener? {
-        return runCatching {
-            val listenerInfoField = viewListenerInfoField ?: View::class.java.getDeclaredField("mListenerInfo").apply {
-                isAccessible = true
-            }.also { viewListenerInfoField = it }
-            val listenerInfo = listenerInfoField.get(view) ?: return null
-            val clickListenerField = onClickListenerField ?: listenerInfo.javaClass.getDeclaredField("mOnClickListener").apply {
-                isAccessible = true
-            }.also { onClickListenerField = it }
-            clickListenerField.get(listenerInfo) as? View.OnClickListener
-        }.getOrNull()
+    private fun findHomeModuleEntrySubView(view: View, tagKey: Int): View? {
+        if (view.getTag(tagKey) != null) return view
+        val group = view as? ViewGroup ?: return null
+        for (index in 0 until group.childCount) {
+            val found = findHomeModuleEntrySubView(group.getChildAt(index), tagKey)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findDirectChildContaining(parent: ViewGroup, target: View): View? {
+        for (index in 0 until parent.childCount) {
+            val child = parent.getChildAt(index)
+            if (child === target || isViewDescendantOf(target, child)) return child
+        }
+        return null
+    }
+
+    private fun isViewDescendantOf(view: View, ancestor: View): Boolean {
+        var current: View? = view.parent as? View
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun findWeTypeHomeFeatureCard(root: ViewGroup, entry: View?): View? {
+        findWeTypeHomeTransferCard(root)?.let { return it }
+
+        val rootRect = Rect()
+        if (!root.getGlobalVisibleRect(rootRect)) return null
+        var best: View? = null
+        var bestScore = Int.MIN_VALUE
+        fun visit(view: View, depth: Int) {
+            if (depth > 18 || view === entry || isHomeModuleEntryTagged(view)) return
+            val score = scoreWeTypeHomeFeatureCardCandidate(view, root, rootRect)
+            if (score > bestScore) {
+                best = view
+                bestScore = score
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    visit(view.getChildAt(index), depth + 1)
+                }
+            }
+        }
+        visit(root, 0)
+        return best?.takeIf { bestScore >= 34 }
+    }
+
+    private fun scoreWeTypeHomeFeatureCardCandidate(view: View, root: ViewGroup, rootRect: Rect): Int {
+        if (view === root || view.width <= 0 || view.height <= 0 || !view.isShown) return Int.MIN_VALUE
+        val rect = Rect()
+        if (!view.getGlobalVisibleRect(rect)) return Int.MIN_VALUE
+        val relativeTop = rect.top - rootRect.top
+        val relativeLeft = rect.left - rootRect.left
+        val rootWidth = root.width.coerceAtLeast(view.width)
+        if (relativeTop < -dp(root.context, 420f) || relativeTop > root.height) return Int.MIN_VALUE
+        if (relativeLeft < 0 || relativeLeft > root.width * 0.42f) return Int.MIN_VALUE
+        if (view.width < (rootWidth * 0.42f).toInt() && view.width < dp(root.context, 360f)) return Int.MIN_VALUE
+        if (view.width > (rootWidth * 0.98f).toInt()) return Int.MIN_VALUE
+        if (view.height !in dp(root.context, 96f)..dp(root.context, 460f)) return Int.MIN_VALUE
+
+        var score = 0
+        if (view.background != null) score += 8
+        if (view is ViewGroup && view.childCount in 2..12) score += 10
+        if (view.javaClass.name.contains("React")) score += 6
+        if (view.isClickable || view.isFocusable || view.isLongClickable) score += 6
+        if (relativeTop in dp(root.context, 84f)..dp(root.context, 360f)) score += 14
+        if (view.width >= (rootWidth * 0.5f).toInt()) score += 8
+        if (view.width >= (rootWidth * 0.7f).toInt()) score += 8
+        if (view.height >= dp(root.context, 160f)) score += 6
+        score += scoreWeTypeHomeFeatureTextSignal(view)
+        if (collectViewText(view, 4).joinToString(" ").contains("设置")) score -= 16
+        return score
+    }
+
+    private fun scoreWeTypeHomeFeatureTextSignal(view: View): Int {
+        val texts = collectViewText(view, 5).joinToString(" ").replace(" ", "")
+        if (isWeTypeHomeTransferText(texts)) return 120
+        if (texts.contains("文字整理") || texts.contains("问AI") || texts.contains("DeepSeek")) return 80
+        if (texts.contains("立即开启") || texts.contains("关联设备") || texts.contains("已开启")) return 32
+        return 0
+    }
+
+    private fun findWeTypeHomeTransferCard(root: ViewGroup): View? {
+        val titleView = findFirstTransferTextView(root) ?: return null
+        var node: View? = titleView
+        var fallback: View? = null
+        var fallbackScore = Int.MIN_VALUE
+        while (node != null && node !== root) {
+            val score = scoreWeTypeHomeTransferCardCandidate(node, root)
+            if (score > fallbackScore) {
+                fallback = node
+                fallbackScore = score
+            }
+            node = node.parent as? View
+        }
+        return fallback
+    }
+
+    private fun scoreWeTypeHomeTransferCardCandidate(view: View, root: ViewGroup): Int {
+        val width = view.width
+        val height = view.height
+        if (width <= 0 || height <= 0) return Int.MIN_VALUE
+
+        val rootWidth = root.width.coerceAtLeast(width)
+        val widthSlack = (rootWidth - width).coerceAtLeast(0)
+        var score = 0
+
+        if (view === root) score -= 80
+        if (width >= dp(root.context, 72f)) score += 8
+        if (height >= dp(root.context, 44f)) score += 8
+        if (height <= dp(root.context, 260f)) score += 4 else score -= 4
+        if (width >= (rootWidth * 0.5f).toInt()) score += 12
+        if (width >= (rootWidth * 0.75f).toInt()) score += 12
+        score += (40 - (widthSlack / dp(root.context, 12f)).coerceAtLeast(0)).coerceAtLeast(0)
+        if (view.background != null) score += 8
+        if (view.isClickable || view.isFocusable || view.isLongClickable) score += 6
+        score += scoreWeTypeHomeTransferTextSignal(view)
+        if (view is ViewGroup) {
+            score += when (view.childCount) {
+                0 -> -12
+                1 -> -8
+                2, 3, 4 -> 5
+                else -> 2
+            }
+        } else {
+            score -= 6
+        }
+        val className = view.javaClass.name
+        if (className.contains("TextView")) score -= 18
+        if (className.contains("ReactViewGroup")) score += 8
+        if (className.contains("RecyclerView")) score += 4
+        if (className.contains("ScrollView")) score += 1
+        if (view.layoutParams is ViewGroup.MarginLayoutParams) score += 2
+        return score
+    }
+
+    private fun scoreWeTypeHomeTransferTextSignal(view: View): Int {
+        if (isWeTypeHomeTransferText(view.contentDescription)) return 120
+        if (view is TextView && isWeTypeHomeTransferText(view.text)) return 120
+        if (collectViewText(view, 2).any(::isWeTypeHomeTransferText)) return 60
+        return 0
+    }
+
+    private fun collectViewText(view: View, depth: Int): List<String> {
+        if (depth < 0) return emptyList()
+        val result = mutableListOf<String>()
+        if (view is TextView) {
+            view.text?.toString()?.takeIf { it.isNotEmpty() }?.let(result::add)
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                result += collectViewText(view.getChildAt(index), depth - 1)
+            }
+        }
+        return result
+    }
+
+    private fun findFirstTransferTextView(view: View?): TextView? {
+        if (view == null || isHomeModuleEntryTagged(view)) return null
+        if (view is TextView && isWeTypeHomeTransferText(view.text)) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val found = findFirstTransferTextView(view.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun isWeTypeHomeTransferText(text: CharSequence?): Boolean {
+        val value = text?.toString()?.replace(" ", "")?.trim().orEmpty()
+        if (value.isBlank()) return false
+        return value.contains("换机助手") ||
+            value.contains("跨设备粘贴") ||
+            value.contains("跨设备发送") ||
+            value.contains("关联电脑") ||
+            value.contains("换机") ||
+            value.contains("跨设备") ||
+            value.contains("电脑")
+    }
+
+    private fun createWeTypeHomeModuleEntry(activity: Activity): View {
+        val nightMode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val darkMode = nightMode == Configuration.UI_MODE_NIGHT_YES
+        val titleColor = if (darkMode) 0xFFE7EAEE.toInt() else 0xFF24282F.toInt()
+        val subtitleColor = if (darkMode) 0xA8FFFFFF.toInt() else 0x99303842.toInt()
+        val iconTextColor = if (darkMode) 0xFFEAF2FF.toInt() else 0xFF006EF0.toInt()
+        val iconBackgroundColor = if (darkMode) 0x2FFFFFFF else 0x14007AFE
+        val backgroundColor = if (darkMode) 0x9A22262D.toInt() else 0xCFFFFFFF.toInt()
+        val strokeColor = if (darkMode) 0x22FFFFFF else 0x16000000
+        return LinearLayout(activity).apply {
+            setTag(WETYPE_HOME_MODULE_ENTRY_TAG_KEY, true)
+            setTag(WETYPE_HOME_MODULE_ENTRY_STYLE_TAG_KEY, WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION)
+            contentDescription = "模块设置"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumWidth = dp(activity, 232f)
+            minimumHeight = dp(activity, 56f)
+            elevation = dp(activity, 1.5f).toFloat()
+            setPadding(dp(activity, 14f), dp(activity, 7f), dp(activity, 16f), dp(activity, 7f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(activity, 14f).toFloat()
+                setColor(backgroundColor)
+                setStroke(dp(activity, 1f), strokeColor)
+            }
+            foreground = selectableItemBackgroundBorderless(activity)
+            setOnClickListener { openWeTypeSettingsFromHome(activity) }
+            addView(TextView(activity).apply {
+                setTag(WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY, this)
+                text = "W"
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setTextColor(iconTextColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(activity, 10f).toFloat()
+                    setColor(iconBackgroundColor)
+                }
+            }, LinearLayout.LayoutParams(dp(activity, 34f), dp(activity, 34f)))
+            addView(LinearLayout(activity).apply {
+                setTag(WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY, this)
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(activity, 12f), 0, 0, 0)
+                addView(TextView(activity).apply {
+                    setTag(WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY, this)
+                    text = "模块设置"
+                    includeFontPadding = false
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(titleColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    typeface = Typeface.DEFAULT_BOLD
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(TextView(activity).apply {
+                    setTag(WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY, this)
+                    text = "WeTyper 扩展"
+                    includeFontPadding = false
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(subtitleColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(activity, 4f)
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+
+    private fun selectableItemBackgroundBorderless(context: Context): Drawable? {
+        val outValue = TypedValue()
+        return if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
+            runCatching { context.getDrawable(outValue.resourceId) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    private fun isHomeModuleEntryTagged(view: View): Boolean =
+        view.getTag(WETYPE_HOME_MODULE_ENTRY_TAG_KEY) == true
+
+    private fun openWeTypeSettingsFromHome(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        ModuleActivationTracker.syncActivationFromUiContext(activity)
+        val preferEmbedded = runCatching { WeTypeEmbeddedSettings.shouldPreferEmbedded(activity) }.getOrDefault(false)
+        val openedEmbedded = if (preferEmbedded) {
+            runCatching { WeTypeEmbeddedSettings.show(activity) }.getOrDefault(false)
+        } else {
+            false
+        }
+        val openedHost = if (openedEmbedded) {
+            false
+        } else {
+            runCatching { WeTypeHostLauncher.tryShow(activity) }.getOrDefault(false)
+        }
+        val fallbackEmbedded = if (openedHost || openedEmbedded) {
+            false
+        } else {
+            runCatching { WeTypeEmbeddedSettings.show(activity) }.getOrDefault(false)
+        }
+        Log.i(
+            "Diagnostic: WeType settings entry preferEmbedded=$preferEmbedded " +
+                "openedHost=$openedHost openedEmbedded=$openedEmbedded fallbackEmbedded=$fallbackEmbedded " +
+                "opened=${openedHost || openedEmbedded || fallbackEmbedded}"
+        )
+    }
+
+    private fun dp(context: Context, value: Float): Int =
+        (value * context.resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun lerpInt(start: Int, end: Int, progress: Float): Int =
+        (start + (end - start) * progress.coerceIn(0f, 1f)).toInt()
+
+    private fun lerpFloat(start: Float, end: Float, progress: Float): Float =
+        start + (end - start) * progress.coerceIn(0f, 1f)
+
+    private fun describeHomeView(view: View?): String {
+        if (view == null) return "null"
+        val base = "${view.javaClass.simpleName}@${Integer.toHexString(System.identityHashCode(view))}"
+        return buildString {
+            append(base)
+            append(" w=").append(view.width)
+            append(" h=").append(view.height)
+            append(" vis=").append(view.visibility)
+            append(" shown=").append(view.isShown)
+            if (view is ViewGroup) {
+                append(" children=").append(view.childCount)
+            }
+        }
+    }
+
+    private fun describeHomeParent(parent: Any?): String = when (parent) {
+        null -> "null"
+        is View -> describeHomeView(parent)
+        else -> parent.javaClass.name
+    }
+
+    private fun describeHomeParentChain(view: View?, stopAt: ViewGroup? = null): String {
+        if (view == null) return "null"
+        val parts = mutableListOf<String>()
+        var current: View? = view
+        var depth = 0
+        while (current != null && current !== stopAt && depth < 8) {
+            parts += describeHomeView(current)
+            current = current.parent as? View
+            depth++
+        }
+        if (current == stopAt) {
+            parts += describeHomeView(current)
+        }
+        return parts.joinToString(" <- ")
+    }
+
+    private fun describeGlobalVisibleRect(view: View): String {
+        val rect = Rect()
+        return if (view.getGlobalVisibleRect(rect)) {
+            "${rect.left},${rect.top},${rect.right},${rect.bottom}"
+        } else {
+            "empty"
+        }
+    }
+
+    private fun describeLayoutParams(params: ViewGroup.LayoutParams?): String {
+        params ?: return "null"
+        return buildString {
+            append(params.javaClass.simpleName)
+            append(" w=").append(params.width)
+            append(" h=").append(params.height)
+            if (params is ViewGroup.MarginLayoutParams) {
+                append(" m=")
+                    .append(params.leftMargin).append(',')
+                    .append(params.topMargin).append(',')
+                    .append(params.rightMargin).append(',')
+                    .append(params.bottomMargin)
+            }
+            if (params is LinearLayout.LayoutParams) {
+                append(" weight=").append(params.weight)
+            }
+        }
     }
 
     private fun getModuleAssetManager(): AssetManager {
-        moduleAssetManager?.let { return it }
-        val resolvedModulePath = ModuleRuntime.resolveModuleApkPath()
-            ?: modulePath.takeIf { ::modulePath.isInitialized }
+        val resolvedModulePath = currentModulePathOrNull()
             ?: error("Module apk path is unavailable")
+        val currentStamp = moduleStamp(resolvedModulePath)
+        if (moduleResourceStamp != null && moduleResourceStamp != currentStamp) {
+            invalidateModuleResources()
+        }
+        moduleAssetManager?.let { return it }
         val assetManager = AssetManager::class.java.getDeclaredConstructor().newInstance()
         val addAssetPath = assetManagerAddAssetPathMethod ?: AssetManager::class.java.getMethod(
             "addAssetPath",
@@ -500,10 +2286,16 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             "Failed to add module asset path: $resolvedModulePath"
         }
         moduleAssetManager = assetManager
+        moduleResourceStamp = currentStamp
         return assetManager
     }
 
     private fun getModuleResources(baseResources: Resources): Resources {
+        val resolvedModulePath = currentModulePathOrNull()
+        val currentStamp = moduleStamp(resolvedModulePath)
+        if (moduleResourceStamp != null && moduleResourceStamp != currentStamp) {
+            invalidateModuleResources()
+        }
         moduleResources?.let { return it }
         return Resources(
             getModuleAssetManager(),
@@ -514,11 +2306,16 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
 
     private fun getCustomTypefaceOrNull(): Typeface? {
         val path = WeTypeSettings.getCustomFontPathXposed().takeIf { it.isNotBlank() } ?: return null
-        val identity = "$path|${WeTypeSettings.getCustomFontNameXposed()}"
+        val identity = customFontIdentity(path)
         customTypeface?.let { cached ->
-            if (customTypefacePath == identity) return cached
+            if (customTypefacePath == identity && (isReadableCustomFontFile(path) || hasUsableCustomFontDurableCopy(identity))) {
+                return cached
+            }
         }
-        val typeface = loadCustomTypefaceDirect(path) ?: loadCustomTypefaceFromProvider(identity)
+        val typeface = loadCustomTypefaceDirect(path, identity)
+            ?: loadCustomTypefaceFromRemoteFile(identity)
+            ?: loadCustomTypefaceFromDurableCache(identity)
+            ?: loadCustomTypefaceFromProvider(identity)
         if (typeface != null) {
             customTypeface = typeface
             customTypefacePath = identity
@@ -527,22 +2324,52 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         return typeface
     }
 
-    private fun loadCustomTypefaceDirect(path: String): Typeface? = runCatching {
+    private fun loadCustomTypefaceDirect(path: String, identity: String): Typeface? = runCatching {
         val file = File(path)
-        if (!file.isFile || !file.canRead()) return@runCatching null
-        Typeface.createFromFile(file)
+        if (!isReadableCustomFontFile(path)) return@runCatching null
+        Typeface.createFromFile(file).also {
+            copyToCustomFontDurableCache(file, identity)
+        }
     }.onFailure {
         Log.i("Failed: Load custom WeType font directly")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun isReadableCustomFontFile(path: String): Boolean = runCatching {
+        val file = File(path)
+        file.isFile && file.canRead() && file.length() > 0L
+    }.getOrDefault(false)
+
+    private fun loadCustomTypefaceFromRemoteFile(identity: String): Typeface? = runCatching {
+        val context = hostContext ?: return@runCatching null
+        val cacheFile = customFontDurableFile(identity) ?: return@runCatching null
+        if (!cacheFile.isFile || cacheFile.length() <= 0L) {
+            HookEnvironment.openRemoteFile("custom_font").use { descriptor ->
+                java.io.FileInputStream(descriptor.fileDescriptor).use { input ->
+                    FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
+                }
+            }
+        }
+        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
+        Typeface.createFromFile(cacheFile)
+    }.onFailure {
+        Log.i("Failed: Load custom WeType font from remote file")
+        Log.i(it)
+    }.getOrNull()
+
+    private fun loadCustomTypefaceFromDurableCache(identity: String): Typeface? = runCatching {
+        val cacheFile = customFontDurableFile(identity) ?: return@runCatching null
+        if (!cacheFile.isFile || cacheFile.length() <= 0L) return@runCatching null
+        Typeface.createFromFile(cacheFile)
+    }.onFailure {
+        Log.i("Failed: Load custom WeType font from durable host cache")
         Log.i(it)
     }.getOrNull()
 
     private fun loadCustomTypefaceFromProvider(identity: String): Typeface? = runCatching {
         val context = hostContext ?: return@runCatching null
         val uri = Uri.parse("content://com.kevcore.wetyper.font-provider/custom")
-        val cacheFile = File(
-            context.cacheDir,
-            "wetyper_custom_font_${java.lang.Integer.toHexString(identity.hashCode())}.font"
-        )
+        val cacheFile = customFontDurableFile(identity) ?: return@runCatching null
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
         } ?: return@runCatching null
@@ -552,6 +2379,48 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         Log.i("Failed: Load custom WeType font from provider")
         Log.i(it)
     }.getOrNull()
+
+    private fun customFontDurableFile(identity: String): File? {
+        val context = hostContext ?: return null
+        return File(
+            context.filesDir,
+            "wetyper_custom_font_${java.lang.Integer.toHexString(identity.hashCode())}.font"
+        )
+    }
+
+    private fun customFontIdentity(path: String): String {
+        val file = File(path)
+        val length = runCatching { if (file.isFile) file.length() else -1L }.getOrDefault(-1L)
+        val modified = runCatching { if (file.isFile) file.lastModified() else -1L }.getOrDefault(-1L)
+        return "$path|${WeTypeSettings.getCustomFontNameXposed()}|$length|$modified"
+    }
+
+    private fun hasUsableCustomFontDurableCopy(identity: String): Boolean {
+        val file = customFontDurableFile(identity) ?: return false
+        return NpResourceLifecyclePolicy.isUsableDurableCopy(file.isFile, file.length())
+    }
+
+    private fun copyToCustomFontDurableCache(source: File, identity: String) {
+        val cacheFile = customFontDurableFile(identity) ?: return
+        if (source.absolutePath == cacheFile.absolutePath) return
+        if (!source.isFile || source.length() <= 0L) return
+        runCatching {
+            cacheFile.parentFile?.mkdirs()
+            val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+            java.io.FileInputStream(source).use { input ->
+                FileOutputStream(tempFile, false).use { output -> input.copyTo(output) }
+            }
+            if (tempFile.length() > 0L) {
+                if (cacheFile.exists()) cacheFile.delete()
+                tempFile.renameTo(cacheFile)
+            } else {
+                tempFile.delete()
+            }
+        }.onFailure {
+            Log.i("Failed: Persist custom WeType font durable host cache")
+            Log.i(it)
+        }
+    }
 
 
     private fun getOriginalHostTypefaceOrNull(): Typeface? {
@@ -609,8 +2478,7 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     private fun findWeTypeFontEntry(zip: ZipFile): java.util.zip.ZipEntry? {
         val preferredNames = listOf(
             "assets/$WETYPE_FONT_ASSET",
-            "assets/$MODULE_WETYPE_FONT_ASSET",
-            "assets/fonts/$MODULE_WETYPE_FONT_ASSET"
+            "assets/WE-Regular.ttf"
         )
         preferredNames.forEach { name ->
             zip.getEntry(name)?.let { return it }
@@ -639,6 +2507,11 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     }
 
     private fun getReferenceModuleAssetTypeface(): Typeface {
+        val moduleApkPath = currentModulePathOrNull()
+        val currentStamp = moduleStamp(moduleApkPath)
+        if (moduleResourceStamp != null && moduleResourceStamp != currentStamp) {
+            invalidateModuleResources()
+        }
         moduleTypeface?.let { return it }
         return Typeface.createFromAsset(
             getModuleAssetManager(),
@@ -650,6 +2523,11 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
     }
 
     private fun getModuleTypeface(): Typeface {
+        val moduleApkPath = currentModulePathOrNull()
+        val currentStamp = moduleStamp(moduleApkPath)
+        if (moduleResourceStamp != null && moduleResourceStamp != currentStamp) {
+            invalidateModuleResources()
+        }
         moduleTypeface?.let { return it }
         val typeface = runCatching {
             // 仅作为自定义字体异常时的备用加载路径；默认状态优先使用当前被 hook 包体原字体。
@@ -669,14 +2547,15 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             ?: error("Application context is unavailable for font extraction")
         val outputDir = File(context.cacheDir, "wetyper_fonts")
         if (!outputDir.exists()) outputDir.mkdirs()
-        val output = File(outputDir, MODULE_WETYPE_FONT_ASSET)
-        val moduleApkPath = ModuleRuntime.resolveModuleApkPath()
-            ?: modulePath.takeIf { ::modulePath.isInitialized }
+        val moduleApkPath = currentModulePathOrNull()
             ?: error("Module apk path is unavailable for font extraction")
+        val output = File(
+            outputDir,
+            "${java.lang.Integer.toHexString("$moduleApkPath|${moduleStamp(moduleApkPath)}".hashCode())}_WE-Regular.ttf"
+        )
 
         ZipFile(moduleApkPath).use { zip ->
             val entry = zip.getEntry("assets/$MODULE_WETYPE_FONT_ASSET")
-                ?: zip.getEntry("assets/fonts/$MODULE_WETYPE_FONT_ASSET")
                 ?: error("Module font asset missing: $MODULE_WETYPE_FONT_ASSET")
             if (!output.isFile || output.length() != entry.size) {
                 zip.getInputStream(entry).use { input ->
@@ -688,6 +2567,24 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
         }
         return output
     }
+
+    fun invalidateModuleResources() {
+        moduleAssetManager = null
+        moduleResources = null
+        moduleTypeface = null
+        moduleResourceStamp = null
+        Log.i("Diagnostic: Invalidated module AssetManager/resources/typeface cache")
+    }
+
+    private fun moduleStamp(path: String?): String {
+        if (path.isNullOrBlank()) return "unavailable"
+        val file = File(path)
+        return if (file.isFile) "${file.length()}:${file.lastModified()}" else "missing"
+    }
+
+    private fun currentModulePathOrNull(): String? =
+        ModuleRuntime.resolveModuleApkPath()
+            ?: if (::modulePath.isInitialized && modulePath.isNotBlank()) modulePath else null
 
     private fun currentApplicationContext(): Context? = runCatching {
         Class.forName("android.app.ActivityThread")
@@ -840,6 +2737,63 @@ class MainHook : IXposedHookLoadPackage, IXposedHookZygoteInit {
             }
         }.onFailure {
             Log.i("Failed: Hook method isCallingBetweenCustomIME")
+            Log.i(it)
+        }
+    }
+
+    /** Allows the active input method to pass MIUI Phrase's clipboard caller check. */
+    private fun startPackageValidationHook(sourceDir: String?, classLoader: ClassLoader) {
+        if (sourceDir.isNullOrBlank()) {
+            Log.i("Failed: Hook package validation because sourceDir is unavailable")
+            return
+        }
+        val token = "miuiPhrase:packageValidation@${System.identityHashCode(classLoader)}"
+        if (!installedHookTokens.add(token)) return
+
+        runCatching {
+            System.loadLibrary("dexkit")
+            DexKitBridge.create(sourceDir).use { bridge ->
+                val validationMethod = bridge.findMethod {
+                    matcher {
+                        declaredClass = MIUI_INPUT_PROVIDER
+                        returnType = "boolean"
+                        usingStrings(
+                            "InputProvider",
+                            "Invalid caller UID: ",
+                            "No package name for UID: ",
+                            "Package validation failed: ",
+                            "Unexpected error during package validation"
+                        )
+                    }
+                }.singleOrNull()?.getMethodInstance(classLoader) ?: run {
+                    Log.e("Failed: Locate package validation method in $MIUI_INPUT_PROVIDER")
+                    return@use
+                }
+
+                validationMethod.hookBefore { param ->
+                    runCatching {
+                        val provider = param.thisObject ?: return@runCatching
+                        val context = provider.invokeMethodAs<Context>("getContext")
+                            ?: return@runCatching
+                        val currentInputMethodPackageName = Settings.Secure.getString(
+                            context.contentResolver,
+                            Settings.Secure.DEFAULT_INPUT_METHOD
+                        )?.substringBefore('/') ?: return@runCatching
+                        val packagesForUid = context.packageManager
+                            .getPackagesForUid(Binder.getCallingUid()) ?: return@runCatching
+                        if (packagesForUid.contains(currentInputMethodPackageName)) {
+                            param.result = true
+                        }
+                    }.onFailure {
+                        Log.i("Failed: Validate calling package for clipboard access")
+                        Log.i(it)
+                    }
+                }
+                Log.i("Success: Hook MIUI Phrase package validation")
+            }
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.e("Failed: Hook MIUI Phrase package validation")
             Log.i(it)
         }
     }

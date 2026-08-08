@@ -18,8 +18,8 @@ android {
         applicationId "com.kevcore.wetyper"
         minSdk 31
         targetSdk 35
-        versionCode 112
-        versionName "1.3.7"
+        versionCode 390
+        versionName "1.4beta"
     }
 
     buildTypes {
@@ -36,6 +36,7 @@ android {
 
     buildFeatures {
         compose true
+        aidl true
     }
 
     compileOptions {
@@ -43,16 +44,30 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
 
-    packaging {
-        resources {
-            excludes += ["META-INF/**", "kotlin/**", "google/**", "**.bin"]
+    sourceSets {
+        main {
+            assets.exclude "xposed_scope"
+            assets.exclude "xposedscope"
         }
     }
-}
 
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    packaging {
+        resources {
+            merges += ["META-INF/xposed/*"]
+            excludes += [
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/DEPENDENCIES",
+                "META-INF/*.kotlin_module",
+                "META-INF/*.version",
+                "META-INF/*.txt",
+                "kotlin/**",
+                "google/**",
+                "**.bin"
+            ]
+        }
     }
 }
 
@@ -61,8 +76,11 @@ composeCompiler {
 }
 
 dependencies {
-    compileOnly "de.robv.android.xposed:api:82"
+    compileOnly "io.github.libxposed:api:102.0.0"
+    implementation "io.github.libxposed:service:102.0.0"
+    implementation "org.luckypray:dexkit:2.2.0"
     implementation "androidx.activity:activity-compose:1.13.0"
+    implementation "androidx.core:core-splashscreen:1.2.0"
     implementation "androidx.compose.foundation:foundation-android:1.11.2"
     implementation "androidx.compose.ui:ui-android:1.11.2"
     implementation "androidx.compose.ui:ui-graphics-android:1.11.2"
@@ -70,4 +88,11 @@ dependencies {
     implementation "androidx.compose.material3:material3-android:1.4.0"
     implementation "io.github.kyant0:backdrop:2.0.0"
     implementation "io.github.kyant0:shapes:1.2.0"
+    implementation "dev.chrisbanes.haze:haze:1.7.2"
+    implementation "org.json:json:20250517"
+    // Mature Apache-2.0 root shell API. Root is requested only from explicit user actions.
+    implementation "com.github.topjohnwu.libsu:core:6.0.0"
+    implementation "dev.rikka.shizuku:api:13.1.5"
+    implementation "dev.rikka.shizuku:provider:13.1.5"
+    testImplementation "junit:junit:4.13.2"
 }

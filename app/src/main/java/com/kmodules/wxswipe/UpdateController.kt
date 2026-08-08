@@ -11,6 +11,10 @@ object UpdateController {
     private const val TAG = "UpdateController"
 
     suspend fun checkForUpdate(context: Context): CheckResult = withContext(Dispatchers.IO) {
+        if (isBlockedBySettings(context)) {
+            Log.i(TAG, "Skip update check: disabled by settings")
+            return@withContext CheckResult.UpToDate
+        }
         runCatching {
             val updateInfo = fetchUpdateInfo()
             val currentVersionCode = currentVersionCode(context)
@@ -35,6 +39,9 @@ object UpdateController {
             CheckResult.Error(throwable.message ?: "检查更新失败")
         }
     }
+
+    fun isBlockedBySettings(context: Context): Boolean =
+        ActionConfig.prefs(context).getBoolean("disable_hot_update", true)
 
     fun currentVersionCode(context: Context): Long {
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)

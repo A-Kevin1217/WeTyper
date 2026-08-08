@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
@@ -22,24 +24,34 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 
 final class ActionExecutor {
+    private static volatile String[] pendingPanelReturnKeyboardNeedles;
+
     private ActionExecutor() {
     }
 
     static boolean execute(String action, InputMethodService service) {
-        return execute(action, service, true);
+        return execute(action, service, null, true);
     }
 
-    private static boolean execute(final String requestedAction, final InputMethodService service, boolean allowDelayedRetry) {
+    static boolean execute(String action, InputMethodService service, View sourceView) {
+        return execute(action, service, sourceView, true);
+    }
+
+    private static boolean execute(final String requestedAction, final InputMethodService service,
+                                   final View sourceView, boolean allowDelayedRetry) {
         final String action = ActionConfig.normalizeAction(requestedAction);
         if ("none".equals(action) || service == null) {
             return false;
         }
         InputConnection ic = getInputConnection(service);
         if (ic == null && !"imepicker".equals(action) && !"modulesettings".equals(action)
-                && !isInternalPanelAction(action)) {
+                && !"moveselect".equals(action) && !isInternalPanelAction(action)) {
             return false;
         }
         try {
+            if (isInternalPanelAction(action)) {
+                rememberPanelReturnKeyboard(sourceView);
+            }
             if (needsEditorContent(action)) {
                 boolean hadEditorText = hasEditorText(ic);
                 if (!hadEditorText && handleInternalComposingAction(action, service, ic)) {
@@ -56,13 +68,11 @@ final class ActionExecutor {
             }
             switch (action) {
                 case "copy":
-                    return ic.performContextMenuAction(android.R.id.copy)
-                            || sendCtrlKey(ic, KeyEvent.KEYCODE_C);
+                    return copySelection(service, ic);
                 case "copyall":
                     return copyAll(service, ic);
                 case "cut":
-                    return ic.performContextMenuAction(android.R.id.cut)
-                            || sendCtrlKey(ic, KeyEvent.KEYCODE_X);
+                    return cutSelection(service, ic);
                 case "cutall":
                     return cutAll(service, ic);
                 case "paste":
@@ -99,11 +109,20 @@ final class ActionExecutor {
                     return openModuleSettings(service);
                 case "imepicker":
                     return showInputMethodPicker(service);
+                case "moveselect":
+                    View overlaySource = sourceView;
+                    if (overlaySource == null) {
+                        try {
+                            overlaySource = service.getWindow().getWindow().getDecorView();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return ModernMoveSelectOverlay.activate(overlaySource, service);
                 default:
                     return false;
             }
         } catch (Throwable throwable) {
-            HookEntry.log("execute " + action + " failed", throwable);
+            ActionRuntimeLogger.log("execute " + action + " failed", throwable);
             return false;
         }
     }
@@ -147,7 +166,7 @@ final class ActionExecutor {
             });
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("show ime picker failed", throwable);
+            ActionRuntimeLogger.log("show ime picker failed", throwable);
             return false;
         }
     }
@@ -230,7 +249,8 @@ final class ActionExecutor {
         return "clipboard".equals(action)
                 || "commonphrase".equals(action)
                 || "emojipanel".equals(action)
-                || "symbolpanel".equals(action);
+                || "symbolpanel".equals(action)
+                || "numberpanel".equals(action);
     }
 
     private static InputConnection ensureEditorContent(InputMethodService service, InputConnection ic) {
@@ -247,7 +267,7 @@ final class ActionExecutor {
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    execute(action, service, false);
+                    execute(action, service, null, false);
                 }
             }, 80L);
         } catch (Throwable ignored) {
@@ -375,6 +395,9 @@ final class ActionExecutor {
 
     private static boolean copyText(InputMethodService service, CharSequence text) {
         try {
+            if (!TextSelectionSafetyPolicy.INSTANCE.isSafeClipboardPayload(text)) {
+                return false;
+            }
             ClipboardManager clipboard = (ClipboardManager) service.getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard == null) {
                 return false;
@@ -382,7 +405,7 @@ final class ActionExecutor {
             clipboard.setPrimaryClip(ClipData.newPlainText("text", text));
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("copy composing failed", throwable);
+            ActionRuntimeLogger.log("copy composing failed", throwable);
             return false;
         }
     }
@@ -465,32 +488,61 @@ final class ActionExecutor {
             CharSequence text = clip.getItemAt(0).coerceToText(service);
             return text != null && text.length() > 0 && ic.commitText(text, 1);
         } catch (Throwable throwable) {
-            HookEntry.log("paste text failed", throwable);
+            ActionRuntimeLogger.log("paste text failed", throwable);
             return false;
         }
     }
 
+    private static boolean copySelection(InputMethodService service, InputConnection ic) {
+        ExtractedText text = getExtractedText(ic);
+        if (text == null) return false;
+        TextSelectionSafetyPolicy.ValidSelection selection =
+                TextSelectionSafetyPolicy.INSTANCE.validSelection(
+                        text.text, text.startOffset, text.selectionStart, text.selectionEnd);
+        return selection != null && copyText(service, selection.getText());
+    }
+
+    private static boolean cutSelection(InputMethodService service, InputConnection ic) {
+        ExtractedText text = getExtractedText(ic);
+        if (text == null) return false;
+        TextSelectionSafetyPolicy.ValidSelection selection =
+                TextSelectionSafetyPolicy.INSTANCE.validSelection(
+                        text.text, text.startOffset, text.selectionStart, text.selectionEnd);
+        if (selection == null || !copyText(service, selection.getText())) return false;
+        // Clipboard success precedes destructive editor mutation. The host/system cut action is
+        // the only portable way to delete an active selection; commitText("", 1) is interpreted as
+        // a literal numeric placeholder by some WeType editor bridges.
+        try {
+            if (ic.setSelection(selection.getStart(), selection.getEnd())
+                    && ic.performContextMenuAction(android.R.id.cut)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private static boolean copyAll(InputMethodService service, InputConnection ic) {
         ExtractedText text = getExtractedText(ic);
-        if (text != null && text.text != null && text.text.length() > 0 && copyText(service, text.text)) {
+        if (text == null || !TextSelectionSafetyPolicy.INSTANCE.hasNonEmptyText(text.text)) {
+            return false;
+        }
+        if (copyText(service, text.text)) {
             selectAllReliable(ic);
             return true;
         }
-        return selectAllReliable(ic)
-                && (ic.performContextMenuAction(android.R.id.copy)
-                || sendCtrlKey(ic, KeyEvent.KEYCODE_C));
+        return selectAllReliable(ic) && ic.performContextMenuAction(android.R.id.copy);
     }
 
     private static boolean cutAll(InputMethodService service, InputConnection ic) {
         ExtractedText text = getExtractedText(ic);
-        if (text != null && text.text != null && text.text.length() > 0 && copyText(service, text.text)) {
-            selectAllReliable(ic);
-            return replaceSelectionWithEmpty(ic);
+        if (text == null || !TextSelectionSafetyPolicy.INSTANCE.hasNonEmptyText(text.text)) {
+            return false;
         }
-        return selectAllReliable(ic)
-                && (ic.performContextMenuAction(android.R.id.cut)
-                || sendCtrlKey(ic, KeyEvent.KEYCODE_X)
-                || replaceSelectionWithEmpty(ic));
+        if (copyText(service, text.text)) {
+            return selectAllReliable(ic) && ic.performContextMenuAction(android.R.id.cut);
+        }
+        return selectAllReliable(ic) && ic.performContextMenuAction(android.R.id.cut);
     }
 
     private static boolean selectAllReliable(InputConnection ic) {
@@ -511,23 +563,6 @@ final class ActionExecutor {
         return selected || sendCtrlKey(ic, KeyEvent.KEYCODE_A);
     }
 
-    private static boolean replaceSelectionWithEmpty(InputConnection ic) {
-        try {
-            ic.beginBatchEdit();
-        } catch (Throwable ignored) {
-        }
-        try {
-            return ic.commitText("", 1);
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            try {
-                ic.endBatchEdit();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     private static boolean sendCtrlKey(InputConnection ic, int keyCode) {
         try {
             long now = System.currentTimeMillis();
@@ -544,6 +579,12 @@ final class ActionExecutor {
     private static boolean hasEditorText(InputConnection ic) {
         ExtractedText text = getExtractedText(ic);
         return text != null && text.text != null && text.text.length() > 0;
+    }
+
+    private static boolean hasValidNonEmptySelection(InputConnection ic) {
+        ExtractedText text = getExtractedText(ic);
+        return text != null && TextSelectionSafetyPolicy.INSTANCE.validSelection(
+                text.text, text.startOffset, text.selectionStart, text.selectionEnd) != null;
     }
 
     private static ExtractedText getExtractedText(InputConnection ic) {
@@ -634,23 +675,39 @@ final class ActionExecutor {
             service.startActivity(intent);
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("open module settings failed", throwable);
+            ActionRuntimeLogger.log("open module settings failed", throwable);
             return false;
         }
     }
 
     private static boolean openClipboardOrPhrasePanel(InputMethodService service, int tabIndex) {
+        if (openClipboardOrPhrasePanelLatest(service, tabIndex)) {
+            return true;
+        }
         try {
             ClassLoader loader = service.getClass().getClassLoader();
-            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
-            Field instanceField = modelClass.getDeclaredField("a");
-            instanceField.setAccessible(true);
-            Object model = instanceField.get(null);
+            Class<?> modelClass = tryResolveClass(loader,
+                "com.tencent.wetype.plugin.hld.model.n0",
+                "com.tencent.wetype.plugin.hld.model.o0",
+                "com.tencent.wetype.plugin.hld.model.N",
+                "com.tencent.wetype.plugin.hld.model.M");
+            if (modelClass == null) return false;
+            Object model = resolveStaticSingleton(modelClass);
             if (model == null) {
                 return false;
             }
-            Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
-            Object clipboardKeyboard = enumOrStaticField(keyboardClass, "H");
+            Class<?> keyboardClass = tryResolveClass(loader,
+                "com.tencent.wetype.plugin.hld.keyboard.s",
+                "com.tencent.wetype.plugin.hld.keyboard.t",
+                "com.tencent.wetype.plugin.hld.keyboard.r",
+                "com.tencent.wetype.plugin.hld.keyboard.u");
+            if (keyboardClass == null) return false;
+            Object clipboardKeyboard = findBestEnumOrField(keyboardClass,
+                new String[]{"H", "I", "G", "J"},
+                new String[]{"clipboard", "phrase", "custom"});
+            if (clipboardKeyboard == null) {
+                clipboardKeyboard = enumOrStaticField(keyboardClass, "H");
+            }
             if (clipboardKeyboard == null) {
                 return false;
             }
@@ -668,12 +725,25 @@ final class ActionExecutor {
             method.invoke(model, clipboardKeyboard, bundle);
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("open clipboard/common phrase panel failed", throwable);
+            ActionRuntimeLogger.log("open clipboard/common phrase panel failed", throwable);
             return false;
         }
     }
 
+    private static boolean openClipboardOrPhrasePanelLatest(InputMethodService service, int tabIndex) {
+        Bundle bundle = new Bundle();
+        bundle.putInt("target_tab_index", tabIndex);
+        return openLatestKeyboardPanel(service, bundle, "CustomPhraseAndClipboard", "clipboard", "phrase");
+    }
+
     private static boolean openKeyboardPanel(InputMethodService service, String keyboardName, String... fallbackNeedles) {
+        Bundle latestBundle = new Bundle();
+        if (("Emoji".equals(keyboardName) || "S11".equals(keyboardName)) && openLatestEmojiPanel(service)) {
+            return true;
+        }
+        if (openLatestKeyboardPanel(service, latestBundle, keyboardName, fallbackNeedles)) {
+            return true;
+        }
         try {
             ClassLoader loader = service.getClass().getClassLoader();
             Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
@@ -704,12 +774,15 @@ final class ActionExecutor {
             method.invoke(model, targetKeyboard, bundle);
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("open keyboard panel failed", throwable);
+            ActionRuntimeLogger.log("open keyboard panel failed", throwable);
             return false;
         }
     }
 
     private static boolean openKeyboardPanelByNeedles(InputMethodService service, String[] includeNeedles, String[] excludeNeedles) {
+        if (openLatestKeyboardPanelByNeedles(service, includeNeedles, excludeNeedles)) {
+            return true;
+        }
         try {
             ClassLoader loader = service.getClass().getClassLoader();
             Class<?> keyboardClass = Class.forName("com.tencent.wetype.plugin.hld.keyboard.s", false, loader);
@@ -737,7 +810,135 @@ final class ActionExecutor {
             method.invoke(model, targetKeyboard, bundle);
             return true;
         } catch (Throwable throwable) {
-            HookEntry.log("open keyboard panel by needles failed", throwable);
+            ActionRuntimeLogger.log("open keyboard panel by needles failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openLatestEmojiPanel(InputMethodService service) {
+        try {
+            Object model = latestKeyboardModel(service);
+            if (model == null) {
+                return false;
+            }
+            Bundle bundle = new Bundle();
+            bundle.putInt("EmojiKeyboard.ENTER_TYPE", 2);
+            try {
+                Method method = model.getClass().getMethod("S0", Bundle.class);
+                method.invoke(model, bundle);
+                return true;
+            } catch (Throwable ignored) {
+            }
+            return invokeLatestKeyboardSwitch(model, latestKeyboardClass(service),
+                    findLatestKeyboardByNameNeedle(service, "Emoji", "emoji"), bundle);
+        } catch (Throwable throwable) {
+            ActionRuntimeLogger.log("open latest emoji panel failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openLatestKeyboardPanel(InputMethodService service, Bundle bundle,
+                                                   String keyboardName, String... fallbackNeedles) {
+        try {
+            Class<?> keyboardClass = latestKeyboardClass(service);
+            Object targetKeyboard = enumOrStaticField(keyboardClass, keyboardName);
+            if (targetKeyboard == null && fallbackNeedles != null) {
+                targetKeyboard = findKeyboardByNameNeedle(keyboardClass, fallbackNeedles);
+            }
+            Object model = latestKeyboardModel(service);
+            return invokeLatestKeyboardSwitch(model, keyboardClass, targetKeyboard, bundle);
+        } catch (Throwable throwable) {
+            ActionRuntimeLogger.log("open latest keyboard panel failed", throwable);
+            return false;
+        }
+    }
+
+    private static boolean openLatestKeyboardPanelByNeedles(InputMethodService service,
+                                                            String[] includeNeedles,
+                                                            String[] excludeNeedles) {
+        try {
+            Class<?> keyboardClass = latestKeyboardClass(service);
+            Object targetKeyboard = findKeyboardByNameNeedleExcluding(keyboardClass, includeNeedles, excludeNeedles);
+            Object model = latestKeyboardModel(service);
+            return invokeLatestKeyboardSwitch(model, keyboardClass, targetKeyboard, new Bundle());
+        } catch (Throwable throwable) {
+            ActionRuntimeLogger.log("open latest keyboard panel by needles failed", throwable);
+            return false;
+        }
+    }
+
+    private static Object findLatestKeyboardByNameNeedle(InputMethodService service, String name, String... needles)
+            throws ClassNotFoundException {
+        Class<?> keyboardClass = latestKeyboardClass(service);
+        Object target = enumOrStaticField(keyboardClass, name);
+        return target != null ? target : findKeyboardByNameNeedle(keyboardClass, needles);
+    }
+
+    private static Class<?> latestKeyboardClass(InputMethodService service) throws ClassNotFoundException {
+        ClassLoader loader = service.getClass().getClassLoader();
+        String[] candidates = {
+            "com.tencent.wetype.plugin.hld.keyboard.t",
+            "com.tencent.wetype.plugin.hld.keyboard.EnumC2047t",
+            "com.tencent.wetype.plugin.hld.keyboard.u",
+            "com.tencent.wetype.plugin.hld.keyboard.EnumC2130u",
+            "com.tencent.wetype.plugin.hld.keyboard.r",
+            "com.tencent.wetype.plugin.hld.keyboard.q",
+            "com.tencent.wetype.plugin.hld.keyboard.v"
+        };
+        for (String name : candidates) {
+            try {
+                return Class.forName(name, false, loader);
+            } catch (ClassNotFoundException ignored) {
+            }
+        }
+        throw new ClassNotFoundException("No keyboard class found from candidates");
+    }
+
+    private static Object latestKeyboardModel(InputMethodService service) {
+        ClassLoader loader = service.getClass().getClassLoader();
+        String[] modelClasses = {
+            "com.tencent.wetype.plugin.hld.model.N",
+            "com.tencent.wetype.plugin.hld.model.M",
+            "com.tencent.wetype.plugin.hld.model.O",
+            "com.tencent.wetype.plugin.hld.model.n0",
+            "com.tencent.wetype.plugin.hld.model.o0"
+        };
+        String[] fieldNames = {"f35638a", "a", "INSTANCE", "Companion"};
+        for (String className : modelClasses) {
+            try {
+                Class<?> modelClass = Class.forName(className, false, loader);
+                for (String fieldName : fieldNames) {
+                    try {
+                        Field instanceField = modelClass.getDeclaredField(fieldName);
+                        instanceField.setAccessible(true);
+                        Object value = instanceField.get(null);
+                        if (value != null) return value;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static boolean invokeLatestKeyboardSwitch(Object model, Class<?> keyboardClass, Object targetKeyboard, Bundle bundle) {
+        if (model == null || keyboardClass == null || targetKeyboard == null) {
+            return false;
+        }
+        try {
+            for (Method method : model.getClass().getMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length == 2 && params[0].isAssignableFrom(keyboardClass)
+                        && Bundle.class.isAssignableFrom(params[1])) {
+                    method.invoke(model, targetKeyboard, bundle == null ? new Bundle() : bundle);
+                    return true;
+                }
+            }
+            Method method = model.getClass().getMethod("i3", keyboardClass, Bundle.class);
+            method.invoke(model, targetKeyboard, bundle == null ? new Bundle() : bundle);
+            return true;
+        } catch (Throwable ignored) {
             return false;
         }
     }
@@ -746,16 +947,30 @@ final class ActionExecutor {
         if (tryCallKeywordMethod(service, needles)) {
             return true;
         }
-        try {
-            ClassLoader loader = service.getClass().getClassLoader();
-            Class<?> modelClass = Class.forName("com.tencent.wetype.plugin.hld.model.n0", false, loader);
-            Field instanceField = modelClass.getDeclaredField("a");
-            instanceField.setAccessible(true);
-            Object model = instanceField.get(null);
-            return tryCallKeywordMethod(model, needles);
-        } catch (Throwable ignored) {
-            return false;
+        ClassLoader loader = service.getClass().getClassLoader();
+        Object model = latestKeyboardModel(service);
+        if (model != null && tryCallKeywordMethod(model, needles)) {
+            return true;
         }
+        String[] modelClasses = {
+            "com.tencent.wetype.plugin.hld.model.n0",
+            "com.tencent.wetype.plugin.hld.model.o0",
+            "com.tencent.wetype.plugin.hld.model.N",
+            "com.tencent.wetype.plugin.hld.model.M"
+        };
+        for (String className : modelClasses) {
+            try {
+                Class<?> modelClass = Class.forName(className, false, loader);
+                Field instanceField = modelClass.getDeclaredField("a");
+                instanceField.setAccessible(true);
+                Object legacyModel = instanceField.get(null);
+                if (legacyModel != null && tryCallKeywordMethod(legacyModel, needles)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     static void returnToMainKeyboardDelayed(final InputMethodService service, long delayMs) {
@@ -763,34 +978,171 @@ final class ActionExecutor {
             return;
         }
         try {
+            // Restore the proven 1.3 release behavior: switch through the host keyboard model at
+            // three settled points. Do not click a guessed back view or dispatch KEYCODE_BACK;
+            // those 1.4 additions can close the entire IME window on WeType 3.5.2.
             Handler handler = new Handler(Looper.getMainLooper());
+            final String[] rememberedNeedles = pendingPanelReturnKeyboardNeedles;
             final long firstDelay = Math.max(0L, delayMs);
             final long[] delays = new long[]{firstDelay, firstDelay + 80L, firstDelay + 180L};
             for (final long delay : delays) {
                 handler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        returnToMainKeyboard(service);
+                        if (!returnToMainKeyboard(service, rememberedNeedles)) {
+                            ActionRuntimeLogger.log("panel auto return model switch failed; keeping IME window open");
+                        }
+                        if (delay == delays[delays.length - 1]
+                                && pendingPanelReturnKeyboardNeedles == rememberedNeedles) {
+                            pendingPanelReturnKeyboardNeedles = null;
+                        }
                     }
                 }, delay);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable throwable) {
+            ActionRuntimeLogger.log("panel auto return schedule failed", throwable);
         }
     }
 
+    private static void dispatchHostBackKey(InputMethodService service) {
+        try {
+            View root = service.getWindow() == null ? null : service.getWindow().getWindow().getDecorView();
+            if (root != null) {
+                long eventTime = android.os.SystemClock.uptimeMillis();
+                root.dispatchKeyEvent(new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0));
+                root.dispatchKeyEvent(new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0));
+            }
+        } catch (Throwable throwable) {
+            ActionRuntimeLogger.log("host panel back action failed", throwable);
+        }
+    }
+
+    private static boolean performVisiblePanelBackAction(InputMethodService service) {
+        View root = service.getWindow() == null ? null : service.getWindow().getWindow().getDecorView();
+        View back = findVisiblePanelBackView(root, false, 0);
+        return back != null && back.performClick();
+    }
+
+    private static View findVisiblePanelBackView(View view, boolean insidePanel, int depth) {
+        if (view == null || depth > 12 || view.getVisibility() != View.VISIBLE) return null;
+        String identity = viewIdentity(view);
+        boolean panel = insidePanel || containsPanelNeedle(identity);
+        if (panel && view.isEnabled() && view.isClickable() && containsBackNeedle(identity)) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                View found = findVisiblePanelBackView(group.getChildAt(index), panel, depth + 1);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasVisibleInternalPanel(InputMethodService service) {
+        View root = service.getWindow() == null ? null : service.getWindow().getWindow().getDecorView();
+        return containsVisibleInternalPanel(root, 0);
+    }
+
+    private static boolean containsVisibleInternalPanel(View view, int depth) {
+        if (view == null || depth > 12 || view.getVisibility() != View.VISIBLE) return false;
+        if (containsPanelNeedle(viewIdentity(view))) return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                if (containsVisibleInternalPanel(group.getChildAt(index), depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static String viewIdentity(View view) {
+        StringBuilder value = new StringBuilder(view.getClass().getName());
+        CharSequence description = view.getContentDescription();
+        if (description != null) value.append(' ').append(description);
+        try {
+            if (view.getId() != View.NO_ID) {
+                value.append(' ').append(view.getResources().getResourceEntryName(view.getId()));
+            }
+        } catch (Throwable ignored) {
+        }
+        return value.toString().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean containsPanelNeedle(String value) {
+        return value.contains("clipboard") || value.contains("emoji") || value.contains("phrase") ||
+                value.contains("symbol") || value.contains("panel");
+    }
+
+    private static boolean containsBackNeedle(String value) {
+        return value.contains("back") || value.contains("return") || value.contains("返回");
+    }
+
     static boolean returnToMainKeyboard(InputMethodService service) {
+        return returnToMainKeyboard(service, pendingPanelReturnKeyboardNeedles);
+    }
+
+    private static boolean returnToMainKeyboard(InputMethodService service, String[] rememberedNeedles) {
         if (service == null) {
             return false;
+        }
+        if (rememberedNeedles != null && rememberedNeedles.length > 0 &&
+                openKeyboardPanelByNeedles(service, rememberedNeedles,
+                        new String[]{"emoji", "clipboard", "phrase", "symbol", "number", "pure", "setting", "choose", "findword", "handwrite"})) {
+            return true;
         }
         if (openLastMainKeyboard(service)) {
             return true;
         }
+        if (rememberedNeedles == null || rememberedNeedles.length == 0) {
+            ActionRuntimeLogger.log("panel auto return skipped without remembered keyboard");
+            return false;
+        }
         return openKeyboardPanelByNeedles(service,
-                new String[]{"chineseqwerty", "chineset9", "englishqwerty", "doublepin", "stroke", "wubi"},
-                new String[]{"emoji", "clipboard", "phrase", "symbol", "number", "pure", "setting", "choose", "findword", "handwrite"})
+                new String[]{"chineseqwerty", "englishqwerty", "doublepin", "stroke", "wubi"},
+                new String[]{"emoji", "clipboard", "phrase", "symbol", "number", "pure", "setting", "choose", "findword", "handwrite", "chineset9", "t9"})
                 || openKeyboardPanel(service, "ChineseQwerty", "chineseqwerty", "qwerty")
-                || openKeyboardPanel(service, "ChineseT9", "chineset9", "t9")
                 || openNamedPanel(service, "mainkeyboard", "firstlevel", "keyboard");
+    }
+
+    private static void rememberPanelReturnKeyboard(View sourceView) {
+        View current = sourceView;
+        int depth = 0;
+        while (current != null && depth++ < 8) {
+            String[] needles = mainKeyboardNeedlesForClassName(current.getClass().getName());
+            if (needles != null) {
+                pendingPanelReturnKeyboardNeedles = needles;
+                return;
+            }
+            Object parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+    }
+
+    private static String[] mainKeyboardNeedlesForClassName(String className) {
+        if (className == null) return null;
+        String name = className.toLowerCase(java.util.Locale.ROOT);
+        if (name.contains("s2chineseqwerty") || name.contains("chineseqwerty")) {
+            return new String[]{"s2chineseqwerty", "chineseqwerty"};
+        }
+        if (name.contains("s3englishqwerty") || name.contains("englishqwerty")) {
+            return new String[]{"s3englishqwerty", "englishqwerty"};
+        }
+        if (name.contains("s9doublepinqwerty") || name.contains("doublepinqwerty")) {
+            return new String[]{"s9doublepinqwerty", "doublepinqwerty"};
+        }
+        if (name.contains("s8doublepint9") || name.contains("doublepint9")) {
+            return new String[]{"s8doublepint9", "doublepint9"};
+        }
+        if (name.contains("s17wubiqwerty") || name.contains("wubiqwerty")) {
+            return new String[]{"s17wubiqwerty", "wubiqwerty", "wubi"};
+        }
+        if (name.contains("s7stroket9") || name.contains("stroket9")) {
+            return new String[]{"s7stroket9", "stroket9", "stroke"};
+        }
+        if (name.contains("s1chineset9") || name.contains("chineset9")) {
+            return new String[]{"s1chineset9", "chineset9"};
+        }
+        return null;
     }
 
     private static boolean openLastMainKeyboard(InputMethodService service) {
@@ -812,7 +1164,7 @@ final class ActionExecutor {
             }
             return targetKeyboard != null && invokeKeyboardSwitch(modelClass, model, keyboardClass, targetKeyboard, new Bundle());
         } catch (Throwable throwable) {
-            HookEntry.log("return to main keyboard failed", throwable);
+            ActionRuntimeLogger.log("return to main keyboard failed", throwable);
             return false;
         }
     }
@@ -950,6 +1302,44 @@ final class ActionExecutor {
             }
         }
         return false;
+    }
+
+    private static Class<?> tryResolveClass(ClassLoader loader, String... candidates) {
+        for (String name : candidates) {
+            try {
+                return Class.forName(name, false, loader);
+            } catch (ClassNotFoundException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object resolveStaticSingleton(Class<?> clazz) {
+        try {
+            Field field = clazz.getDeclaredField("a");
+            field.setAccessible(true);
+            Object value = field.get(null);
+            if (value != null) return value;
+        } catch (Throwable ignored) {
+        }
+        for (Field field : clazz.getDeclaredFields()) {
+            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            try {
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value != null && clazz.isInstance(value)) return value;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object findBestEnumOrField(Class<?> clazz, String[] fieldNames, String[] nameNeedles) {
+        for (String name : fieldNames) {
+            Object result = enumOrStaticField(clazz, name);
+            if (result != null) return result;
+        }
+        return findKeyboardByNameNeedle(clazz, nameNeedles);
     }
 
     private static Object enumOrStaticField(Class<?> clazz, String name) {

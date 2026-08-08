@@ -2,6 +2,8 @@ package com.kevcore.wetyper
 
 import android.content.Context
 import android.media.MediaDrm
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -21,19 +23,40 @@ class ActivationService {
         private const val KEY_ACTIVATED = "is_activated"
         private const val KEY_LICENSE_KEY = "license_key"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_DEVICE_ID_CANDIDATES = "device_id_candidates"
         private const val KEY_ACTIVATION_TIME = "activation_time"
+        private const val KEY_LAST_SERVER_VERIFIED_TIME = "last_server_verified_time"
+        private const val KEY_LAST_SERVER_VERIFIED_ELAPSED = "last_server_verified_elapsed"
+        private const val KEY_LAST_SERVER_VERIFIED_BOOT_COUNT = "last_server_verified_boot_count"
         private const val KEY_RANDOM_DEVICE_ID = "random_device_id"
+        private const val MAX_UNVERIFIED_OFFLINE_MS = 30L * 24L * 60L * 60L * 1000L
         private const val INVALID_ANDROID_ID = "9774d56d682e549c"
         private const val PUBLIC_DEVICE_ID_DIR = ".wetyper"
         private const val PUBLIC_DEVICE_ID_FILE = "device_id"
         private val WIDEVINE_UUID: UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
         
+        @Volatile
+        private var embeddedPrefs: android.content.SharedPreferences? = null
+
+        @JvmStatic
+        fun bindEmbeddedPreferences(preferences: android.content.SharedPreferences?) {
+            embeddedPrefs = preferences
+        }
+
+        private fun preferences(context: Context): android.content.SharedPreferences =
+            embeddedPrefs ?: ActionConfig.namedPrefs(context, PREFS_NAME)
+
         /**
          * 获取设备唯一标识符
          * 优先使用 Widevine ID；失败后使用 ANDROID_ID + MODEL + BOARD；全部失败时生成并持久化随机 UUID。
          */
         @JvmStatic
         fun getDeviceId(context: Context): String {
+            val prefs = preferences(context)
+            prefs.getString(KEY_DEVICE_ID, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+            readPublicRandomDeviceId()?.let { return it }
             return resolveWidevineDeviceId()
                 ?: resolveAndroidBuildDeviceId(context)
                 ?: resolvePersistentRandomDeviceId(context)
@@ -41,10 +64,36 @@ class ActivationService {
 
         @JvmStatic
         fun getDeviceIdCandidates(context: Context): List<String> {
-            return listOfNotNull(
-                getDeviceId(context),
-                getLegacyAndroidDeviceId(context)
-            ).distinct()
+            val stableCandidates = getStableDeviceIdCandidates(context)
+            return (listOf(getDeviceId(context)) + stableCandidates)
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .distinct()
+        }
+
+        /**
+         * Stable candidates that can be reproduced without minting a fresh
+         * fallback UUID. Embedded NPatch restore uses this list so a backend
+         * lookup is attempted with the exact IDs the standalone module could
+         * have bound previously.
+         */
+        @JvmStatic
+        fun getStableDeviceIdCandidates(context: Context): List<String> {
+            val prefs = preferences(context)
+            val storedCandidates = prefs.getStringSet(KEY_DEVICE_ID_CANDIDATES, emptySet())
+                .orEmpty()
+                .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+            return (listOfNotNull(
+                prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() },
+                readPublicRandomDeviceId(),
+                resolveWidevineDeviceId(),
+                resolveAndroidBuildDeviceId(context),
+                getLegacyAndroidDeviceId(context),
+                prefs.getString(KEY_RANDOM_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+            ) + storedCandidates)
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .distinct()
         }
         
         /**
@@ -90,7 +139,7 @@ class ActivationService {
 
         private fun resolvePersistentRandomDeviceId(context: Context): String {
             readPublicRandomDeviceId()?.let { return it }
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             prefs.getString(KEY_RANDOM_DEVICE_ID, null)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { return it }
@@ -128,12 +177,69 @@ class ActivationService {
             return digest.fold("") { str, it -> str + "%02x".format(it) }
         }
         
+        fun hasValidatedNetwork(context: Context): Boolean {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = manager.activeNetwork ?: return false
+            val capabilities = manager.getNetworkCapabilities(network) ?: return false
+            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+        @JvmStatic
+        fun recordServerVerification(context: Context) {
+            val verifiedTime = System.currentTimeMillis()
+            val verifiedElapsed = android.os.SystemClock.elapsedRealtime()
+            val bootCount = runCatching {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+            }.getOrDefault(0)
+            val prefs = preferences(context)
+            val saved = runCatching {
+                prefs.edit()
+                    .putLong(KEY_LAST_SERVER_VERIFIED_TIME, verifiedTime)
+                    .putLong(KEY_LAST_SERVER_VERIFIED_ELAPSED, verifiedElapsed)
+                    .putInt(KEY_LAST_SERVER_VERIFIED_BOOT_COUNT, bootCount)
+                    .commit()
+            }.getOrDefault(false)
+            if (!saved) {
+                // Modern remote preferences exposed to the hook process can be read-only.
+                // Verification success must never crash the IME; migration/settings paths
+                // persist these timestamps in their writable preference owner.
+                android.util.Log.w("WeTyperActivation", "Skip verification timestamp write: preferences are read-only")
+            }
+        }
+
+        @JvmStatic
+        fun isLongOfflineExpired(context: Context): Boolean {
+            val prefs = preferences(context)
+            val verifiedWall = prefs.getLong(
+                KEY_LAST_SERVER_VERIFIED_TIME,
+                prefs.getLong(KEY_ACTIVATION_TIME, 0L)
+            )
+            if (verifiedWall <= 0L) return true
+            val nowWall = System.currentTimeMillis()
+            if (nowWall < verifiedWall - 120_000L) return true
+            val currentBoot = runCatching {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+            }.getOrDefault(0)
+            val savedBoot = prefs.getInt(KEY_LAST_SERVER_VERIFIED_BOOT_COUNT, currentBoot)
+            val elapsed = if (savedBoot == currentBoot) {
+                val verifiedElapsed = prefs.getLong(KEY_LAST_SERVER_VERIFIED_ELAPSED, 0L)
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                if (verifiedElapsed > 0L && nowElapsed >= verifiedElapsed) nowElapsed - verifiedElapsed
+                else nowWall - verifiedWall
+            } else {
+                nowWall - verifiedWall
+            }
+            return elapsed < 0L || elapsed > MAX_UNVERIFIED_OFFLINE_MS
+        }
+
         /**
          * 检查是否已激活
          */
         @JvmStatic
         fun isActivated(context: Context): Boolean {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             return prefs.getBoolean(KEY_ACTIVATED, false)
         }
         
@@ -142,7 +248,7 @@ class ActivationService {
          */
         @JvmStatic
         fun getLicenseKey(context: Context): String? {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             return prefs.getString(KEY_LICENSE_KEY, null)
         }
         
@@ -151,10 +257,91 @@ class ActivationService {
          */
         @JvmStatic
         fun getActivationTime(context: Context): Long {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             return prefs.getLong(KEY_ACTIVATION_TIME, 0)
         }
-        
+
+        @JvmStatic
+        fun getLastVerifiedTime(context: Context): Long {
+            return preferences(context).getLong(KEY_LAST_SERVER_VERIFIED_TIME, 0L)
+        }
+
+        @JvmStatic
+        fun getLastVerifiedElapsed(context: Context): Long {
+            return preferences(context).getLong(KEY_LAST_SERVER_VERIFIED_ELAPSED, 0L)
+        }
+
+        @JvmStatic
+        fun getLastVerifiedBootCount(context: Context): Int {
+            return preferences(context).getInt(KEY_LAST_SERVER_VERIFIED_BOOT_COUNT, 0)
+        }
+
+        /**
+         * Save activation from bridge migration — includes all timestamp fields
+         * so verification state carries over from the installed module.
+         */
+        @JvmStatic
+        fun saveActivationFromBridge(
+            context: Context,
+            licenseKey: String,
+            deviceId: String,
+            activationTime: Long,
+            verifiedTime: Long,
+            verifiedElapsed: Long,
+            verifiedBootCount: Int = runCatching {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+            }.getOrDefault(0),
+            deviceIdCandidates: List<String> = emptyList()
+        ) {
+            val prefs = preferences(context)
+            val now = System.currentTimeMillis()
+            val mergedCandidates = (listOf(deviceId) + deviceIdCandidates + getStableDeviceIdCandidates(context))
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .distinct()
+            val storedDeviceId = deviceId.trim().takeIf { it.isNotBlank() }
+                ?: mergedCandidates.firstOrNull()
+                ?: getDeviceId(context)
+            prefs.edit().apply {
+                putBoolean(KEY_ACTIVATED, true)
+                putString(KEY_LICENSE_KEY, licenseKey)
+                putString(KEY_DEVICE_ID, storedDeviceId)
+                putStringSet(KEY_DEVICE_ID_CANDIDATES, (listOf(storedDeviceId) + mergedCandidates).toSet())
+                putLong(KEY_ACTIVATION_TIME, activationTime.takeIf { it > 0L } ?: now)
+                putLong(KEY_LAST_SERVER_VERIFIED_TIME, verifiedTime.takeIf { it > 0L }
+                    ?: activationTime.takeIf { it > 0L } ?: now)
+                putLong(KEY_LAST_SERVER_VERIFIED_ELAPSED, verifiedElapsed.takeIf { it > 0L }
+                    ?: android.os.SystemClock.elapsedRealtime())
+                putInt(KEY_LAST_SERVER_VERIFIED_BOOT_COUNT, verifiedBootCount)
+            }.commit()
+            storedDeviceId.takeIf { it.isNotBlank() }?.let(::writePublicRandomDeviceId)
+            makePrefsReadable(context)
+            syncActivationToHookConfig(context, true)
+            setSystemProperty(context, true)
+        }
+
+        @JvmStatic
+        fun saveActivationFromBackend(
+            context: Context,
+            licenseKey: String,
+            deviceId: String,
+            deviceIdCandidates: List<String> = emptyList()
+        ) {
+            val now = System.currentTimeMillis()
+            saveActivationFromBridge(
+                context = context,
+                licenseKey = licenseKey,
+                deviceId = deviceId,
+                activationTime = now,
+                verifiedTime = now,
+                verifiedElapsed = android.os.SystemClock.elapsedRealtime(),
+                verifiedBootCount = runCatching {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+                }.getOrDefault(0),
+                deviceIdCandidates = deviceIdCandidates
+            )
+        }
+
         /**
          * 保存激活状态
          * @param context 上下文
@@ -162,14 +349,28 @@ class ActivationService {
          */
         @JvmStatic
         fun saveActivation(context: Context, licenseKey: String) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             val deviceId = getDeviceId(context)
             
+            val now = System.currentTimeMillis()
+            writePublicRandomDeviceId(deviceId)
             prefs.edit().apply {
                 putBoolean(KEY_ACTIVATED, true)
                 putString(KEY_LICENSE_KEY, licenseKey)
                 putString(KEY_DEVICE_ID, deviceId)
-                putLong(KEY_ACTIVATION_TIME, System.currentTimeMillis())
+                putStringSet(
+                    KEY_DEVICE_ID_CANDIDATES,
+                    (listOf(deviceId) + getStableDeviceIdCandidates(context)).toSet()
+                )
+                putLong(KEY_ACTIVATION_TIME, now)
+                putLong(KEY_LAST_SERVER_VERIFIED_TIME, now)
+                putLong(KEY_LAST_SERVER_VERIFIED_ELAPSED, android.os.SystemClock.elapsedRealtime())
+                putInt(
+                    KEY_LAST_SERVER_VERIFIED_BOOT_COUNT,
+                    runCatching {
+                        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+                    }.getOrDefault(0)
+                )
             }.commit()
             makePrefsReadable(context)
             syncActivationToHookConfig(context, true)
@@ -184,7 +385,7 @@ class ActivationService {
          */
         @JvmStatic
         fun clearActivation(context: Context) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             prefs.edit().clear().commit()
             makePrefsReadable(context)
             syncActivationToHookConfig(context, false)
@@ -199,7 +400,7 @@ class ActivationService {
          */
         @JvmStatic
         fun validateActivation(context: Context): Boolean {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = preferences(context)
             val isActivated = prefs.getBoolean(KEY_ACTIVATED, false)
             val deviceId = prefs.getString(KEY_DEVICE_ID, null)
             val currentDeviceId = getDeviceId(context)
@@ -208,6 +409,7 @@ class ActivationService {
             if (!isActivated || deviceId !in deviceIdCandidates) {
                 return false
             }
+            deviceId?.takeIf { it.isNotBlank() }?.let(::writePublicRandomDeviceId)
             if (deviceId != currentDeviceId) {
                 prefs.edit().putString(KEY_DEVICE_ID, currentDeviceId).commit()
                 makePrefsReadable(context)
@@ -232,7 +434,7 @@ class ActivationService {
         }
 
         /**
-         * 让 Xposed 进程可以通过 XSharedPreferences 读取模块自己的激活状态。
+         * 让宿主进程可以通过 Direct Boot/runtime preferences 读取模块自己的激活状态。
          */
         @JvmStatic
         fun makePrefsReadable(context: Context) {
@@ -265,8 +467,12 @@ class ActivationService {
                 val prefs = ActionConfig.prefs(context)
                 val now = System.currentTimeMillis()
                 val version = maxOf(now, prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, 0L) + 1L)
+                val userEnabled = prefs.getBoolean(
+                    ActionConfig.KEY_MODULE_USER_ENABLED,
+                    ActionConfig.DEFAULT_MODULE_USER_ENABLED
+                )
                 val editor = prefs.edit()
-                    .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, activated)
+                    .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, activated && userEnabled)
                     .putLong(ActionConfig.KEY_CONFIG_VERSION, version)
                 editor.commit()
                 ActionConfig.makePrefsReadable(context)

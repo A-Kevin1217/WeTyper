@@ -1,6 +1,7 @@
 package com.xposed.wetypehook
 
 import java.io.File
+import java.util.zip.ZipFile
 
 object ModuleRuntime {
     @Volatile
@@ -8,16 +9,25 @@ object ModuleRuntime {
 
     fun updateModuleApkPath(path: String?) {
         if (path.isNullOrBlank()) return
-        configuredModuleApkPath = path
+        if (hasModuleMarker(path)) {
+            configuredModuleApkPath = path
+        }
+    }
+
+    fun updateModuleApkPathFromEmbeddedCandidate(path: String?) {
+        if (path.isNullOrBlank()) return
+        if (hasModuleMarker(path)) {
+            configuredModuleApkPath = path
+        }
     }
 
     fun resolveModuleApkPath(anchorClass: Class<*> = MainHook::class.java): String? {
-        configuredModuleApkPath?.takeIf(::isUsableApkPath)?.let { return it }
+        configuredModuleApkPath?.takeIf(::isUsableModuleApkPath)?.let { return it }
 
         val resolvedFromCodeSource = runCatching {
             anchorClass.protectionDomain?.codeSource?.location?.toURI()?.let { File(it).absolutePath }
         }.getOrNull()
-        if (isUsableApkPath(resolvedFromCodeSource)) {
+        if (isUsableModuleApkPath(resolvedFromCodeSource)) {
             configuredModuleApkPath = resolvedFromCodeSource
             return resolvedFromCodeSource
         }
@@ -27,9 +37,9 @@ object ModuleRuntime {
                 ?.toString()
                 ?.substringAfter("file:")
                 ?.substringBefore("!/")
-                ?.takeIf(::isUsableApkPath)
+                ?.takeIf(::isUsableModuleApkPath)
         }.getOrNull()
-        if (isUsableApkPath(resolvedFromResource)) {
+        if (isUsableModuleApkPath(resolvedFromResource)) {
             configuredModuleApkPath = resolvedFromResource
             return resolvedFromResource
         }
@@ -40,5 +50,17 @@ object ModuleRuntime {
     private fun isUsableApkPath(path: String?): Boolean {
         if (path.isNullOrBlank()) return false
         return runCatching { File(path).exists() && File(path).isFile }.getOrDefault(false)
+    }
+
+    private fun isUsableModuleApkPath(path: String?): Boolean =
+        !path.isNullOrBlank() && hasModuleMarker(path)
+
+    private fun hasModuleMarker(path: String): Boolean {
+        if (!isUsableApkPath(path)) return false
+        return runCatching {
+            ZipFile(path).use { zip ->
+                zip.getEntry("META-INF/xposed/java_init.list") != null
+            }
+        }.getOrDefault(false)
     }
 }

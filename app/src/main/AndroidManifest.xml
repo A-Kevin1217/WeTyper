@@ -1,38 +1,56 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <permission
+        android:name="com.kevcore.wetyper.permission.REQUEST_CLIPBOARD_HISTORY"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.kevcore.wetyper.permission.REQUEST_CLIPBOARD_HISTORY" />
+
+    <queries>
+        <!--
+             NPatch embedded settings query the standalone module provider
+             before the UI is composed. Keep both package and authority
+             visible on Android 11+ so ContentResolver.query() can reach the
+             installed com.kevcore.wetyper activation bridge.
+        -->
+        <package android:name="com.kevcore.wetyper" />
+        <package android:name="com.tencent.wetype" />
+        <provider android:authorities="com.kevcore.wetyper.activation-bridge" />
+    </queries>
 
     <application
+        android:name="com.kevcore.wetyper.WeTyperApplication"
         android:allowBackup="false"
+        android:description="@string/xposed_description"
         android:icon="@drawable/icon"
         android:label="@string/app_name"
         android:theme="@style/AppTheme">
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposedsharedprefs"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="微信输入法增强模块" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="82" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/HookList" />
-
         <meta-data
             android:name="monet_usage_base_url"
             android:value="https://monet-apptracker.pages.dev" />
         <meta-data
             android:name="monet_usage_token"
             android:value="mau_GE3M6PP_sH4VV79lFl_U1Ordk4GFj8vkFiBQOGNX3Xx-cTA8" />
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:process=":hld"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="${applicationId}.XposedService"
+            android:exported="true"
+            android:process=":hld" />
 
         <provider
             android:name="com.monet.apptracker.usage.MonetUsageProvider"
@@ -40,19 +58,33 @@
             android:exported="false"
             android:initOrder="100" />
 
+        <!--
+             Activation bridge for embedded NPatch migration.
+             exported=true is required because WeType's process (different UID)
+             needs to query this provider for activation migration.
+             Runtime caller validation in ActivationBridgeProvider.query()
+             restricts access to WeTyper and WeType packages only.
+         -->
+        <provider
+            android:name=".ActivationBridgeProvider"
+            android:authorities="com.kevcore.wetyper.activation-bridge"
+            android:exported="true" />
+
         <provider
             android:name=".CustomFontProvider"
             android:authorities="${applicationId}.font-provider"
             android:exported="true"
+            android:process=":hld"
             android:grantUriPermissions="true" />
 
         <activity
             android:name=".SettingsActivity"
-            android:excludeFromRecents="true"
+            android:excludeFromRecents="false"
             android:exported="true"
             android:process=":hld"
-            android:screenOrientation="portrait"
-            android:windowSoftInputMode="adjustNothing">
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/AppTheme.Starting">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.INFO" />
@@ -72,6 +104,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <receiver
+            android:name=".HostUpSymbolReceiver"
+            android:exported="true"
+            android:process=":hld">
+            <intent-filter>
+                <action android:name="com.kevcore.wetyper.action.HOST_UP_SYMBOLS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Invoked only through a one-shot mutable PendingIntent created by SettingsActivity. -->
+        <receiver
+            android:name=".HostRuntimeDefaultsReceiver"
+            android:exported="false"
+            android:process=":hld" />
+
+        <receiver
+            android:name=".WeTypeClipboardHistoryReceiver"
+            android:exported="false"
+            android:process=":hld" />
 
         <receiver
             android:name=".StatusReceiver"
