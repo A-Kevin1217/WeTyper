@@ -91,11 +91,6 @@ object ModernConfigReloadHooks {
         loadedModulePath = moduleApkPath
         loadedModuleStamp = moduleStamp(moduleApkPath)
         processName = currentProcessName
-        if (!currentProcessName.endsWith(":hld")) {
-            PersistentDebugLogger.stop()
-            Log.i("Diagnostic: Skip Modern config receiver outside IME process=$currentProcessName")
-            return
-        }
         PersistentDebugLogger.configure(
             appContext,
             ActionConfig.getBooleanForHook(
@@ -107,6 +102,10 @@ object ModernConfigReloadHooks {
                 ActionConfig.DEFAULT_DEBUG_LOG_MAX_MB
             )
         )
+        if (!currentProcessName.endsWith(":hld")) {
+            Log.i("Diagnostic: Skip Modern config receiver outside IME process=$currentProcessName; persistent logger follows debug switch")
+            return
+        }
         if (registeredContext === appContext && receiver != null) return
         registeredContext?.let(::unregister)
         registeredContext = appContext

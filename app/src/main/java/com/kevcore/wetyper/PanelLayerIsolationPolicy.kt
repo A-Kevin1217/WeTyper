@@ -27,8 +27,6 @@ internal object PanelLayerIsolationPolicy {
 
     fun mayMutateUnderlay(kind: PanelKind): Boolean =
         kind == PanelKind.Clipboard ||
-            kind == PanelKind.KeyboardLayoutSelector ||
-            kind == PanelKind.SettingPanel ||
             kind == PanelKind.Emoji ||
             kind == PanelKind.ImagePreview
 

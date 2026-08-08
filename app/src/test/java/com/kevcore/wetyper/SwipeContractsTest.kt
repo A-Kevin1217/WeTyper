@@ -82,7 +82,7 @@ class SwipeLabelOffsetContractTest {
         assertTrue(config.contains("Compatibility fallback only"))
         assertTrue(runtime.contains("downLabelOffsetX(keyId)"))
         assertTrue(runtime.contains("upLabelOffsetX(keyId)"))
-        assertTrue(runtime.contains("placeLabelInkInsideKey("))
+        assertTrue(runtime.contains("placeDownLabelInkInsideKey("))
         assertFalse(java.io.File("src/main/java/com/kmodules/wxswipe/HookEntry.java").exists())
         val actionSettings = java.io.File(
             "src/main/java/com/kevcore/wetyper/ModernActionSettings.kt"

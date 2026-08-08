@@ -185,8 +185,8 @@ class FontSourcePolicyTest {
 
 // Source: NarrowImeArtifactMigrationContractTest.kt
 class NarrowImeArtifactMigrationContractTest {
-    private val window = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
-    private val resource = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val window = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
+    private val resource = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun panelChromeUsesExactBoundedAncestorsAndIdentityLeases() {
         assertTrue(window.contains("WETYPE_EXACT_CHROME_PANEL_ROOTS"))
         assertTrue(window.contains("while (current != null && depth++ < 8)"))

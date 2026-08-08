@@ -139,7 +139,29 @@ object Log {
         val throwable = message as? Throwable
         val tag = HookEnvironment.logTag()
         HookEnvironment.backend().log(priority, tag, "[$level] $text", throwable)
-        PersistentDebugLogger.append(level, tag, text, throwable)
+        if (shouldPersist(level, text, throwable)) {
+            PersistentDebugLogger.append(level, tag, text, throwable)
+        }
+    }
+
+    @JvmStatic
+    fun shouldPersist(level: String, text: String, throwable: Throwable?): Boolean {
+        if (level == "ERROR" || throwable != null) return true
+        val normalized = text.lowercase()
+        if (normalized.contains("failed") ||
+            normalized.contains("fail-closed") ||
+            normalized.contains("error") ||
+            normalized.contains("exception") ||
+            normalized.contains("crash") ||
+            normalized.contains("missing") ||
+            normalized.contains("not found") ||
+            normalized.contains("unavailable") ||
+            normalized.contains("reject") ||
+            normalized.contains("timeout")
+        ) {
+            return true
+        }
+        return !text.startsWith("Diagnostic:") && !text.startsWith("Success:")
     }
 }
 

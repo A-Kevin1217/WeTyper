@@ -427,7 +427,9 @@ object ModernExpandedCandidateHooks {
                     if ((applyingStyleDepth.get() ?: 0) > 0) return@hookAfter
                     val view = param.thisObject as? View ?: return@hookAfter
                     when {
-                        isExpandedStrokeItem(view) -> view.post { applyStrokeItemStyle(view, "selected_write") }
+                        isExpandedStrokeItem(view) -> {
+                            scheduleStrokeFilterStyle(nearestStrokeFilter(view) ?: view)
+                        }
                         isExpandedPinyinItem(view) -> {
                             val root = nearestExpandedRoot(view) ?: return@hookAfter
                             view.post { applyPinyinItemStyle(view, root, "selection_bind") }
@@ -461,7 +463,13 @@ object ModernExpandedCandidateHooks {
         }
         if (!root.post {
                 pendingRootReapplies.remove(root)
-                if (root.isAttachedToWindow) applyRootPolish(root, wordGridIdName, reason)
+                if (!root.isAttachedToWindow) return@post
+                applyRootPolish(root, wordGridIdName, reason)
+                root.postDelayed({
+                    if (root.isAttachedToWindow) {
+                        applyRootPolish(root, wordGridIdName, "${reason}_settled")
+                    }
+                }, 16L)
             }) {
             pendingRootReapplies.remove(root)
         }
@@ -500,6 +508,15 @@ object ModernExpandedCandidateHooks {
             }
         }
         applyFirstStrokeSeparators(root, "stroke_bind")
+    }
+
+    private fun nearestStrokeFilter(view: View): View? {
+        var current: View? = view
+        repeat(8) {
+            if (current?.javaClass?.name == STROKE_FILTER) return current
+            current = current?.parent as? View
+        }
+        return null
     }
 
     private fun applyFirstStrokeSeparators(strokeFilter: View, reason: String) {
@@ -566,7 +583,7 @@ object ModernExpandedCandidateHooks {
         try {
             val style = WeTypeSettings.getExpandedCandidateStyleXposed(item.context)
             val dark = isDark(item.context)
-            val selected = item.isSelected || item.isPressed || item.isActivated
+            val selected = item.isSelected || item.isActivated
             val surface = if (selected) style.strokeSelected else style.strokeNormal
             applyVisualLease(item, nearestExpandedRoot(item) ?: return, ExpandedCandidateIdentityPolicy.Region.StrokeItem, expandedCandidateDrawable(
                 item,

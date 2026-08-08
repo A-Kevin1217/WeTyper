@@ -28,17 +28,16 @@ class WeTyperApplication : Application(), XposedServiceHelper.OnServiceListener 
     override fun onCreate() {
         super.onCreate()
         val processName = currentProcessName()
-        if (!processName.endsWith(":hld")) {
-            PersistentDebugLogger.stop()
-            Log.i(TAG, "Skip remote preference listeners outside module :hld process=$processName")
-            return
-        }
         val prefs = ActionConfig.prefs(this)
         PersistentDebugLogger.configure(
             this,
             prefs.getBoolean(ActionConfig.KEY_DEBUG_LOG_ENABLED, ActionConfig.DEFAULT_DEBUG_LOG_ENABLED),
             prefs.getInt(ActionConfig.KEY_DEBUG_LOG_MAX_MB, ActionConfig.DEFAULT_DEBUG_LOG_MAX_MB)
         )
+        if (!processName.endsWith(":hld")) {
+            Log.i(TAG, "Skip remote preference listeners outside module :hld process=$processName; persistent logger follows debug switch")
+            return
+        }
         PREFERENCE_GROUPS.forEach { group ->
             ActionConfig.namedPrefs(this, group).also { preferences ->
                 localPreferences[group] = preferences

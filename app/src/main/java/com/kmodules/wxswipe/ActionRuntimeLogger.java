@@ -9,12 +9,18 @@ final class ActionRuntimeLogger {
     }
 
     static void log(String message) {
-        Log.i(TAG, message == null ? "null" : message);
-        PersistentDebugLogger.append("INFO", TAG, message);
+        String text = message == null ? "null" : message;
+        Log.i(TAG, text);
+        if (com.xposed.wetypehook.xposed.Log.shouldPersist("INFO", text, null)) {
+            PersistentDebugLogger.append("INFO", TAG, text);
+        }
     }
 
     static void log(String message, Throwable throwable) {
-        Log.i(TAG, message == null ? "null" : message, throwable);
-        PersistentDebugLogger.append("ERROR", TAG, message, throwable);
+        String text = message == null ? "null" : message;
+        Log.i(TAG, text, throwable);
+        if (com.xposed.wetypehook.xposed.Log.shouldPersist("ERROR", text, throwable)) {
+            PersistentDebugLogger.append("ERROR", TAG, text, throwable);
+        }
     }
 }

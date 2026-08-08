@@ -273,7 +273,7 @@ import com.kevcore.wetyper.DynamicColorExpression
 import com.kevcore.wetyper.HostRuntimeDefaultsClient
 import com.kevcore.wetyper.HostRuntimeDefaultsResult
 import com.kevcore.wetyper.LabelInkBounds
-import com.kevcore.wetyper.placeLabelInkInsideKey
+import com.kevcore.wetyper.placeDownLabelInkInsideKey
 import com.kevcore.wetyper.placeUpLabelInkInsideKey
 import com.kevcore.wetyper.SettingsBottomBarIndicatorPolicy
 import com.kevcore.wetyper.SettingsBackgroundSamplingPolicy
@@ -345,8 +345,7 @@ class SettingsActivity : ComponentActivity() {
             syncPersonalizationPrefs(
                 this,
                 prefs,
-                readAppearanceEnabled(this, prefs),
-                prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
+                readAppearanceEnabled(this, prefs)
             )
             ActionConfig.makePrefsReadable(this)
             broadcastCurrentConfig(prefs)
@@ -733,10 +732,6 @@ class SettingsActivity : ComponentActivity() {
         }
         if (prefs.contains("keep_symbol_panel")) {
             editor.remove("keep_symbol_panel")
-            changed = true
-        }
-        if (prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, false)) {
-            editor.putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, false)
             changed = true
         }
         if (!prefs.getBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)) {
@@ -2353,9 +2348,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var emojiWallpaperName by remember(appearanceResetToken) {
         mutableStateOf(prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME)
     }
-    var candidateFirstFollowBrand by remember(appearanceResetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND))
-    }
     var showLauncherIcon by remember { mutableStateOf(prefs.getBoolean("show_launcher_icon", true)) }
     var silentBackgroundEnabled by remember {
         mutableStateOf(SilentBackgroundPreference.read(prefs))
@@ -2784,10 +2776,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, customLogoPath)
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, customLogoName)
                 .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
-                .putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, candidateFirstFollowBrand)
                 .remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
         ).commit()
-        syncPersonalizationPrefs(context, prefs, appearanceEnabled, candidateFirstFollowBrand)
+        syncPersonalizationPrefs(context, prefs, appearanceEnabled)
         ActionConfig.makePrefsReadable(context)
         broadcast(if (restartIme) ActionConfig.ACTION_RESTART_IME else ActionConfig.ACTION_RELOAD)
         publishTopbarStatus(
@@ -2842,10 +2833,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, customLogoPath)
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, customLogoName)
                 .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
-                .putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, candidateFirstFollowBrand)
                 .remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
         ).commit()
-        syncPersonalizationPrefs(context, prefs, appearanceEnabled, candidateFirstFollowBrand)
+        syncPersonalizationPrefs(context, prefs, appearanceEnabled)
         ActionConfig.makePrefsReadable(context)
         broadcast(ActionConfig.ACTION_RELOAD)
         if (!saved) publishTopbarStatus("外观设置保存失败")
@@ -2898,8 +2888,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         syncPersonalizationPrefs(
             context,
             prefs,
-            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED,
-            ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND
+            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
         )
         ActionConfig.makePrefsReadable(context)
         broadcast(ActionConfig.ACTION_RELOAD)
@@ -2931,10 +2920,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         context,
                         prefs,
                         appearanceEnabled,
-                        prefs.getBoolean(
-                            ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND,
-                            ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND
-                        )
                     )
                     ActionConfig.makePrefsReadable(context)
                     broadcast(ActionConfig.ACTION_RELOAD)
@@ -3233,7 +3218,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         clipboardWallpaperName = prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_NAME
         emojiWallpaperEnabled = prefs.getBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_ENABLED)
         emojiWallpaperName = prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME
-        candidateFirstFollowBrand = prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
         miuiBottomEnabled = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED)
         oppoBottomEnabled = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED) && !miuiBottomEnabled
         moduleEnablement = ModuleEnablementOperation.idle(
@@ -3268,8 +3252,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         refreshLocalStateFromPrefs()
         interfaceEffectStrengthExpanded = prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)
         val importedAppearance = readAppearanceEnabled(context, prefs)
-        val importedFollowBrand = prefs.getBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
-        syncPersonalizationPrefs(context, prefs, importedAppearance, importedFollowBrand)
+        syncPersonalizationPrefs(context, prefs, importedAppearance)
         isActivated = ActivationManager.isActivated(context)
         ActivationService.syncActivationToHookConfig(context, isActivated)
         ActionConfig.makePrefsReadable(context)
@@ -4660,7 +4643,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                                 }
                                 M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "候选词颜色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "候选词颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
                                 M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             } else {
@@ -4692,7 +4677,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                                 }
                                 M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "候选词颜色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "候选词颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
                                 M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             }
@@ -5307,7 +5294,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 showResetAppearanceDialog = false
                 resetAppearance(prefs)
                 appearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-                candidateFirstFollowBrand = ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND
                 appearanceResetToken++
                 saveSettings(false)
             }
@@ -12154,7 +12140,7 @@ private fun SwipeLabelSquarePreview(
                         keyLeft, keyTop, keyRight, keyBottom, inkBounds(upText),
                         upX * density, upY * density, landscape = false
                     )
-                    val downPlacement = placeLabelInkInsideKey(
+                    val downPlacement = placeDownLabelInkInsideKey(
                         keyLeft, keyTop, keyRight, keyBottom, inkBounds(downText),
                         downX * density, downY * density
                     )
@@ -14313,7 +14299,6 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT)
-        .putBoolean(ActionConfig.KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND, ActionConfig.DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND)
         .putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
         .putInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
         .putBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED)
@@ -14403,8 +14388,7 @@ private fun resetAppearance(prefs: SharedPreferences) {
 private fun syncPersonalizationPrefs(
     context: Context,
     prefs: SharedPreferences,
-    appearanceEnabled: Boolean,
-    candidateFirstFollowBrand: Boolean
+    appearanceEnabled: Boolean
 ) {
     val blurEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
@@ -14623,7 +14607,6 @@ private fun syncPersonalizationPrefs(
         .putBoolean("panel_hide_enabled", prefs.getBoolean(ActionConfig.KEY_UI_PANEL_HIDE_ENABLED, ActionConfig.DEFAULT_UI_PANEL_HIDE_ENABLED))
         .putBoolean("system_font_enabled", prefs.getBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED))
         .putBoolean("brand_color_direct", brandColorDirect)
-        .putBoolean("candidate_first_color_follow_brand", candidateFirstFollowBrand)
         .putBoolean("logo_enabled", effectiveLogoEnabled)
         .putBoolean("logo_hide_enabled", !effectiveLogoEnabled)
         .putBoolean("force_p_logo_enabled", effectiveForcePLogoEnabled)

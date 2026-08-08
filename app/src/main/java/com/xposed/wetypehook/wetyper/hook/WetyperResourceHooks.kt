@@ -34,6 +34,7 @@ import android.view.InflateException
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
 import com.kevcore.wetyper.LongPressSymbolReplacementPolicy
 import com.kevcore.wetyper.ModernActionSettings
 import com.kevcore.wetyper.FontLayoutCoveragePolicy
@@ -138,8 +139,6 @@ internal object WeTypeResourceHooks {
     private const val LOGO_DARK_BG_ALPHA_FRACTION = 0.2f
     private const val CANDIDATE_SELF_VIEW_PACKAGE =
         "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview."
-    private const val CANDIDATE_WITH_EXTRA_COMPANION_CLASS =
-        "com.tencent.wetype.plugin.hld.candidate.b\$a"
     private const val CANDIDATE_SCROLL_VIEW_CLASS =
         "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView"
     private const val CANDIDATE_VIEW_CLASS =
@@ -224,18 +223,20 @@ internal object WeTypeResourceHooks {
     private var numberSwitchCanvasTypefaceHookInstalled = false
     @Volatile
     private var numberSwitchTextDrawerHookInstalled = false
-    private val candidateTextDrawDepth = object : ThreadLocal<Int>() {
-        override fun initialValue(): Int = 0
-    }
-    private val candidateTextDrawContext = object : ThreadLocal<Context?>() {
-        override fun initialValue(): Context? = null
-    }
     @Volatile
     private var firstCandidateTypefaceHookInstalled = false
     @Volatile
     private var candidateTextColorHookInstalled = false
     @Volatile
-    private var candidateTextDrawScopeHookInstalled = false
+    private var candidateBackgroundAlphaHookInstalled = false
+    @Volatile
+    private var candidateBackgroundCornerHookInstalled = false
+    @Volatile
+    private var candidateBackgroundDrawReplacementHookInstalled = false
+    @Volatile
+    private var candidateBackgroundLeftMarginHookInstalled = false
+    @Volatile
+    private var candidatePinyinLeftMarginHookInstalled = false
     @Volatile
     private var transparentKeyDrawHookInstalled = false
     @Volatile
@@ -246,12 +247,6 @@ internal object WeTypeResourceHooks {
     }
     private val fontReplacementGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
-    }
-    private val candidateBackgroundDrawDepth = object : ThreadLocal<Int>() {
-        override fun initialValue(): Int = 0
-    }
-    private val candidateBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
     }
     @Volatile
     private var createFromAssetFontAppliedLogged = false
@@ -334,12 +329,19 @@ internal object WeTypeResourceHooks {
     }
     private data class FloatViewOutlineDrawScope(
         val hostClass: String,
+        val resources: Resources?,
+        val darkMode: Boolean,
         val pathOwners: Map<Int, FloatPopupPathOwnerPolicy.OwnerField>,
         val owner: FloatPopupPathOwnerPolicy.Scope = FloatPopupPathOwnerPolicy.Scope(),
         var order: Int = 0
     )
     private val floatViewOutlineDrawScope = object : ThreadLocal<FloatViewOutlineDrawScope?>() {
         override fun initialValue(): FloatViewOutlineDrawScope? = null
+    }
+    private val candidateBackgroundPaint = object : ThreadLocal<Paint>() {
+        override fun initialValue(): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
     }
     @Volatile
     private var floatViewOutlineDiagnosticCount = 0
@@ -2193,8 +2195,19 @@ internal object WeTypeResourceHooks {
                 val previous = floatViewOutlineDrawScope.get()
                 param.setObjectExtra("wetyper_previous_outline_scope", previous)
                 if (previous == null) {
+                    val ownerView = param.thisObject as? View
                     val pathOwners = resolveFloatPopupPathOwners(param.thisObject)
-                    floatViewOutlineDrawScope.set(FloatViewOutlineDrawScope(ownerClass.name, pathOwners))
+                    floatViewOutlineDrawScope.set(
+                        FloatViewOutlineDrawScope(
+                            ownerClass.name,
+                            ownerView?.resources,
+                            ownerView?.resources?.configuration?.uiMode?.let { uiMode ->
+                                uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                            } ?: isSystemDarkMode(),
+                            pathOwners
+                        )
+                    )
                     param.setObjectExtra("wetyper_entered_outline_scope", true)
                 }
             },
@@ -2219,8 +2232,8 @@ internal object WeTypeResourceHooks {
                     scope.pathOwners[System.identityHashCode(path)]
                         ?: FloatPopupPathOwnerPolicy.OwnerField.UNKNOWN
                 )
-                val layer = scope.owner.classify(signature)
                 scope.order++
+                val layer = scope.owner.classify(signature, scope.order)
                 if (floatViewOutlineDiagnosticCount < 6) {
                     floatViewOutlineDiagnosticCount++
                     Log.i(
@@ -2236,7 +2249,10 @@ internal object WeTypeResourceHooks {
                 if (layer == FloatPopupPathOwnerPolicy.Layer.BODY ||
                     layer == FloatPopupPathOwnerPolicy.Layer.SELECTED_OR_STROKE
                 ) {
-                    val background = WeTypeSettings.resolvePopupBackgroundArgbXposed(isSystemDarkMode())
+                    val background = WeTypeSettings.resolvePopupBackgroundArgbXposed(
+                        scope.darkMode,
+                        scope.resources
+                    )
                     if (background != null) {
                         param.setObjectExtra("wetyper_outline_original_color", paint.color)
                         paint.color = background
@@ -2252,23 +2268,22 @@ internal object WeTypeResourceHooks {
         Log.i("Success: Hook FloatViewOutline scoped Path owner=${ownerClass.name}")
     }
 
-    /**
-     * Resolve only the verified c/d/e Path fields on the concrete FloatView owner hierarchy.
-     * Unknown layouts deliberately remain UNKNOWN: they are logged but never recolored or skipped.
-     */
+    /** Resolve every concrete Path field while retaining the verified c/d/e roles when present. */
     private fun resolveFloatPopupPathOwners(owner: Any?): Map<Int, FloatPopupPathOwnerPolicy.OwnerField> {
         if (owner == null) return emptyMap()
         val result = mutableMapOf<Int, FloatPopupPathOwnerPolicy.OwnerField>()
         var clazz: Class<*>? = owner.javaClass
         while (clazz != null && View::class.java.isAssignableFrom(clazz)) {
             clazz.declaredFields.forEach { field ->
+                if (Modifier.isStatic(field.modifiers) ||
+                    !Path::class.java.isAssignableFrom(field.type)
+                ) return@forEach
                 val role = when (field.name) {
                     "c" -> FloatPopupPathOwnerPolicy.OwnerField.C_BODY
                     "d" -> FloatPopupPathOwnerPolicy.OwnerField.D_COVER
                     "e" -> FloatPopupPathOwnerPolicy.OwnerField.E_SELECTED
-                    else -> null
-                } ?: return@forEach
-                if (!Path::class.java.isAssignableFrom(field.type)) return@forEach
+                    else -> FloatPopupPathOwnerPolicy.OwnerField.UNKNOWN
+                }
                 runCatching {
                     field.isAccessible = true
                     (field.get(owner) as? Path)?.let { result[System.identityHashCode(it)] = role }
@@ -3835,20 +3850,10 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCandidateSpecialTextColor() {
-        hookCandidateTextDrawScope()
         if (candidateTextColorHookInstalled) return
         runCatching {
-            val candidateWithExtraCompanionClass =
-                loadClassOrNull(CANDIDATE_WITH_EXTRA_COMPANION_CLASS)
-                    ?: error("Failed to load CandidateWithExtra companion")
-            candidateWithExtraCompanionClass.findMethod {
-                name == "s" &&
-                    parameterTypes.size == 1 &&
-                    parameterTypes[0] == Int::class.javaPrimitiveType &&
-                    returnType == Int::class.javaPrimitiveType
-            }.hookAfter { param ->
-                param.result = currentWeTypeCandidateTextColor()
-                    ?: WeTypeSettings.getCandidateTextColorXposed(isSystemDarkMode())
+            resolveCandidateSpecialTextColorMethod().hookAfter { param ->
+                param.result = WeTypeSettings.getCandidateTextColorXposed(isSystemDarkMode())
             }
             candidateTextColorHookInstalled = true
             Log.i("Success: Hook candidate special text color")
@@ -3858,40 +3863,48 @@ internal object WeTypeResourceHooks {
         }
     }
 
-    private fun hookCandidateTextDrawScope() {
-        if (candidateTextDrawScopeHookInstalled) return
-        runCatching {
-            val candidateViewClass = resolveCandidateSelfViewBaseClass()
-            val drawMethod = findCandidateDrawMethod(candidateViewClass, "P", requirePrivate = false)
-                ?: findCandidateDrawMethod(candidateViewClass, "e", requirePrivate = true)
-                ?: error("Failed to find candidate text draw scope method")
-            drawMethod.hookBeforeAfter(
-                before = { param ->
-                    val context = param.args.getOrNull(0) as? Context
-                        ?: return@hookBeforeAfter
-                    candidateTextDrawDepth.set((candidateTextDrawDepth.get() ?: 0) + 1)
-                    candidateTextDrawContext.set(context)
-                    param.setObjectExtra("wetyper_candidate_text_scope", true)
-                },
-                after = { param ->
-                    if (param.getObjectExtra("wetyper_candidate_text_scope") != true) {
-                        return@hookBeforeAfter
-                    }
-                    val nextDepth = ((candidateTextDrawDepth.get() ?: 1) - 1).coerceAtLeast(0)
-                    if (nextDepth == 0) {
-                        candidateTextDrawDepth.remove()
-                        candidateTextDrawContext.remove()
-                    } else {
-                        candidateTextDrawDepth.set(nextDepth)
-                    }
+    private fun resolveCandidateSpecialTextColorMethod(): Method {
+        val candidateViewClass = loadClassOrNull(CANDIDATE_VIEW_CLASS)
+            ?: error("Failed to load ImeCandidateView")
+        val candidateClass = candidateViewClass.declaredMethods
+            .asSequence()
+            .map { it.returnType }
+            .distinct()
+            .firstOrNull { returnType ->
+                returnType.superclass?.name == "com.tencent.wxhld.info.Candidate" &&
+                    resolveCandidateColorCompanionMethod(returnType) != null
+            }
+            ?: error("Failed to resolve CandidateWithExtra")
+        return resolveCandidateColorCompanionMethod(candidateClass)
+            ?: error("Failed to resolve CandidateWithExtra color method")
+    }
+
+    private fun resolveCandidateColorCompanionMethod(candidateClass: Class<*>): Method? {
+        val staticHolderTypes = candidateClass.declaredFields
+            .asSequence()
+            .filter { Modifier.isStatic(it.modifiers) }
+            .map { it.type }
+            .toSet()
+        return candidateClass.declaredClasses
+            .asSequence()
+            .filter { it in staticHolderTypes }
+            .firstNotNullOfOrNull { nestedClass ->
+                val colorMethods = nestedClass.declaredMethods.filter { method ->
+                    !Modifier.isStatic(method.modifiers) &&
+                        method.returnType == Int::class.javaPrimitiveType &&
+                        method.parameterTypes.contentEquals(
+                            arrayOf(Int::class.javaPrimitiveType)
+                        )
                 }
-            )
-            candidateTextDrawScopeHookInstalled = true
-            Log.i("Success: Hook candidate text draw scope")
-        }.onFailure {
-            Log.i("Failed: Hook candidate text draw scope")
-            Log.i(it)
-        }
+                val noArgColorMethodCount = nestedClass.declaredMethods.count { method ->
+                    !Modifier.isStatic(method.modifiers) &&
+                        method.returnType == Int::class.javaPrimitiveType &&
+                        method.parameterTypes.isEmpty()
+                }
+                colorMethods.singleOrNull()
+                    ?.takeIf { noArgColorMethodCount >= 2 }
+                    ?.also { it.isAccessible = true }
+            }
     }
 
     private fun hookCandidateCanvasTextColor() {
@@ -3900,54 +3913,56 @@ internal object WeTypeResourceHooks {
         // candidate text color for the standard candidate view pipeline.
     }
 
-    private fun currentWeTypeCandidateTextColor(): Int? {
-        val context = if ((candidateTextDrawDepth.get() ?: 0) > 0) {
-            candidateTextDrawContext.get()
-        } else {
-            null
-        } ?: return null
-        return WeTypeSettings.getCandidateTextColorXposed(context)
-    }
-
     private fun isSystemDarkMode(): Boolean =
         Resources.getSystem().configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     fun hookCandidateBackgroundCorner() {
+        hookCandidateBackgroundDrawReplacement()
         hookCandidateBackgroundCornerField()
-        // Do not replace/guard the main horizontal candidate draw pipeline. Its self-draw base
-        // class is shared with ordinary candidate rows and caused the primary strip to be styled
-        // as an expanded surface. Expanded panels are owned by ModernExpandedCandidateHooks.
-        hookCandidateBackgroundDrawableCorner()
-        hookCandidateBackgroundCanvasCorner()
+    }
+
+    private fun hookCandidateBackgroundDrawReplacement() {
+        if (candidateBackgroundDrawReplacementHookInstalled) return
         runCatching {
             val candidateViewClass = resolveCandidateSelfViewBaseClass()
-            var hookCount = 0
-            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .filter { method ->
-                    method.name == "g" &&
-                        method.parameterTypes.size == 3 &&
-                        (method.returnType == Int::class.javaPrimitiveType || method.returnType == Integer::class.java)
+            val privateBackgroundDraw = findCandidateDrawMethod(candidateViewClass, "e", true)
+                ?: resolveCandidateBackgroundDrawMethod(candidateViewClass)
+            val publicCompositeDraw = findCandidateDrawMethod(candidateViewClass, "P", false)
+            val drawMethod = privateBackgroundDraw ?: publicCompositeDraw
+                ?: error("Failed to resolve candidate background draw method")
+            drawMethod.hookReplace { param ->
+                val candidateView = param.thisObject ?: return@hookReplace invokeOriginal(param)
+                if (!isFirstCandidateSelfDrawItem(candidateView)) {
+                    return@hookReplace invokeOriginal(param)
                 }
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookAfter { param ->
-                        if (isFirstCandidateSelfDrawItem(param.thisObject)) {
-                            param.result = resolveCandidateBackgroundCornerRadiusPx().roundToInt()
-                        }
-                    }
-                    hookCount++
+                val context = param.args.getOrNull(0) as? Context
+                val canvas = param.args.getOrNull(1) as? Canvas
+                    ?: return@hookReplace invokeOriginal(param)
+                val parentRect = param.args.getOrNull(2) as? Rect
+                    ?: return@hookReplace invokeOriginal(param)
+                val originalColor = originalCandidateBackgroundColor(candidateView)
+                if (originalColor != null && Color.alpha(originalColor) == 0) {
+                    return@hookReplace invokeOriginal(param)
                 }
-            Log.i("Success: Hook candidate background corner fallback count=$hookCount")
+                drawCandidateBackground(candidateView, context, canvas, parentRect)
+                if (publicCompositeDraw != null && drawMethod === publicCompositeDraw) {
+                    callCandidateDrawStage(candidateView, "J", context, canvas, parentRect)
+                    callCandidateDrawStage(candidateView, "c", context, canvas, parentRect)
+                }
+                null
+            }
+            candidateBackgroundDrawReplacementHookInstalled = true
+            Log.i("Success: Hook candidate background draw replacement method=${drawMethod.name}")
         }.onFailure {
-            Log.i("Failed: Hook candidate background corner fallback")
+            Log.i("Failed: Hook candidate background draw replacement")
             Log.i(it)
         }
     }
 
     private fun hookCandidateBackgroundCornerField() {
+        if (candidateBackgroundCornerHookInstalled) return
         runCatching {
             val candidateViewClass = resolveCandidateSelfViewBaseClass()
             val cornerSetter = resolveKotlinPropertySetter(candidateViewClass, "cornerSize")
@@ -3966,49 +3981,10 @@ internal object WeTypeResourceHooks {
                     )
                 }
             }
+            candidateBackgroundCornerHookInstalled = true
             Log.i("Success: Hook candidate background corner property")
         }.onFailure {
             Log.i("Failed: Hook candidate background corner field")
-            Log.i(it)
-        }
-    }
-
-    private fun hookCandidateBackgroundDrawReplacement() {
-        runCatching {
-            val candidateViewClass = resolveCandidateSelfViewBaseClass()
-            val publicDraw = findCandidateDrawMethod(candidateViewClass, "P", requirePrivate = false)
-            if (publicDraw != null) {
-                publicDraw.hookReplace { param ->
-                    if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
-                        return@hookReplace invokeOriginalCandidateDraw(param)
-                    }
-                    val context = param.args.getOrNull(0) as? Context
-                    val canvas = param.args.getOrNull(1) as? Canvas
-                    val rect = param.args.getOrNull(2) as? Rect
-                    drawCandidateBackground(param.thisObject, context, canvas, rect)
-                    callCandidateDrawStage(param.thisObject, "J", context, canvas, rect)
-                    callCandidateDrawStage(param.thisObject, "c", context, canvas, rect)
-                    null
-                }
-                Log.i("Success: Hook candidate background public draw replacement")
-                return@runCatching
-            }
-
-            val privateDraw = findCandidateDrawMethod(candidateViewClass, "e", requirePrivate = true)
-                ?: error("Failed to find candidate background draw method")
-            privateDraw.hookReplace { param ->
-                if (!isFirstCandidateSelfDrawItem(param.thisObject)) {
-                    return@hookReplace invokeOriginalCandidateDraw(param)
-                }
-                val context = param.args.getOrNull(0) as? Context
-                val canvas = param.args.getOrNull(1) as? Canvas
-                val rect = param.args.getOrNull(2) as? Rect
-                drawCandidateBackground(param.thisObject, context, canvas, rect)
-                null
-            }
-            Log.i("Success: Hook candidate background private draw replacement")
-        }.onFailure {
-            Log.i("Failed: Hook candidate background draw replacement")
             Log.i(it)
         }
     }
@@ -4031,144 +4007,67 @@ internal object WeTypeResourceHooks {
             }
             ?.apply { isAccessible = true }
 
-    private fun invokeOriginalCandidateDraw(param: HookParam): Any? =
-        runCatching {
-            invokeOriginal(param)
-        }.onFailure {
-            Log.i("Failed: Invoke original candidate draw")
-            Log.i(it)
-        }.getOrNull()
+    private fun drawCandidateBackground(
+        candidateView: Any,
+        context: Context?,
+        canvas: Canvas,
+        parentRect: Rect
+    ) {
+        val paint = candidateBackgroundPaint.get() ?: return
+        paint.color = configuredCandidateBackgroundColor(candidateView, context)
+        val rect = candidateBackgroundRect(candidateView, parentRect, context)
+        val radius = resolveCandidateBackgroundCornerRadiusPx()
+        canvas.drawRoundRect(RectF(rect), radius, radius, paint)
+    }
+
+    private fun originalCandidateBackgroundColor(candidateView: Any): Int? =
+        generateSequence(candidateView.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { method ->
+                method.name == "g" &&
+                    method.parameterTypes.isEmpty() &&
+                    method.returnType == Int::class.javaPrimitiveType
+            }
+            ?.let { method ->
+                runCatching {
+                    method.isAccessible = true
+                    method.invoke(candidateView) as? Int
+                }.getOrNull()
+            }
+
+    private fun candidateBackgroundRect(
+        candidateView: Any,
+        parentRect: Rect,
+        context: Context?
+    ): Rect {
+        val rect = runCatching {
+            candidateView.invokeMethodAs<Rect>("v", parentRect)
+        }.getOrNull()?.let(::Rect) ?: Rect(parentRect)
+        val itemRoot = findCandidateItemRoot(candidateView)
+        if (itemRoot != null && isFirstCandidateItemRoot(itemRoot)) {
+            val candidateContext = context ?: runCatching {
+                candidateView.invokeMethodAs<View>("t")?.context
+            }.getOrNull()
+            val leftInset = candidateContext?.let(::resolveCandidateBackgroundLeftMarginPx) ?: 0
+            if (leftInset > 0) rect.left = minOf(rect.right, rect.left + leftInset)
+        }
+        return rect
+    }
 
     private fun callCandidateDrawStage(
-        candidateView: Any?,
+        candidateView: Any,
         methodName: String,
         context: Context?,
-        canvas: Canvas?,
-        rect: Rect?
+        canvas: Canvas,
+        rect: Rect
     ) {
-        if (candidateView == null || context == null || canvas == null || rect == null) return
+        context ?: return
         runCatching {
             candidateView.invokeMethodAs<Any?>(methodName, context, canvas, rect)
         }.onFailure {
-            Log.i("Failed: Call candidate draw stage $methodName")
-            Log.i(it)
+            Log.i("Failed: candidate draw stage=$methodName")
         }
     }
-
-    private fun drawCandidateBackground(
-        candidateView: Any?,
-        context: Context?,
-        canvas: Canvas?,
-        parentRect: Rect?
-    ) {
-        if (candidateView == null || canvas == null || parentRect == null) return
-        if (!isFirstCandidateSelfDrawItem(candidateView)) return
-        val color = configuredCandidateBackgroundColor(candidateView, context)
-        if (Color.alpha(color) == 0) return
-        val rect = candidateBackgroundRect(candidateView, parentRect)
-        if (rect.isEmpty) return
-        candidateBackgroundPaint.color = color
-        val radius = resolveCandidateBackgroundCornerRadiusPx()
-        canvas.drawRoundRect(RectF(rect), radius, radius, candidateBackgroundPaint)
-    }
-
-    private fun configuredCandidateBackgroundColor(candidateView: Any, context: Context?): Int {
-        val originalColor = runCatching {
-            candidateView.invokeMethodAs<Int>("g")
-        }.getOrNull()
-        if (originalColor != null && Color.alpha(originalColor) == 0) {
-            return originalColor
-        }
-        val candidateContext = context
-            ?: runCatching { candidateView.invokeMethodAs<Context>("k") }.getOrNull()
-            ?: runCatching { candidateView.invokeMethodAs<View>("t")?.context }.getOrNull()
-        val customColor = candidateContext
-            ?.let { WeTypeSettings.getCandidateBackgroundColorXposed(it) }
-            ?.takeIf { Color.alpha(it) != 0 }
-        val baseColor = customColor ?: originalColor ?: Color.TRANSPARENT
-        if (Color.alpha(baseColor) == 0) return baseColor
-        return withForcedAlpha(
-            baseColor,
-            candidateContext?.let { WeTypeSettings.getCandidateBackgroundAlphaXposed(it) }
-                ?: WeTypeSettings.getCandidateBackgroundAlphaXposed()
-        )
-    }
-
-    private fun candidateBackgroundRect(candidateView: Any, parentRect: Rect): Rect {
-        return runCatching {
-            candidateView.invokeMethodAs<Rect>("v", parentRect)
-        }.getOrNull()?.let(::Rect) ?: Rect(parentRect)
-    }
-
-    private fun hookCandidateBackgroundDrawGuard() {
-        runCatching {
-            val candidateViewClass = resolveCandidateSelfViewBaseClass()
-            var hookCount = 0
-            generateSequence(candidateViewClass as Class<*>?) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .filter { method ->
-                    method.returnType == Void.TYPE &&
-                        method.parameterTypes.size == 3 &&
-                        method.parameterTypes[0] == android.content.Context::class.java &&
-                        method.parameterTypes[1] == android.graphics.Canvas::class.java &&
-                        method.parameterTypes[2] == android.graphics.Rect::class.java &&
-                        method.name == "e"
-                }
-                .forEach { method ->
-                    method.isAccessible = true
-                    method.hookBefore { param ->
-                        if (!isFirstCandidateSelfDrawItem(param.thisObject)) return@hookBefore
-                        candidateBackgroundDrawDepth.set((candidateBackgroundDrawDepth.get() ?: 0) + 1)
-                    }
-                    method.hookAfter {
-                        val currentDepth = candidateBackgroundDrawDepth.get() ?: return@hookAfter
-                        val depth = (currentDepth - 1).coerceAtLeast(0)
-                        if (depth == 0) {
-                            candidateBackgroundDrawDepth.remove()
-                        } else {
-                            candidateBackgroundDrawDepth.set(depth)
-                        }
-                    }
-                    hookCount++
-                }
-            if (hookCount <= 0) error("Failed to find candidate background draw method")
-            Log.i("Success: Hook candidate background draw guard count=$hookCount")
-        }.onFailure {
-            Log.i("Failed: Hook candidate background draw guard")
-            Log.i(it)
-        }
-    }
-
-    private fun hookCandidateBackgroundDrawableCorner() {
-        runCatching {
-            GradientDrawable::class.java.getMethod(
-                "setCornerRadius",
-                Float::class.javaPrimitiveType
-            ).hookBefore { param ->
-                if (!isCandidateBackgroundDrawActive()) return@hookBefore
-                param.args[0] = resolveCandidateBackgroundCornerRadiusPx()
-            }
-            GradientDrawable::class.java.getMethod(
-                "setCornerRadii",
-                FloatArray::class.java
-            ).hookBefore { param ->
-                if (!isCandidateBackgroundDrawActive()) return@hookBefore
-                val radius = resolveCandidateBackgroundCornerRadiusPx()
-                param.args[0] = FloatArray(8) { radius }
-            }
-        }.onFailure {
-            Log.i("Failed: Hook candidate background drawable corner fallback")
-            Log.i(it)
-        }
-    }
-
-    private fun hookCandidateBackgroundCanvasCorner() {
-        // Global Canvas drawRoundRect hook removed in v79 for performance.
-        // The GradientDrawable.setCornerRadii hook handles candidate background corners.
-    }
-
-    private fun isCandidateBackgroundDrawActive(): Boolean =
-        (candidateBackgroundDrawDepth.get() ?: 0) > 0
 
     private fun isFirstCandidateSelfDrawItem(candidateView: Any?): Boolean =
         findCandidateItemRoot(candidateView)?.let(::isFirstCandidateItemRoot) == true
@@ -4277,34 +4176,30 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCandidateBackgroundAlpha() {
+        if (candidateBackgroundAlphaHookInstalled) return
+        hookCandidateBackgroundDrawReplacement()
         runCatching {
-            // WeType 3.5.x obfuscates the concrete class and resolver name. Resolve the actual
-            // self-draw base from SelfDrawScrollView, then hook every private no-arg Int resolver.
-            // Transparent helper layers remain untouched; opaque color results receive only the
-            // configured alpha so the host keeps ownership of light/dark base colors.
             val candidateViewClass = resolveCandidateSelfViewBaseClass()
-            val colorMethods = candidateViewClass.declaredMethods.filter { method ->
-                Modifier.isPrivate(method.modifiers) &&
-                    method.parameterTypes.isEmpty() &&
-                    method.returnType == Int::class.javaPrimitiveType
+            var hookCount = 0
+            resolveKotlinPropertySetter(candidateViewClass, "backGroundColor")?.let { setter ->
+                setter.hookBefore { param ->
+                    param.args[0] = configuredCandidateBackgroundColor(param.thisObject)
+                }
+                hookCount++
             }
-            check(colorMethods.isNotEmpty()) {
+            resolveCandidateBackgroundColorResolver(candidateViewClass)?.let { resolver ->
+                resolver.hookAfter { param ->
+                    param.result = configuredCandidateBackgroundColor(param.thisObject)
+                }
+                hookCount++
+            }
+            check(hookCount > 0) {
                 "Failed to find candidate background color resolver"
             }
-            colorMethods.forEach { method ->
-                method.isAccessible = true
-                method.hookAfter { param ->
-                    val color = param.result as? Int ?: return@hookAfter
-                    if (Color.alpha(color) == 0) return@hookAfter
-                    param.result = withForcedAlpha(
-                        color,
-                        WeTypeSettings.getCandidateBackgroundAlphaXposed()
-                    )
-                }
-            }
+            candidateBackgroundAlphaHookInstalled = true
             Log.i(
                 "Success: Hook candidate background alpha dynamicClass=${candidateViewClass.name} " +
-                    "methods=${colorMethods.size}"
+                    "hooks=$hookCount"
             )
         }.onFailure {
             Log.i("Failed: Hook candidate background alpha")
@@ -4312,7 +4207,34 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun resolveCandidateBackgroundColorResolver(owner: Class<*>): Method? =
+        resolveKotlinPropertyGetter(owner, "backGroundColor") ?: owner.declaredMethods
+            .firstOrNull { method ->
+                method.name == "k" &&
+                    Modifier.isPrivate(method.modifiers) &&
+                    method.parameterTypes.isEmpty() &&
+                    method.returnType == Int::class.javaPrimitiveType
+            }
+            ?.also { it.isAccessible = true }
+
+    private fun configuredCandidateBackgroundColor(candidateView: Any?, providedContext: Context? = null): Int {
+        val context = providedContext ?: runCatching {
+            candidateView?.invokeMethodAs<View>("t")?.context
+        }.getOrNull()
+        val darkMode = context?.let { candidateContext ->
+            candidateContext.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        } ?: isSystemDarkMode()
+        return withForcedAlpha(
+            context?.let { WeTypeSettings.getCandidateBackgroundColorXposed(it) }
+                ?: WeTypeSettings.getCandidateBackgroundColorXposed(darkMode),
+            WeTypeSettings.getCandidateBackgroundAlphaXposed(darkMode)
+        )
+    }
+
     fun hookCandidateBackgroundLeftMargin() {
+        if (candidateBackgroundLeftMarginHookInstalled) return
         runCatching {
             val scrollViewClass = loadClassOrNull(CANDIDATE_SCROLL_VIEW_CLASS)
                 ?: error("Failed to load candidate scroll view")
@@ -4366,6 +4288,7 @@ internal object WeTypeResourceHooks {
                     ?: return@hookAfter
                 applyCandidateBackgroundLeftMargin(itemRoot, position, setInsetMethod, contextMethod)
             }
+            candidateBackgroundLeftMarginHookInstalled = true
             Log.i("Success: Hook candidate background left margin")
         }.onFailure {
             Log.i("Failed: Hook candidate background left margin")
@@ -4374,6 +4297,7 @@ internal object WeTypeResourceHooks {
     }
 
     fun hookCandidatePinyinLeftMargin() {
+        if (candidatePinyinLeftMarginHookInstalled) return
         runCatching {
             val candidateViewClass = loadClassOrNull(CANDIDATE_VIEW_CLASS)
                 ?: error("Failed to load ImeCandidateView")
@@ -4390,6 +4314,7 @@ internal object WeTypeResourceHooks {
                 applyCandidatePinyinLeftMargin(container)
                 ensureCandidatePinyinMarginSync(container)
             }
+            candidatePinyinLeftMarginHookInstalled = true
             Log.i("Success: Hook candidate pinyin left margin")
         }.onFailure {
             Log.i("Failed: Hook candidate pinyin left margin")
@@ -4612,7 +4537,7 @@ internal object WeTypeResourceHooks {
     }
 
 
-    private fun hookSettingsBackButtonBackgroundAlpha() {
+    private fun hookSettingsBackButtonBackgroundTint() {
         runCatching {
             val backButtonClass = loadClassOrNull(WETYPE_SETTINGS_BACK_BUTTON_CLASS)
                 ?: return@runCatching
@@ -4633,37 +4558,44 @@ internal object WeTypeResourceHooks {
                     }
                 },
                 after = { param ->
-                    scheduleSettingsBackButtonBackgroundAlpha(param.thisObject as? View)
+                    scheduleSettingsBackButtonBackgroundTint(param.thisObject as? View)
                 }
             )
             // AbstractC2015l.z0() installs ime_color_16 on this FrameLayout and then calls A.a().
             // Applying after A.a() therefore runs after the host background exists, while the
             // dedicated foreground child (the readable icon) remains untouched.
             backButtonClass.getMethod("a").hookAfter { param ->
-                scheduleSettingsBackButtonBackgroundAlpha(param.thisObject as? View)
+                scheduleSettingsBackButtonBackgroundTint(param.thisObject as? View)
             }
-            Log.i("Success: Hook settings back button background alpha")
+            Log.i("Success: Hook settings back button background tint")
         }.onFailure {
-            Log.i("Failed: Hook settings back button background alpha")
+            Log.i("Failed: Hook settings back button background tint")
             Log.i(it)
         }
     }
 
-    private fun scheduleSettingsBackButtonBackgroundAlpha(view: View?) {
+    private fun scheduleSettingsBackButtonBackgroundTint(view: View?) {
         view ?: return
         if (!isWhitelistedSettingsBackButtonContainer(view)) return
-        view.post { applySettingsBackButtonBackgroundAlpha(view) }
-        view.postDelayed({ applySettingsBackButtonBackgroundAlpha(view) }, 80L)
-        view.postDelayed({ applySettingsBackButtonBackgroundAlpha(view) }, 240L)
+        view.post { applySettingsBackButtonBackgroundTint(view) }
+        view.postDelayed({ applySettingsBackButtonBackgroundTint(view) }, 80L)
+        view.postDelayed({ applySettingsBackButtonBackgroundTint(view) }, 240L)
     }
 
-    private fun applySettingsBackButtonBackgroundAlpha(view: View) {
+    private fun applySettingsBackButtonBackgroundTint(view: View) {
         if (!isWhitelistedSettingsBackButtonContainer(view)) return
-        val background = view.background ?: return
-        val desiredAlpha = WeTypeSettings.getToolbarIconBgOpacityXposed().coerceIn(0, 255)
-        val target = runCatching { background.mutate() }.getOrElse { background }
-        if (target.alpha == desiredAlpha) return
-        target.alpha = desiredAlpha
+        val darkMode = isSystemDarkMode()
+        val backgroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
+            darkMode,
+            background = true,
+            resources = view.resources
+        )
+        if (backgroundArgb == null) {
+            ViewCompat.setBackgroundTintList(view, null)
+            view.invalidate()
+            return
+        }
+        ViewCompat.setBackgroundTintList(view, toolbarHostLogoTintList(backgroundArgb))
         view.invalidate()
     }
 
@@ -4841,7 +4773,11 @@ internal object WeTypeResourceHooks {
     private fun applyToolbarHostLogoTints(imageView: android.widget.ImageView) {
         if (!isToolbarHostLogoView(imageView) || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return
         val darkMode = isSystemDarkMode()
-        val foregroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(darkMode, background = false)
+        val foregroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
+            darkMode,
+            background = false,
+            resources = imageView.resources
+        )
         val isCustomForeground = imageView.drawable is CustomToolbarLogoDrawable ||
             imageView.drawable is WeTypeIconDrawable ||
             WeTypeSettings.isCustomLogoEnabledXposed()
@@ -4852,7 +4788,11 @@ internal object WeTypeResourceHooks {
             clearToolbarHostLogoForegroundTint(imageView)
         }
         val directParent = imageView.parent as? View ?: return
-        val backgroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(darkMode, background = true)
+        val backgroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
+            darkMode,
+            background = true,
+            resources = directParent.resources
+        )
         if (backgroundArgb != null) {
             directParent.backgroundTintList = toolbarHostLogoTintList(backgroundArgb)
             tintedToolbarHostLogoBackgrounds[directParent] = true
@@ -5159,7 +5099,7 @@ internal object WeTypeResourceHooks {
 
     fun hookToolbarIconBackground() {
         runCatching {
-            hookSettingsBackButtonBackgroundAlpha()
+            hookSettingsBackButtonBackgroundTint()
             val sClass = loadClassOrNull("com.tencent.wetype.plugin.hld.s") ?: return
             val containerId = sClass.getField("custom_toolbar_item_container_view").getInt(null)
 
@@ -5203,9 +5143,13 @@ internal object WeTypeResourceHooks {
             }
 
             fun applyToolbarIconForeground(image: android.widget.ImageView) {
-                if (toolbarDrawableTintDepth.get()) return
+                if (toolbarDrawableTintDepth.get() == true) return
                 if (!inToolbarScope(image) || isToolbarHostLogoView(image)) return
-                val argb = WeTypeSettings.resolveToolbarDrawableArgbXposed(isSystemDarkMode(), background = false)
+                val argb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
+                    isSystemDarkMode(),
+                    background = false,
+                    resources = image.resources
+                )
                     ?: return
                 val tinted = applyStateSafeTint(image.drawable, argb) ?: return
                 if (image.drawable === tinted) return
@@ -5218,29 +5162,26 @@ internal object WeTypeResourceHooks {
             }
 
             fun applyToolbarIconBackground(view: View) {
-                if (toolbarDrawableTintDepth.get()) return
+                if (toolbarDrawableTintDepth.get() == true) return
                 if (view.id != containerId) return
-                val argb = WeTypeSettings.resolveToolbarDrawableArgbXposed(isSystemDarkMode(), background = true)
+                val argb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
+                    isSystemDarkMode(),
+                    background = true,
+                    resources = view.resources
+                )
                 if (argb == null) {
-                    val legacyAlpha = WeTypeSettings.resolveLegacyToolbarBackgroundAlphaXposed() ?: return
-                    view.background?.mutate()?.alpha = legacyAlpha
+                    ViewCompat.setBackgroundTintList(view, null)
                     view.invalidate()
                     return
                 }
-                val tinted = applyStateSafeTint(view.background, argb) ?: return
-                if (view.background === tinted) return
-                toolbarDrawableTintDepth.set(true)
-                try {
-                    view.background = tinted
-                } finally {
-                    toolbarDrawableTintDepth.set(false)
-                }
+                ViewCompat.setBackgroundTintList(view, toolbarHostLogoTintList(argb))
+                view.invalidate()
             }
 
             android.widget.ImageView::class.java.getMethod(
                 "setImageResource", Int::class.javaPrimitiveType
             ).hookAfter { param ->
-                if (toolbarDrawableTintDepth.get()) return@hookAfter
+                if (toolbarDrawableTintDepth.get() == true) return@hookAfter
                 val image = param.thisObject as? android.widget.ImageView ?: return@hookAfter
                 val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
                 val identity = toolbarIdentity(image.resources, resId) ?: return@hookAfter
@@ -5258,7 +5199,7 @@ internal object WeTypeResourceHooks {
             android.view.View::class.java.getMethod(
                 "setBackgroundResource", Int::class.javaPrimitiveType
             ).hookAfter { param ->
-                if (toolbarDrawableTintDepth.get()) return@hookAfter
+                if (toolbarDrawableTintDepth.get() == true) return@hookAfter
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (view.id != containerId) return@hookAfter
                 val resId = param.args.getOrNull(0) as? Int ?: return@hookAfter
@@ -5367,6 +5308,35 @@ internal object WeTypeResourceHooks {
                 owner.declaredMethods.asSequence().filter { method ->
                     method.name == methodName && method.returnType == Void.TYPE &&
                         method.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                }
+            }.firstOrNull()?.also { it.isAccessible = true }
+    }
+
+    private fun resolveKotlinPropertyGetter(owner: Class<*>, propertyName: String): Method? {
+        owner.declaredMethods.firstOrNull { method ->
+            method.name == propertyName &&
+                method.parameterTypes.isEmpty() &&
+                method.returnType == Int::class.javaPrimitiveType
+        }?.let { method ->
+            method.isAccessible = true
+            return method
+        }
+        val metadata = owner.declaredAnnotations.firstOrNull {
+            it.annotationClass.java.name == "kotlin.Metadata"
+        } ?: return null
+        val data2 = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            metadata.annotationClass.java.getMethod("d2").invoke(metadata) as Array<String>
+        }.getOrNull() ?: return null
+        val propertyIndex = data2.indexOf(propertyName)
+        if (propertyIndex < 0) return null
+        return (propertyIndex - 1 downTo maxOf(0, propertyIndex - 4)).asSequence()
+            .map { data2[it] }
+            .flatMap { methodName ->
+                owner.declaredMethods.asSequence().filter { method ->
+                    method.name == methodName &&
+                        method.parameterTypes.isEmpty() &&
+                        method.returnType == Int::class.javaPrimitiveType
                 }
             }.firstOrNull()?.also { it.isAccessible = true }
     }

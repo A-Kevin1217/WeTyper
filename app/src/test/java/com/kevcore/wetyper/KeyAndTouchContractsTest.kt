@@ -144,6 +144,16 @@ class KeyLabelPlacementTest {
         assertEquals(76f, result.baseline, 0.001f)
     }
     @Test
+    fun zeroOffsetUsesDedicatedDownAnchor() {
+        val result = placeDownLabelInkInsideKey(
+            10f, 20f, 110f, 80f,
+            LabelInkBounds(-8f, -14f, 12f, 4f),
+            0f, 0f
+        )
+        assertEquals(58f, result.drawX, 0.001f)
+        assertEquals(74.2f, result.baseline, 0.001f)
+    }
+    @Test
     fun requestedOffsetClampsActualInkInsideLocalKeyBounds() {
         val ink = LabelInkBounds(-6f, -12f, 14f, 5f)
         listOf(-1000f to -1000f, 1000f to 1000f).forEach { (x, y) ->

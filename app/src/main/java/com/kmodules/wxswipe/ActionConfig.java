@@ -51,7 +51,6 @@ final class ActionConfig {
     static final String KEY_UI_APPEARANCE_ENABLED = "ui_appearance_enabled";
     static final String KEY_UI_BRAND_COLOR = "ui_brand_color";
     static final String KEY_UI_BRAND_COLOR_DIRECT = "ui_brand_color_direct";
-    static final String KEY_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND = "ui_candidate_first_color_follow_brand";
     static final String KEY_UI_CANDIDATE_COLOR_LIGHT = "ui_candidate_color_light";
     static final String KEY_UI_CANDIDATE_COLOR_DARK = "ui_candidate_color_dark";
     static final String KEY_UI_LIGHT_BG_COLOR = "ui_light_bg_color";
@@ -248,7 +247,6 @@ final class ActionConfig {
     static final boolean DEFAULT_UI_APPEARANCE_ENABLED = false;
     static final int DEFAULT_UI_BRAND_COLOR = 0x9F3D85FE;
     static final boolean DEFAULT_UI_BRAND_COLOR_DIRECT = true;
-    static final boolean DEFAULT_UI_CANDIDATE_FIRST_COLOR_FOLLOW_BRAND = false;
     static final int DEFAULT_UI_CANDIDATE_COLOR_LIGHT = 0xFF000000;
     static final int DEFAULT_UI_CANDIDATE_COLOR_DARK = 0xFFFFFFFF;
     static final int DEFAULT_UI_LIGHT_BG_COLOR = 0xFFDEDFE3;

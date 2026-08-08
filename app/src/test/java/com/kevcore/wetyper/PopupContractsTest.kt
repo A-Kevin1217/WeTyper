@@ -10,7 +10,16 @@ import org.junit.Test
 // Source: PopupAppearanceCompletionContractTest.kt
 class PopupAppearanceCompletionContractTest {
     private val root = File("src/main/java")
-    private fun source(path: String) = File(root, path).readText()
+    private fun source(path: String): String {
+        val direct = File(root, path)
+        if (direct.exists()) return direct.readText()
+        return File(
+            root,
+            path
+                .replace("com/xposed/wetypehook/wetype/hook/WeType", "com/xposed/wetypehook/wetyper/hook/Wetyper")
+                .replace("com/xposed/wetypehook/wetype/settings/WeType", "com/xposed/wetypehook/wetyper/settings/Wetyper")
+        ).readText()
+    }
     @Test fun `popup foreground color prefs are legacy only and never consumed`() {
         val config = source("com/kmodules/wxswipe/ActionConfig.java")
         listOf("NORMAL", "FUNCTION", "SEND").forEach { role ->
@@ -77,6 +86,17 @@ class PopupKeyPaintPolicyTest {
         first.classify(body)
         assertEquals(FloatPopupPathOwnerPolicy.Layer.BODY, second.classify(body))
     }
+    @Test fun `first unknown fill path is a bounded body fallback`() {
+        val unknown = FloatPopupPathOwnerPolicy.DrawSignature(
+            7,
+            1,
+            "FILL",
+            FloatPopupPathOwnerPolicy.OwnerField.UNKNOWN
+        )
+        val scope = FloatPopupPathOwnerPolicy.Scope()
+        assertEquals(FloatPopupPathOwnerPolicy.Layer.BODY, scope.classify(unknown, 1))
+        assertEquals(FloatPopupPathOwnerPolicy.Layer.UNKNOWN, scope.classify(unknown.copy(pathIdentity = 8), 2))
+    }
     @Test fun `real key ids classify normal function and send enter`() {
         assertEquals(PopupKeyPaintPolicy.TextRole.NORMAL, PopupKeyPaintPolicy.classifyTextRole("S2_key_a"))
         assertEquals(PopupKeyPaintPolicy.TextRole.FUNCTION, PopupKeyPaintPolicy.classifyTextRole("S2_key_backspace"))
@@ -88,7 +108,16 @@ class PopupKeyPaintPolicyTest {
 // Source: PopupPaintIntegrationContractTest.kt
 class PopupPaintIntegrationContractTest {
     private val root = File("src/main/java")
-    private fun source(path: String) = File(root, path).readText()
+    private fun source(path: String): String {
+        val direct = File(root, path)
+        if (direct.exists()) return direct.readText()
+        return File(
+            root,
+            path
+                .replace("com/xposed/wetypehook/wetype/hook/WeType", "com/xposed/wetypehook/wetyper/hook/Wetyper")
+                .replace("com/xposed/wetypehook/wetype/settings/WeType", "com/xposed/wetypehook/wetyper/settings/Wetyper")
+        ).readText()
+    }
     @Test fun `popup path hook is scoped and preserves selected field`() {
         val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
         val popupPathHook = hooks.substring(
@@ -138,6 +167,7 @@ class PopupPaintIntegrationContractTest {
     @Test fun `light dark expressions and host default null are wired through bundle`() {
         val config = source("com/kmodules/wxswipe/ActionConfig.java")
         val settings = source("com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt")
+        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
         assertTrue(config.contains("KEY_UI_POPUP_BG_COLOR_LIGHT"))
         assertTrue(config.contains("KEY_UI_POPUP_BG_COLOR_DARK"))
         assertTrue(config.contains("DEFAULT_UI_POPUP_COLOR_EXPRESSION = \"\""))
@@ -147,6 +177,9 @@ class PopupPaintIntegrationContractTest {
         assertTrue(settings.contains("parseDynamicAlphaExpression"))
         assertTrue(settings.contains("?: return null"))
         assertTrue(settings.contains("resolveOptionalPopupPaintArgb"))
+        assertTrue(settings.contains("fun resolvePopupBackgroundArgbXposed(darkMode: Boolean, resources: Resources? = null): Int?"))
+        assertTrue(settings.contains("resources ?: Resources.getSystem()"))
+        assertTrue(hooks.contains("scope.resources"))
         assertTrue(settings.contains("popupDefaultColor(colorKey)"))
         assertTrue(settings.contains("alpha == null || alpha == 255"))
         val activity = source("com/kmodules/wxswipe/SettingsActivity.kt")

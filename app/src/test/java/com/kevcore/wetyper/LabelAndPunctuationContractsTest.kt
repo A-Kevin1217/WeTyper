@@ -47,7 +47,8 @@ class DownLabelOwnershipPolicyTest {
         assertFalse(DownLabelOwnershipPolicy.isStablePerKeyDrawer("j"))
         val labels = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
         assertTrue(labels.contains("installButtonDrawerHook()"))
-        assertTrue(labels.contains("val drawerCount = if (buttonDrawerCount > 0) 0 else installDrawerHooks()"))
+        assertTrue(labels.contains("val drawerCount = installDrawerHooks()"))
+        assertTrue(labels.contains("val buttonDrawerCount = if (drawerCount > 0) 0 else installButtonDrawerHook()"))
         assertTrue(labels.contains("DownLabelOwnershipPolicy.stablePerKeyDrawerSimpleNames.forEach"))
         assertFalse(labels.contains("for (simpleName in 'b'..'l')"))
         assertFalse(labels.contains("shouldKeepStableRect"))
@@ -304,6 +305,7 @@ class UpDownLabelIsolationContractTest {
         assertTrue(actionSettings.contains("configuredQwerty != ActionConfig.defaultQwertyUpSymbol(keyId)"))
         assertTrue(labels.contains("placeUpLabelInkInsideKey("))
         assertTrue(labels.contains("placeLabelInkInsideKey("))
+        assertTrue(labels.contains("placeDownLabelInkInsideKey("))
     }
     @Test fun removingOverrideRestoresCachedHostFloatTextInsteadOfStickyBlank() {
         assertTrue(resources.contains("originalFloatTextsByKey"))

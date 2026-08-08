@@ -31,13 +31,22 @@ object FloatPopupPathOwnerPolicy {
     )
 
     class Scope {
-        fun classify(signature: DrawSignature): Layer {
+        private var fallbackBodyClaimed = false
+
+        fun classify(signature: DrawSignature, drawOrder: Int = 0): Layer {
             if (signature.style != "FILL") return Layer.SELECTED_OR_STROKE
             return when (signature.ownerField) {
                 OwnerField.C_BODY -> Layer.BODY
                 OwnerField.D_COVER -> Layer.COVER
                 OwnerField.E_SELECTED -> Layer.SELECTED_OR_STROKE
-                OwnerField.UNKNOWN -> Layer.UNKNOWN
+                OwnerField.UNKNOWN -> {
+                    if (!fallbackBodyClaimed && drawOrder == 1) {
+                        fallbackBodyClaimed = true
+                        Layer.BODY
+                    } else {
+                        Layer.UNKNOWN
+                    }
+                }
             }
         }
     }

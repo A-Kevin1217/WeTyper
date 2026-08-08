@@ -3,6 +3,7 @@ package com.xposed.wetypehook.wetype.settings
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import com.kevcore.wetyper.DynamicColorExpression
 import com.kevcore.wetyper.DeviceProtectedPreferences
@@ -597,7 +598,7 @@ object WeTypeSettings {
     }
 
     fun getCurrentBackgroundColorXposed(context: Context): Int {
-        val snapshot = readSnapshotXposed()
+        val snapshot = readSnapshotXposedResolved(context.resources)
         val isDarkMode =
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -605,7 +606,7 @@ object WeTypeSettings {
     }
 
     fun getCurrentBackgroundColorsXposed(context: Context): IntArray {
-        val snapshot = readSnapshotXposed()
+        val snapshot = readSnapshotXposedResolved(context.resources)
         val isDarkMode =
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -697,27 +698,32 @@ object WeTypeSettings {
     }
 
     fun getCandidateBackgroundColorXposed(darkMode: Boolean): Int {
-        val snapshot = readSnapshotXposed()
+        val snapshot = readSnapshotXposedResolved(Resources.getSystem())
         return if (darkMode) snapshot.candidateBackgroundColorDark else snapshot.candidateBackgroundColorLight
     }
 
     fun getCandidateBackgroundColorXposed(context: Context): Int {
+        val snapshot = readSnapshotXposedResolved(context.resources)
         val isDarkMode =
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
-        return getCandidateBackgroundColorXposed(isDarkMode)
+        return if (isDarkMode) snapshot.candidateBackgroundColorDark else snapshot.candidateBackgroundColorLight
     }
 
     fun getCandidateTextColorXposed(context: Context): Int {
+        val snapshot = readSnapshotXposedResolved(context.resources)
         val isDarkMode =
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
-        return getCandidateTextColorXposed(isDarkMode)
+        return snapshot.candidateTextColorFor(isDarkMode)
     }
 
     fun getCandidateTextColorXposed(isDarkMode: Boolean): Int {
-        val snapshot = readSnapshotXposed()
-        return if (isDarkMode) snapshot.candidateTextColorDark else snapshot.candidateTextColorLight
+        return readSnapshotXposedResolved(Resources.getSystem()).candidateTextColorFor(isDarkMode)
+    }
+
+    private fun Snapshot.candidateTextColorFor(isDarkMode: Boolean): Int {
+        return if (isDarkMode) candidateTextColorDark else candidateTextColorLight
     }
 
     fun getCandidateBackgroundCornerXposed(): Float =
@@ -739,7 +745,7 @@ object WeTypeSettings {
         readSnapshotXposed().candidatePinyinBottomPaddingDp
 
     fun getExpandedCandidateStyleXposed(context: Context): ExpandedCandidateStyle =
-        if (isAppearanceEnabledXposed()) readSnapshotXposed().resolveExpandedCandidateExpressions(context)
+        if (isAppearanceEnabledXposed()) readSnapshotXposedResolved(context.resources).expandedCandidateStyle
         else defaultExpandedCandidateStyle()
 
     fun isDisableHotUpdateXposed(): Boolean = readSnapshotXposed().disableHotUpdate
@@ -776,14 +782,15 @@ object WeTypeSettings {
     }
 
     fun getAppearanceColorXposed(groupId: String): Int =
-        readSnapshotXposed().appearanceColors[groupId]
+        readSnapshotXposedResolved(Resources.getSystem()).appearanceColors[groupId]
             ?: WeTypeAppearanceColorGroups.findById(groupId)?.defaultColor
             ?: 0
 
-    fun getAppearanceColorsXposed(): Map<String, Int> = readSnapshotXposed().appearanceColors
+    fun getAppearanceColorsXposed(): Map<String, Int> =
+        readSnapshotXposedResolved(Resources.getSystem()).appearanceColors
 
     fun resolveKeyFillAlphaXposed(): Int {
-        val snapshot = readSnapshotXposed()
+        val snapshot = readSnapshotXposedResolved(Resources.getSystem())
         val fillGroups = listOf(
             LIGHT_KEY_COLOR_GROUP_ID,
             DARK_KEY_COLOR_GROUP_ID,
@@ -799,12 +806,12 @@ object WeTypeSettings {
     }
 
     /** Null means that the user did not configure this popup Paint; retain the host value. */
-    fun resolvePopupBackgroundArgbXposed(darkMode: Boolean): Int? {
+    fun resolvePopupBackgroundArgbXposed(darkMode: Boolean, resources: Resources? = null): Int? {
         if (!isAppearanceEnabledXposed()) return null
         val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() } ?: return null
         val colorKey = if (darkMode) KEY_POPUP_BG_COLOR_DARK else KEY_POPUP_BG_COLOR_LIGHT
         val alphaKey = if (darkMode) KEY_POPUP_BG_ALPHA_DARK else KEY_POPUP_BG_ALPHA_LIGHT
-        return resolveOptionalPopupPaintArgb(prefs, colorKey, alphaKey)
+        return resolveOptionalPopupPaintArgb(prefs, colorKey, alphaKey, resources)
     }
 
     /** Popup foreground belongs to the host; old text color prefs are ignored for compatibility. */
@@ -819,7 +826,11 @@ object WeTypeSettings {
             ?: parseDynamicAlphaExpression(prefs.all[KEY_TOOLBAR_ICON_BG_OPACITY])
     }
 
-    fun resolveToolbarDrawableArgbXposed(darkMode: Boolean, background: Boolean): Int? {
+    fun resolveToolbarDrawableArgbXposed(
+        darkMode: Boolean,
+        background: Boolean,
+        resources: Resources? = null
+    ): Int? {
         if (!isAppearanceEnabledXposed()) return null
         val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() } ?: return null
         val colorKey = when {
@@ -834,7 +845,7 @@ object WeTypeSettings {
             darkMode -> KEY_TOOLBAR_ICON_FG_ALPHA_DARK
             else -> KEY_TOOLBAR_ICON_FG_ALPHA_LIGHT
         }
-        val color = resolveOptionalPopupColor(prefs, colorKey) ?: return null
+        val color = resolveOptionalPopupColor(prefs, colorKey, resources) ?: return null
         val configuredAlpha = parseDynamicAlphaExpression(prefs.all[alphaKey]) ?: Color.alpha(color)
         val alpha = if (background) {
             resolveLegacyToolbarBackgroundAlphaXposed()
@@ -846,12 +857,16 @@ object WeTypeSettings {
         return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00ffffff)
     }
 
-    private fun resolveOptionalPopupColor(prefs: android.content.SharedPreferences, key: String): Int? {
+    private fun resolveOptionalPopupColor(
+        prefs: android.content.SharedPreferences,
+        key: String,
+        resources: Resources?
+    ): Int? {
         val expressionKey = DynamicColorExpression.expressionKey(key)
         val expression = prefs.all[expressionKey] as? String
         if (!expression.isNullOrBlank()) {
             return DynamicColorExpression.resolveResources(
-                android.content.res.Resources.getSystem(),
+                resources ?: Resources.getSystem(),
                 expression,
                 parseDynamicColorExpression(prefs.all[key]) ?: 0
             )
@@ -862,7 +877,8 @@ object WeTypeSettings {
     private fun resolveOptionalPopupPaintArgb(
         prefs: android.content.SharedPreferences,
         colorKey: String,
-        alphaKey: String
+        alphaKey: String,
+        resources: Resources?
     ): Int? {
         val expressionKey = DynamicColorExpression.expressionKey(colorKey)
         val expression = prefs.all[expressionKey] as? String
@@ -870,7 +886,7 @@ object WeTypeSettings {
         val alpha = parseDynamicAlphaExpression(prefs.all[alphaKey])
         val color = if (!expression.isNullOrBlank()) {
             DynamicColorExpression.resolveResources(
-                android.content.res.Resources.getSystem(),
+                resources ?: Resources.getSystem(),
                 expression,
                 rawColor ?: popupDefaultColor(colorKey) ?: 0
             )
@@ -932,10 +948,12 @@ object WeTypeSettings {
             else -> DEFAULT_BACKGROUND_GRADIENT_ANGLE
         }
 
-    private fun Snapshot.resolveDynamicColorExpressions(context: Context): Snapshot {
-        val prefs = appPreferences(context)
+    private fun Snapshot.resolveDynamicColorExpressions(
+        resources: Resources?,
+        prefs: SharedPreferences?
+    ): Snapshot {
         fun color(key: String, fallback: Int): Int =
-            DynamicColorExpression.resolve(context, prefs.getString(DynamicColorExpression.expressionKey(key), null), fallback)
+            DynamicColorExpression.resolvePreference(resources, prefs, key, fallback)
         return copy(
             lightColor = color(KEY_LIGHT_COLOR, lightColor),
             darkColor = color(KEY_DARK_COLOR, darkColor),
@@ -947,7 +965,7 @@ object WeTypeSettings {
             candidateBackgroundColorDark = color(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, candidateBackgroundColorDark),
             candidateTextColorLight = color(KEY_CANDIDATE_TEXT_COLOR_LIGHT, candidateTextColorLight),
             candidateTextColorDark = color(KEY_CANDIDATE_TEXT_COLOR_DARK, candidateTextColorDark),
-            expandedCandidateStyle = resolveExpandedCandidateExpressions(context),
+            expandedCandidateStyle = resolveExpandedCandidateExpressions(resources, prefs),
             appearanceColors = appearanceColors.mapValues { (id, fallback) ->
                 color("$KEY_APPEARANCE_COLOR_PREFIX$id", fallback)
             }
@@ -957,7 +975,7 @@ object WeTypeSettings {
     fun readSnapshot(context: Context): Snapshot {
         val prefs = appPreferences(context)
         return applyHostOriginalDefaults(prefs.toSnapshotOrNull() ?: readSnapshotXposed())
-            .resolveDynamicColorExpressions(context)
+            .resolveDynamicColorExpressions(context.resources, prefs)
     }
 
     private fun readSnapshotXposed(): Snapshot {
@@ -973,6 +991,12 @@ object WeTypeSettings {
             cachedXposedSnapshot = resolvedSnapshot
             return resolvedSnapshot
         }
+    }
+
+    private fun readSnapshotXposedResolved(resources: Resources?): Snapshot {
+        val snapshot = readSnapshotXposed()
+        val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() }
+        return snapshot.resolveDynamicColorExpressions(resources, prefs)
     }
 
     private fun mergeStoredSnapshots(
@@ -1514,9 +1538,12 @@ object WeTypeSettings {
         corner = corner.coerceIn(0f, MAX_EXPANDED_BG_CORNER.toFloat())
     )
 
-    private fun Snapshot.resolveExpandedCandidateExpressions(context: Context): ExpandedCandidateStyle {
-        val prefs = appPreferences(context)
-        fun color(key: String, fallback: Int): Int = DynamicColorExpression.resolve(context, prefs.getString(DynamicColorExpression.expressionKey(key), null), fallback)
+    private fun Snapshot.resolveExpandedCandidateExpressions(
+        resources: Resources?,
+        prefs: SharedPreferences?
+    ): ExpandedCandidateStyle {
+        fun color(key: String, fallback: Int): Int =
+            DynamicColorExpression.resolvePreference(resources, prefs, key, fallback)
         fun surface(lightKey: String, darkKey: String, input: ExpandedCandidateSurface): ExpandedCandidateSurface = input.copy(
             lightColor = color(lightKey, input.lightColor),
             darkColor = color(darkKey, input.darkColor)

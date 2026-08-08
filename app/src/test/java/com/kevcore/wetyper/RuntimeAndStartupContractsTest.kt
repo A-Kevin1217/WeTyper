@@ -375,7 +375,8 @@ class OptionalRestartConsentPolicyTest {
         assertTrue(source.contains("ordinaryReloadNotice"))
         assertTrue(source.contains("fun hasPermission(): Boolean"))
         assertFalse(source.contains("init { requestPermissionExplicitly()"))
-        assertTrue(settings.contains("val imeRestartController = remember(context)"))
+        assertTrue(settings.contains("val controllerContext = context.applicationContext"))
+        assertTrue(settings.contains("val imeRestartController = remember(controllerContext)"))
         assertTrue(settings.contains("fun applyAndReloadIme()"))
         assertTrue(settings.contains("saveSettings(true)"))
         assertTrue(settings.contains("Settings.Secure.DEFAULT_INPUT_METHOD"))
@@ -506,10 +507,15 @@ class PersistentDebugLoggerContractTest {
         assertTrue(reloadHooks.contains("PersistentDebugLogger.configure"))
         assertTrue(reloadHooks.contains("ActionConfig.KEY_DEBUG_LOG_ENABLED"))
         assertTrue(reloadHooks.contains("ActionConfig.DEFAULT_DEBUG_LOG_ENABLED"))
-        val stop = reloadHooks.indexOf("PersistentDebugLogger.stop()")
+        assertTrue(reloadHooks.contains("persistent logger follows debug switch"))
         val skipNonIme = reloadHooks.indexOf("Skip Modern config receiver outside IME process=")
         val configure = reloadHooks.indexOf("PersistentDebugLogger.configure")
-        assertTrue(stop >= 0 && skipNonIme > stop && configure > skipNonIme)
+        assertTrue(configure >= 0 && skipNonIme > configure)
+    }
+    @Test fun vectorIpcRulesAreKeptForNpatchCore102() {
+        val proguard = File("proguard-rules.pro").readText()
+        assertTrue(proguard.contains("-keep class org.matrix.vector.ipc.** { *; }"))
+        assertTrue(proguard.contains("-dontwarn org.matrix.vector.ipc.**"))
     }
 }
 // Source: RemoteConfigSyncCoordinatorTest.kt

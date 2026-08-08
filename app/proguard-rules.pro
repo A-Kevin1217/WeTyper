@@ -11,3 +11,7 @@
 }
 -keep class com.kevcore.wetyper.ShizukuImeRestartUserService { public <init>(...); *; }
 -keep class com.kevcore.wetyper.IShizukuImeRestartService$Stub { *; }
+
+# Vector API 102 IPC is passed across NPatch/Core binder boundaries by stable AIDL names.
+-keep class org.matrix.vector.ipc.** { *; }
+-dontwarn org.matrix.vector.ipc.**

@@ -2637,11 +2637,12 @@ class V260RuntimeDefaultsClipboardAndCapsuleContractTest {
         assertTrue(settings.contains("CommunityMenuLinkSpec(\"QQ 交流群\""))
         assertFalse(settings.contains("links.chunked(columns)"))
     }
-    @Test fun nonImeProcessesDoNotStartPersistentLoggerOrRemotePreferenceListeners() {
-        assertTrue(reloadHooks.contains("if (!currentProcessName.endsWith(\":hld\")) {\n            PersistentDebugLogger.stop()"))
+    @Test fun nonImeProcessesSkipOnlyRemotePreferenceListeners() {
+        assertTrue(reloadHooks.contains("PersistentDebugLogger.configure("))
+        assertTrue(reloadHooks.contains("persistent logger follows debug switch"))
         val application = File("src/main/java/com/kevcore/wetyper/WeTyperApplication.kt").readText()
         assertTrue(application.contains("if (!processName.endsWith(\":hld\"))"))
-        assertTrue(application.indexOf("if (!processName.endsWith(\":hld\"))") < application.indexOf("PersistentDebugLogger.configure("))
+        assertTrue(application.indexOf("PersistentDebugLogger.configure(") < application.indexOf("if (!processName.endsWith(\":hld\"))"))
         assertTrue(application.indexOf("if (!processName.endsWith(\":hld\"))") < application.indexOf("XposedServiceHelper.registerListener(this)"))
     }
 }
@@ -2876,7 +2877,7 @@ class V262SettingsUiContractTest {
         assertTrue(preview.contains("val previewTextScale = 1.42f"))
         assertTrue(preview.contains("coerceIn(10, 48)"))
         assertTrue(preview.contains("placeUpLabelInkInsideKey("))
-        assertTrue(preview.contains("placeLabelInkInsideKey("))
+        assertTrue(preview.contains("placeDownLabelInkInsideKey("))
         assertTrue(preview.contains("clipRect(keyLeft, keyTop, keyRight, keyBottom)"))
     }
     @Test fun customHapticPresetsUseOneIntegratedManagementCard() {

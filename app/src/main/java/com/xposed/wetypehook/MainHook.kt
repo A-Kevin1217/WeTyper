@@ -53,6 +53,7 @@ import com.kevcore.wetyper.MiuiBottomBarPolicy
 import com.kevcore.wetyper.NpResourceLifecyclePolicy
 import com.kevcore.wetyper.OppoBottomBarPolicy
 import com.kevcore.wetyper.R
+import com.kevcore.wetyper.SettingsSurfaceMaterialPolicy
 import com.kevcore.wetyper.ModernSwipeHooks
 import com.kevcore.wetyper.WeTypeClipboardHistoryHostBridge
 import com.kevcore.wetyper.WeTypeClipboardLimitHooks
@@ -104,8 +105,8 @@ private const val WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY = 0x4D49554C
 private const val WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY = 0x4D49554D
 private const val WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY = 0x4D49554E
 private const val WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY = 0x4D49554F
-private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 23
-private const val WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS = 750L
+private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 27
+private const val WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS = 320L
 private const val OPPO_BOTTOM_BAR_ICON_TAG_KEY = 0x4F505049
 private const val OPPO_BOTTOM_BAR_SCAN_DELAY_MS = 100L
 private const val WETYPE_FONT_ASSET = "fonts/WE-Regular.ttf"
@@ -181,7 +182,23 @@ class MainHook {
         var lastCollapseProgress: Float = 0f,
         var lastRightEdgeSource: String = "none",
         var hasLastFrame: Boolean = false,
-        var lastAnchorScanUptimeMs: Long = 0L
+        var lastAnchorScanUptimeMs: Long = 0L,
+        var featureCardReference: WeakReference<View>? = null,
+        var lastFeatureRightEdgePx: Int = 0
+    )
+
+    private data class HomeModuleAnchorFrame(
+        val anchor: View,
+        val rect: Rect
+    )
+
+    private data class HomeModuleEntryColors(
+        val backgroundColor: Int,
+        val strokeColor: Int,
+        val iconBackgroundColor: Int,
+        val iconTextColor: Int,
+        val titleColor: Int,
+        val subtitleColor: Int
     )
 
     fun initModern(moduleApkPath: String?) {
@@ -888,10 +905,12 @@ class MainHook {
     }
 
     private fun installDeferredCandidateHooks() {
-        val candidateSelfViewReady = loadClassOrNull(
-            "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.d"
-        ) != null
-        if (!candidateSelfViewReady) {
+        val candidateReady =
+            loadClassOrNull("com.tencent.wetype.plugin.hld.candidate.ImeCandidateView") != null ||
+                loadClassOrNull(
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView"
+                ) != null
+        if (!candidateReady) {
             Log.i("Deferred: candidate classes are not ready; retry on next input view")
             return
         }
@@ -901,7 +920,9 @@ class MainHook {
         runCatching {
             hookWeTypeCandidateSpecialTextColor()
             hookWeTypeCandidateBackgroundAlpha()
+            hookWeTypeCandidateBackgroundLeftMargin()
             hookWeTypeCandidateBackgroundCorner()
+            hookWeTypeCandidatePinyinLeftMargin()
             Log.i("Success: Install deferred candidate hooks after input view ready")
         }.onFailure {
             installedHookTokens.remove(token)
@@ -1453,48 +1474,88 @@ class MainHook {
 
     private fun updateHomeModuleEntryOverlayPosition(activity: Activity, content: FrameLayout, entry: View) {
         val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker ?: return
-        val entryParent = entry.parent as? ViewGroup
-        if (entryParent != null && entryParent !== content) {
-            entryParent.removeView(entry)
-            content.addView(entry, baseHomeModuleOverlayLayoutParams(activity))
-        }
+        if (entry.parent !== content) return
 
         val params = (entry.layoutParams as? FrameLayout.LayoutParams) ?: baseHomeModuleOverlayLayoutParams(activity)
         val offsetPx = resolveWeTypeHomeCurrentOffsetPx(activity)
-        val collapseProgress = (offsetPx / dp(activity, 96f).toFloat()).coerceIn(0f, 1f)
-        val (width, height) = applyHomeModuleEntryFixedPresentation(
+        val collapseProgress = (offsetPx / dp(activity, 176f).toFloat()).coerceIn(0f, 1f)
+        val headerAnchor = tracker.headerAnchorReference?.get()
+        if (!isHomeModuleEntryAnchorAttached(content, headerAnchor) ||
+            !isHomeModuleEntryAnchorAttached(content, tracker.titleViewReference?.get()) ||
+            !isHomeModuleEntryAnchorAttached(content, tracker.featureCardReference?.get())
+        ) {
+            refreshHomeModuleEntryAnchors(
+                content,
+                tracker,
+                force = true
+            )
+        } else if (offsetPx > 0) {
+            refreshHomeModuleEntryAnchors(content, tracker)
+        }
+        val anchorFrame = resolveWeTypeHomeAnchorFrame(content, tracker)
+        val featureFrame = resolveWeTypeHomeFeatureFrame(content, entry, tracker)
+        if (featureFrame != null) {
+            tracker.lastFeatureRightEdgePx = featureFrame.right
+        }
+        val (targetRight, rightEdgeSource) = resolveWeTypeHomeEntryRightEdge(
+            activity,
+            content,
+            entry,
+            featureFrame
+        )
+        val minLeft = dp(activity, 16f)
+        val maxRight = minOf(targetRight, content.width - dp(activity, 12f))
+        val availableWidth = (maxRight - minLeft).coerceAtLeast(0)
+        val safeHeight = resolveHomeModuleEntrySafeHeight(activity, anchorFrame, featureFrame, collapseProgress)
+        val (width, height) = resolveHomeModuleEntryPresentationSize(
             activity,
             entry,
-            null,
+            safeHeight,
+            collapseProgress,
+            availableWidth
+        )
+        val (resolvedWidth, resolvedHeight) = applyHomeModuleEntryFixedPresentation(
+            activity,
+            entry,
+            safeHeight,
+            collapseProgress,
+            width,
+            height
+        )
+        val targetTop = resolveHomeModuleEntrySafeTop(
+            activity,
+            content,
+            anchorFrame,
+            featureFrame,
+            resolvedHeight,
             collapseProgress
         )
-        val targetTop = lerpInt(dp(activity, 74f), dp(activity, 22f), collapseProgress)
-        val targetRight = resolveWeTypeHomeFallbackContentRight(activity, content)
-        val rightEdgeSource = "center-column-fixed"
-        val minLeft = dp(activity, 12f)
-        val maxLeft = (content.width - width - dp(activity, 12f)).coerceAtLeast(minLeft)
-        val left = (targetRight - width).coerceIn(minLeft, maxLeft)
+        val left = (maxRight - resolvedWidth).coerceAtLeast(minLeft)
         val minTop = dp(activity, 16f)
-        val maxTop = (content.height - height - dp(activity, 8f)).coerceAtLeast(minTop)
-        val top = targetTop.coerceIn(minTop, maxTop)
+        val featureTopLimit = featureFrame?.top?.minus(dp(activity, 8f))
+        val maxTop = minOf(
+            content.height - resolvedHeight - dp(activity, 8f),
+            featureTopLimit?.minus(resolvedHeight) ?: Int.MAX_VALUE
+        ).coerceAtLeast(minTop)
+        val top = clampInt(targetTop, minTop, maxTop)
         tracker.lastRightEdgePx = targetRight
         tracker.lastLeftPx = left
         tracker.lastTopPx = top
-        tracker.lastWidthPx = width
-        tracker.lastHeightPx = height
+        tracker.lastWidthPx = resolvedWidth
+        tracker.lastHeightPx = resolvedHeight
         tracker.lastOffsetPx = offsetPx
         tracker.lastCollapseProgress = collapseProgress
         tracker.lastRightEdgeSource = rightEdgeSource
         tracker.hasLastFrame = true
-        val layoutChanged = params.width != width ||
-            params.height != height ||
+        val layoutChanged = params.width != resolvedWidth ||
+            params.height != resolvedHeight ||
             params.gravity != (Gravity.TOP or Gravity.START) ||
             params.leftMargin != left ||
             params.topMargin != top ||
             params.rightMargin != 0 ||
             params.bottomMargin != 0
-        params.width = width
-        params.height = height
+        params.width = resolvedWidth
+        params.height = resolvedHeight
         params.gravity = Gravity.TOP or Gravity.START
         params.leftMargin = left
         params.topMargin = top
@@ -1507,8 +1568,8 @@ class MainHook {
         entry.translationY = 0f
         entry.scaleX = 1f
         entry.scaleY = 1f
-        entry.alpha = lerpFloat(0.96f, 0.88f, collapseProgress)
-        entry.visibility = View.VISIBLE
+        entry.alpha = lerpFloat(0.98f, 0.9f, collapseProgress)
+        entry.visibility = if (resolvedWidth <= 0 || resolvedHeight <= 0 || availableWidth <= 0) View.INVISIBLE else View.VISIBLE
     }
 
     private fun refreshHomeModuleEntryAnchors(
@@ -1528,6 +1589,90 @@ class MainHook {
 
         if (title != null) tracker.titleViewReference = WeakReference(title)
         if (header != null) tracker.headerAnchorReference = WeakReference(header)
+        val feature = findWeTypeHomeFeatureCard(content, null)
+        if (feature != null && isWeTypeHomeCardRightReference(content, feature)) {
+            tracker.featureCardReference = WeakReference(feature)
+        } else if (force) {
+            tracker.featureCardReference = null
+        }
+    }
+
+    private fun resolveWeTypeHomeAnchorFrame(
+        content: ViewGroup,
+        tracker: HomeModuleEntryTracker
+    ): HomeModuleAnchorFrame? {
+        val header = tracker.headerAnchorReference?.get()
+            ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && isWeTypeHomeTopHeaderAnchor(content, it) }
+            ?: tracker.titleViewReference?.get()?.let { title ->
+                val headerAnchor = findWeTypeHomeHeaderAnchor(content, title)
+                headerAnchor?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && isWeTypeHomeTopHeaderAnchor(content, it) }
+            }
+            ?: findWeTypeHomeHeaderAnchor(content)
+                ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && isWeTypeHomeTopHeaderAnchor(content, it) }
+            ?: findWeTypeHomeHeaderNearFeatureCard(content, null)
+                ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && isWeTypeHomeTopHeaderAnchor(content, it) }
+        val anchor = header ?: return null
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!anchor.getGlobalVisibleRect(rect) || !content.getGlobalVisibleRect(rootRect)) return null
+        rect.offset(-rootRect.left, -rootRect.top)
+        return HomeModuleAnchorFrame(anchor, normalizeWeTypeHomeHeaderRect(content, rect))
+    }
+
+    private fun resolveWeTypeHomeFeatureFrame(
+        content: ViewGroup,
+        entry: View,
+        tracker: HomeModuleEntryTracker
+    ): Rect? {
+        val feature = tracker.featureCardReference?.get()
+            ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && it !== entry }
+            ?: return null
+        val featureRect = Rect()
+        val contentRect = Rect()
+        if (!feature.getGlobalVisibleRect(featureRect) || !content.getGlobalVisibleRect(contentRect)) return null
+        featureRect.offset(-contentRect.left, -contentRect.top)
+        return featureRect
+    }
+
+    private fun normalizeWeTypeHomeHeaderRect(content: ViewGroup, source: Rect): Rect {
+        return Rect(source).apply {
+            top = top.coerceAtLeast(0)
+            bottom = bottom.coerceAtMost(content.height)
+        }
+    }
+
+    private fun resolveHomeModuleEntrySafeTop(
+        activity: Activity,
+        content: ViewGroup,
+        anchorFrame: HomeModuleAnchorFrame?,
+        featureFrame: Rect?,
+        entryHeight: Int,
+        collapseProgress: Float
+    ): Int {
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val anchorRect = anchorFrame?.rect
+        val fallbackTop = lerpInt(dp(activity, 74f), dp(activity, 22f), collapse)
+        val safeTop = anchorRect?.top ?: fallbackTop
+        val featureTopLimit = featureFrame?.top?.minus(dp(activity, 8f))
+        return if (featureTopLimit != null && safeTop + entryHeight > featureTopLimit) {
+            (featureTopLimit - entryHeight).coerceAtLeast(dp(activity, 16f))
+        } else {
+            safeTop
+        }
+    }
+
+    private fun resolveHomeModuleEntrySafeHeight(
+        activity: Activity,
+        anchorFrame: HomeModuleAnchorFrame?,
+        featureFrame: Rect?,
+        collapseProgress: Float
+    ): Int? {
+        val anchorRect = anchorFrame?.rect ?: return null
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val featureTopLimit = featureFrame?.top?.minus(dp(activity, 8f)) ?: Int.MAX_VALUE
+        val safeBottom = minOf(featureTopLimit, anchorRect.bottom)
+        val safeHeight = (safeBottom - anchorRect.top).coerceAtLeast(0)
+        return safeHeight.takeIf { it > 0 }
     }
 
     private fun isHomeModuleEntryAnchorAttached(content: ViewGroup, anchor: View?): Boolean {
@@ -1746,49 +1891,120 @@ class MainHook {
         activity: Activity,
         entry: View,
         anchorHeight: Int?,
-        collapseProgress: Float
+        collapseProgress: Float,
+        widthOverride: Int? = null,
+        heightOverride: Int? = null
     ): Pair<Int, Int> {
         val collapse = collapseProgress.coerceIn(0f, 1f)
-        val width = lerpInt(dp(activity, 232f), dp(activity, 212f), collapse)
-        val expandedHeight = (anchorHeight ?: dp(activity, 56f)).coerceIn(dp(activity, 52f), dp(activity, 60f))
-        val height = lerpInt(expandedHeight, dp(activity, 46f), collapse)
+        applyHomeModuleEntryAppearance(activity, entry)
+        val width = widthOverride ?: lerpInt(dp(activity, 220f), dp(activity, 172f), collapse)
+        val expandedHeight = (anchorHeight ?: lerpInt(dp(activity, 56f), dp(activity, 38f), collapse))
+            .coerceIn(lerpInt(dp(activity, 52f), dp(activity, 34f), collapse), lerpInt(dp(activity, 58f), dp(activity, 40f), collapse))
+        val height = heightOverride ?: expandedHeight
         entry.minimumWidth = width
         entry.minimumHeight = height
         entry.setPadding(
-            lerpInt(dp(activity, 14f), dp(activity, 12f), collapse),
-            lerpInt(dp(activity, 7f), dp(activity, 5f), collapse),
-            lerpInt(dp(activity, 16f), dp(activity, 14f), collapse),
-            lerpInt(dp(activity, 7f), dp(activity, 5f), collapse)
+            lerpInt(dp(activity, 14f), dp(activity, 10f), collapse),
+            lerpInt(dp(activity, 6f), dp(activity, 4f), collapse),
+            lerpInt(dp(activity, 16f), dp(activity, 12f), collapse),
+            lerpInt(dp(activity, 6f), dp(activity, 4f), collapse)
         )
         (entry.background as? GradientDrawable)?.cornerRadius = lerpInt(dp(activity, 14f), dp(activity, 12f), collapse).toFloat()
 
         (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY) as? TextView)?.let { icon ->
-            val iconSize = lerpInt(dp(activity, 34f), dp(activity, 30f), collapse)
+            val iconSize = lerpInt(dp(activity, 32f), dp(activity, 24f), collapse)
             val iconParams = (icon.layoutParams as? LinearLayout.LayoutParams)
                 ?: LinearLayout.LayoutParams(iconSize, iconSize)
             iconParams.width = iconSize
             iconParams.height = iconSize
             icon.layoutParams = iconParams
-            icon.textSize = lerpFloat(15f, 13.5f, collapse)
+            icon.textSize = lerpFloat(15f, 12f, collapse)
             (icon.background as? GradientDrawable)?.cornerRadius = lerpInt(dp(activity, 10f), dp(activity, 9f), collapse).toFloat()
         }
 
         (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY) as? LinearLayout)?.let { column ->
-            column.setPadding(lerpInt(dp(activity, 12f), dp(activity, 10f), collapse), 0, 0, 0)
+            column.setPadding(lerpInt(dp(activity, 12f), dp(activity, 8f), collapse), 0, 0, 0)
+            column.gravity = if (collapse >= 0.5f) Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL else Gravity.CENTER_VERTICAL
         }
         (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY) as? TextView)?.let { title ->
-            title.textSize = lerpFloat(14f, 12.5f, collapse)
+            title.textSize = lerpFloat(14f, 12f, collapse)
+            title.gravity = if (collapse >= 0.5f) Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+            title.textAlignment = if (collapse >= 0.5f) View.TEXT_ALIGNMENT_CENTER else View.TEXT_ALIGNMENT_VIEW_START
+            title.translationY = 0f
         }
         (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY) as? TextView)?.let { subtitle ->
-            subtitle.textSize = lerpFloat(11f, 9.5f, collapse)
-            subtitle.alpha = 0.78f * (1f - collapse)
-            subtitle.visibility = View.VISIBLE
+            subtitle.textSize = lerpFloat(10.5f, 9f, collapse)
+            subtitle.alpha = lerpFloat(1f, 0f, collapse)
+            subtitle.translationY = lerpFloat(0f, -dp(activity, 3f).toFloat(), collapse)
+            subtitle.visibility = if (collapse >= 0.98f) View.INVISIBLE else View.VISIBLE
+            subtitle.gravity = if (collapse >= 0.5f) Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+            subtitle.textAlignment = if (collapse >= 0.5f) View.TEXT_ALIGNMENT_CENTER else View.TEXT_ALIGNMENT_VIEW_START
             (subtitle.layoutParams as? LinearLayout.LayoutParams)?.let { subtitleParams ->
                 subtitleParams.topMargin = lerpInt(dp(activity, 4f), 0, collapse)
                 subtitle.layoutParams = subtitleParams
             }
         }
         return width to height
+    }
+
+    private fun resolveHomeModuleEntryPresentationSize(
+        activity: Activity,
+        entry: View,
+        anchorHeight: Int?,
+        collapseProgress: Float,
+        availableWidth: Int?
+    ): Pair<Int, Int> {
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val available = availableWidth ?: dp(activity, 204f)
+        if (available <= 0) return 0 to 0
+        val preferredMinWidth = dp(activity, 128f)
+        val hardMinWidth = dp(activity, 72f)
+        val maxWidth = minOf(dp(activity, 204f), available).coerceAtLeast(0)
+        val minWidth = minOf(preferredMinWidth, maxWidth).coerceAtMost(maxWidth).coerceAtLeast(minOf(hardMinWidth, maxWidth))
+        val measuredWidth = estimateHomeModuleEntryWidth(activity, entry, collapse)
+        val width = measuredWidth.coerceIn(minWidth, maxWidth)
+        val measuredHeight = estimateHomeModuleEntryHeight(activity, entry, collapse)
+        val height = anchorHeight
+            ?.takeIf { it > 0 }
+            ?: measuredHeight.coerceIn(lerpInt(dp(activity, 52f), dp(activity, 34f), collapse), lerpInt(dp(activity, 58f), dp(activity, 40f), collapse))
+        return width to height
+    }
+
+    private fun estimateHomeModuleEntryWidth(activity: Activity, entry: View, collapseProgress: Float): Int {
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val iconSize = lerpInt(dp(activity, 32f), dp(activity, 24f), collapse)
+        val iconGap = lerpInt(dp(activity, 10f), dp(activity, 6f), collapse)
+        val startPadding = lerpInt(dp(activity, 14f), dp(activity, 10f), collapse)
+        val endPadding = lerpInt(dp(activity, 16f), dp(activity, 12f), collapse)
+        val columnPadding = lerpInt(dp(activity, 12f), dp(activity, 8f), collapse)
+        val titleWidth = (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY) as? TextView)
+            ?.let { title -> title.paint.measureText(title.text?.toString().orEmpty()).toInt() } ?: dp(activity, 88f)
+        val subtitleWidth = (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY) as? TextView)
+            ?.let { subtitle -> subtitle.paint.measureText(subtitle.text?.toString().orEmpty()).toInt() } ?: dp(activity, 92f)
+        val contentWidth = maxOf(titleWidth, subtitleWidth)
+        return startPadding + iconSize + iconGap + columnPadding + contentWidth + endPadding
+    }
+
+    private fun estimateHomeModuleEntryHeight(activity: Activity, entry: View, collapseProgress: Float): Int {
+        val collapse = collapseProgress.coerceIn(0f, 1f)
+        val iconSize = lerpInt(dp(activity, 32f), dp(activity, 24f), collapse)
+        val topPadding = lerpInt(dp(activity, 6f), dp(activity, 4f), collapse)
+        val bottomPadding = lerpInt(dp(activity, 6f), dp(activity, 4f), collapse)
+        val title = findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY) as? TextView
+        val subtitle = findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY) as? TextView
+        val titleHeight = title?.paint?.fontMetricsInt?.let { it.descent - it.ascent } ?: dp(activity, 18f)
+        val subtitleHeight = if (collapse >= 0.96f) {
+            0
+        } else {
+            subtitle?.paint?.fontMetricsInt?.let { it.descent - it.ascent } ?: dp(activity, 14f)
+        }
+        val textGap = if (subtitleHeight > 0) lerpInt(dp(activity, 3f), 0, collapse) else 0
+        val contentHeight = if (subtitleHeight > 0) titleHeight + textGap + subtitleHeight else titleHeight
+        return topPadding + maxOf(iconSize, contentHeight) + bottomPadding
+    }
+
+    private fun clampInt(value: Int, min: Int, max: Int): Int {
+        return if (max < min) min else value.coerceIn(min, max)
     }
 
     private fun isWeTypeHomeStableBrandFrame(root: ViewGroup, anchor: View): Boolean {
@@ -1822,12 +2038,42 @@ class MainHook {
         return true
     }
 
+    private fun resolveWeTypeHomeEntryRightEdge(
+        activity: Activity,
+        content: ViewGroup,
+        entry: View,
+        featureFrame: Rect? = null
+    ): Pair<Int, String> {
+        featureFrame?.let { frame ->
+            val right = frame.right.coerceIn(dp(activity, 16f), content.width - dp(activity, 8f))
+            if (right > 0) return right to "feature-card-right"
+        }
+        val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker
+        val feature = tracker?.featureCardReference?.get()
+            ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && it !== entry }
+        if (feature != null && isWeTypeHomeCardRightReference(content, feature)) {
+            val featureRect = Rect()
+            val contentRect = Rect()
+            if (feature.getGlobalVisibleRect(featureRect) && content.getGlobalVisibleRect(contentRect)) {
+                val right = (featureRect.right - contentRect.left)
+                    .coerceIn(dp(activity, 16f), content.width - dp(activity, 8f))
+                return right to "feature-card-right"
+            }
+        }
+        tracker?.lastFeatureRightEdgePx
+            ?.takeIf { it > 0 }
+            ?.let { cachedRight ->
+                return cachedRight.coerceIn(
+                    dp(activity, 16f),
+                    content.width - dp(activity, 8f)
+                ) to "feature-card-right-cached"
+            }
+        return resolveWeTypeHomeFallbackContentRight(activity, content) to "fixed-inset-right"
+    }
+
     private fun resolveWeTypeHomeFallbackContentRight(activity: Activity, content: ViewGroup): Int {
-        val minInset = dp(activity, 24f)
-        val inferredColumnWidth = (content.width * 0.54f).toInt()
-            .coerceIn(dp(activity, 180f), (content.width - minInset * 2).coerceAtLeast(dp(activity, 180f)))
-        return (content.width / 2 + inferredColumnWidth / 2)
-            .coerceIn(minInset, content.width - minInset)
+        val minInset = dp(activity, 16f)
+        return (content.width - minInset).coerceAtLeast(minInset)
     }
 
     private fun resolveWeTypeHomeCurrentOffsetPx(activity: Activity): Int {
@@ -2084,15 +2330,74 @@ class MainHook {
             value.contains("电脑")
     }
 
-    private fun createWeTypeHomeModuleEntry(activity: Activity): View {
+    private fun resolveHomeModuleEntryColors(activity: Activity): HomeModuleEntryColors {
         val nightMode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val darkMode = nightMode == Configuration.UI_MODE_NIGHT_YES
-        val titleColor = if (darkMode) 0xFFE7EAEE.toInt() else 0xFF24282F.toInt()
-        val subtitleColor = if (darkMode) 0xA8FFFFFF.toInt() else 0x99303842.toInt()
-        val iconTextColor = if (darkMode) 0xFFEAF2FF.toInt() else 0xFF006EF0.toInt()
-        val iconBackgroundColor = if (darkMode) 0x2FFFFFFF else 0x14007AFE
-        val backgroundColor = if (darkMode) 0x9A22262D.toInt() else 0xCFFFFFFF.toInt()
-        val strokeColor = if (darkMode) 0x22FFFFFF else 0x16000000
+        val brandColor = WeTypeSettings.getAppearanceColorXposed("theme_color")
+        val baseSurface = if (darkMode) 0xFF1B1B1F.toInt() else 0xFFFFFBFE.toInt()
+        val surfaceVariant = if (darkMode) 0xFF2E3138.toInt() else 0xFFE7E8EF.toInt()
+        val outlineVariant = if (darkMode) 0xFF3F434B.toInt() else 0xFFD9DCE3.toInt()
+        val backgroundColor = SettingsSurfaceMaterialPolicy.blendArgb(
+            brandColor,
+            baseSurface,
+            if (darkMode) 0.08 else 0.05
+        )
+        val iconBackgroundColor = SettingsSurfaceMaterialPolicy.blendArgb(
+            brandColor,
+            surfaceVariant,
+            if (darkMode) 0.18 else 0.14
+        )
+        val strokeColor = SettingsSurfaceMaterialPolicy.blendArgb(
+            brandColor,
+            outlineVariant,
+            if (darkMode) 0.10 else 0.06
+        )
+        val titleColor = SettingsSurfaceMaterialPolicy.ensureContrastArgb(
+            if (darkMode) 0xFFF5F7FA.toInt() else 0xFF161A21.toInt(),
+            backgroundColor,
+            4.5
+        )
+        val subtitleColor = withAlpha(
+            SettingsSurfaceMaterialPolicy.ensureContrastArgb(
+                if (darkMode) 0xFFD0D6E0.toInt() else 0xFF5D6674.toInt(),
+                backgroundColor,
+                3.0
+            ),
+            if (darkMode) 0xBC else 0xA8
+        )
+        val iconTextColor = SettingsSurfaceMaterialPolicy.ensureContrastArgb(
+            if (darkMode) 0xFFF8FBFF.toInt() else 0xFF111820.toInt(),
+            iconBackgroundColor,
+            4.5
+        )
+        return HomeModuleEntryColors(
+            backgroundColor = backgroundColor,
+            strokeColor = strokeColor,
+            iconBackgroundColor = iconBackgroundColor,
+            iconTextColor = iconTextColor,
+            titleColor = titleColor,
+            subtitleColor = subtitleColor
+        )
+    }
+
+    private fun applyHomeModuleEntryAppearance(activity: Activity, entry: View) {
+        val colors = resolveHomeModuleEntryColors(activity)
+        (entry.background as? GradientDrawable)?.apply {
+            setColor(colors.backgroundColor)
+            setStroke(dp(activity, 1f), colors.strokeColor)
+        }
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY) as? TextView)?.let { icon ->
+            icon.setTextColor(colors.iconTextColor)
+            (icon.background as? GradientDrawable)?.setColor(colors.iconBackgroundColor)
+        }
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY) as? TextView)
+            ?.setTextColor(colors.titleColor)
+        (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY) as? TextView)
+            ?.setTextColor(colors.subtitleColor)
+    }
+
+    private fun createWeTypeHomeModuleEntry(activity: Activity): View {
+        val colors = resolveHomeModuleEntryColors(activity)
         return LinearLayout(activity).apply {
             setTag(WETYPE_HOME_MODULE_ENTRY_TAG_KEY, true)
             setTag(WETYPE_HOME_MODULE_ENTRY_STYLE_TAG_KEY, WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION)
@@ -2103,13 +2408,14 @@ class MainHook {
             isFocusable = true
             minimumWidth = dp(activity, 232f)
             minimumHeight = dp(activity, 56f)
-            elevation = dp(activity, 1.5f).toFloat()
-            setPadding(dp(activity, 14f), dp(activity, 7f), dp(activity, 16f), dp(activity, 7f))
+            elevation = dp(activity, 0.5f).toFloat()
+            translationZ = 0f
+            setPadding(dp(activity, 14f), dp(activity, 8f), dp(activity, 16f), dp(activity, 8f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(activity, 14f).toFloat()
-                setColor(backgroundColor)
-                setStroke(dp(activity, 1f), strokeColor)
+                cornerRadius = dp(activity, 12f).toFloat()
+                setColor(colors.backgroundColor)
+                setStroke(dp(activity, 1f), colors.strokeColor)
             }
             foreground = selectableItemBackgroundBorderless(activity)
             setOnClickListener { openWeTypeSettingsFromHome(activity) }
@@ -2118,15 +2424,15 @@ class MainHook {
                 text = "W"
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                setTextColor(iconTextColor)
+                setTextColor(colors.iconTextColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.DEFAULT_BOLD
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(activity, 10f).toFloat()
-                    setColor(iconBackgroundColor)
+                    cornerRadius = dp(activity, 9f).toFloat()
+                    setColor(colors.iconBackgroundColor)
                 }
-            }, LinearLayout.LayoutParams(dp(activity, 34f), dp(activity, 34f)))
+            }, LinearLayout.LayoutParams(dp(activity, 32f), dp(activity, 32f)))
             addView(LinearLayout(activity).apply {
                 setTag(WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY, this)
                 orientation = LinearLayout.VERTICAL
@@ -2138,7 +2444,7 @@ class MainHook {
                     includeFontPadding = false
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(titleColor)
+                    setTextColor(colors.titleColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2148,7 +2454,7 @@ class MainHook {
                     includeFontPadding = false
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(subtitleColor)
+                    setTextColor(colors.subtitleColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(activity, 4f)

@@ -168,6 +168,7 @@ class ExpandedCandidateResolverTest {
 }
 // Source: ExpandedCandidateRuntimePolicyTest.kt
 class ExpandedCandidateRuntimePolicyTest {
+    private val hook = File("src/main/java/com/kevcore/wetyper/ModernExpandedCandidateHooks.kt").readText()
     private val s6 = "com.tencent.wetype.plugin.hld.keyboard.S6AlternativeWordsKeyboard"
     private val t9 = "com.tencent.wetype.plugin.hld.alternativet9.ImeAlternativeWordsPanel"
     @Test fun exactOfficial352IdentitiesFailClosed() {
@@ -203,6 +204,12 @@ class ExpandedCandidateRuntimePolicyTest {
         }
         assertFalse(ExpandedCandidateIdentityPolicy.shouldReapply(null, "item_bind"))
     }
+    @Test fun strokeSelectionRepaintsWholeRailWithoutPressedResidue() {
+        assertTrue(hook.contains("scheduleStrokeFilterStyle(nearestStrokeFilter(view) ?: view)"))
+        assertTrue(hook.contains("private fun nearestStrokeFilter(view: View): View?"))
+        assertTrue(hook.contains("val selected = item.isSelected || item.isActivated"))
+        assertFalse(hook.contains("val selected = item.isSelected || item.isPressed || item.isActivated"))
+    }
 }
 // Source: ExpandedCandidateVisualLeaseContractTest.kt
 class ExpandedCandidateVisualLeaseContractTest {
@@ -210,7 +217,7 @@ class ExpandedCandidateVisualLeaseContractTest {
     private val owner = File("src/main/java/com/kevcore/wetyper/ExpandedCandidateVisualLeasePolicy.kt").readText()
     private val main = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     private val lifecycleOwner = File(
-        "src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt"
     ).readText()
     @Test fun allExpandedBackgroundWritesFlowThroughOneSharedOwner() {
         assertEquals(1, Regex("ExpandedCandidateVisualLeasePolicy<View, Drawable").findAll(hook).count())

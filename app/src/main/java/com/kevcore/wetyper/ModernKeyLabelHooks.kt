@@ -50,6 +50,9 @@ object ModernKeyLabelHooks {
     private val stableKeyRects = java.util.Collections.synchronizedMap(
         WeakHashMap<View, MutableMap<String, StableKeyRect>>()
     )
+    private val observedKeyViews = java.util.Collections.synchronizedMap(
+        WeakHashMap<Any, View>()
+    )
     private val labelInkCache = ConcurrentHashMap<String, LabelInkBounds>()
 
     fun install() {
@@ -59,8 +62,8 @@ object ModernKeyLabelHooks {
         // tablet split gap. Keep the parent pass only as a compatibility fallback when no drawer is
         // present; never draw both paths or apply the user's offset twice.
         val hostSymbolCenterCount = installHostSymbolOpticalCenterHooks()
-        val buttonDrawerCount = installButtonDrawerHook()
-        val drawerCount = if (buttonDrawerCount > 0) 0 else installDrawerHooks()
+        val drawerCount = installDrawerHooks()
+        val buttonDrawerCount = if (drawerCount > 0) 0 else installButtonDrawerHook()
         // Down labels have bounded owners: reliable per-key local drawers, a dedicated T9 root
         // canvas (S1 geometry only), plus the dedicated stroke root whose child rects are proven
         // local. Generic QWERTY keyboard-root reconstruction remains up-label-only and fails
@@ -98,9 +101,11 @@ object ModernKeyLabelHooks {
     fun onKeyboardTouchFrame(view: View) {
         observeGeometryChanges(view)
         view.postInvalidateOnAnimation()
-        view.postDelayed({
-            if (view.isAttachedToWindow) view.postInvalidateOnAnimation()
-        }, 32L)
+        longArrayOf(16L, 48L).forEach { delayMs ->
+            view.postDelayed({
+                if (view.isAttachedToWindow) view.postInvalidateOnAnimation()
+            }, delayMs)
+        }
     }
 
     private fun shouldSuppressForVoiceUi(): Boolean =
@@ -475,7 +480,12 @@ object ModernKeyLabelHooks {
     }
 
     private fun drawLabel(canvas: Canvas, key: Any) {
-        val view = invokeNoArg(key, "B") as? View
+        val liveView = invokeNoArg(key, "B") as? View
+        if (liveView != null) {
+            observedKeyViews[key] = liveView
+            observeGeometryChanges(liveView)
+        }
+        val view = liveView ?: observedKeyViews[key]
         val rawKeyId = readKeyId(key) ?: return
         val keyId = normalizeKeyId(rawKeyId, view) ?: return
         val rect = readStableRect(key, view, keyId) ?: return
@@ -617,7 +627,7 @@ object ModernKeyLabelHooks {
         val requestedX = ModernActionSettings.downLabelOffsetX(keyId) * density
         val requestedY = ModernActionSettings.downLabelOffsetY(keyId) * density
         val ink = textInkBounds(paint, label)
-        val placement = placeLabelInkInsideKey(
+        val placement = placeDownLabelInkInsideKey(
             rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
             ink,
             requestedX,

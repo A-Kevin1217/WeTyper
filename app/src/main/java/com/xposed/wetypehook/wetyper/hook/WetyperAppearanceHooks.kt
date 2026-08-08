@@ -88,7 +88,6 @@ private const val WETYPE_IME_CANDIDATE_VIEW_CLASS =
 private const val WETYPE_TRANSLATING_VIEW_SIMPLE_NAME = "TranslatingCandidateTopView"
 private const val WETYPE_PANEL_DIAG_TAG = "WeTyperDiag"
 private const val WETYPE_PANEL_REFRESH_DEDUP_MS = 220L
-private const val WETYPE_TOOLBAR_EDIT_SUPPRESS_GRACE_MS = 700L
 private const val WETYPE_NUMERIC_OWNER_DIAG_LIMIT = 4
 private const val WETYPE_PANEL_SURFACE_CLEAR_MAX_DEPTH = 8
 private const val WETYPE_PANEL_SURFACE_CLEAR_MAX_NODES = 128
@@ -103,6 +102,7 @@ private val WETYPE_FLOAT_REFRESH_REATTACH_DELAYS_MS = longArrayOf(0L, 16L, 48L, 
 private val WETYPE_FLOAT_REFRESH_ADD_VIEW_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)
 private val WETYPE_FLOAT_REFRESH_VISIBILITY_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)
 private val WETYPE_PANEL_KEYBOARD_RETURN_RESTORE_DELAYS_MS = longArrayOf(0L, 32L, 96L, 180L, 320L)
+private val WETYPE_PANEL_HIDE_SETTLE_DELAYS_MS = longArrayOf(16L, 48L, 112L, 220L)
 
 private val WETYPE_EXACT_CHROME_PANEL_ROOTS = setOf(
     "com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard",
@@ -129,7 +129,9 @@ private const val WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS =
 
 private val WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES = setOf(
     WETYPE_CLIPBOARD_PANEL_CLASS,
+    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiBoardView",
     "com.tencent.wetype.plugin.hld.emoji.ImeEmojiShowBoardView",
+    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiPagerView",
     WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS,
     "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard",
@@ -145,29 +147,6 @@ private val WETYPE_PANEL_OVERLAY_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.keyboard.S29ClipboardCleanRecordKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard"
-)
-
-private val WETYPE_PANEL_BACKGROUND_CLASSES = setOf(
-    "com.tencent.wetype.plugin.hld.ai.CommonTipView",
-    "com.tencent.wetype.plugin.hld.handwrite.ImeHandWriteKeyboardView",
-    "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
-    "com.tencent.wetype.plugin.hld.view.ImeRadiusImageView",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteFullScreenKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S2ChineseQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S3EnglishQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S4NumberKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S5SymbolKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S9DoublePinQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S8DoublePinT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S7StrokeT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S28HandwriteFindWordT26Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S27HandwriteFindWordT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S26PureNumberKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S17WuBiQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S13ChineseNumberSymbolKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S12EnglishNumberSymbolKeyboard"
 )
 
 private val WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES = setOf(
@@ -693,10 +672,7 @@ internal object WeTypeAppearanceHooks {
     private var activePanelActivatedUptimeMs = 0L
 
     @Volatile
-    private var hostToolbarEditViewReference: WeakReference<View>? = null
-
-    @Volatile
-    private var hostToolbarEditSuppressUntilMs = 0L
+    private var panelTransitionGeneration = 0L
 
     private data class PanelAlphaLease(val originalAlpha: Float, val appliedAlpha: Float)
     private data class ReparentedTranslatingView(
@@ -706,8 +682,6 @@ internal object WeTypeAppearanceHooks {
         val originalLayoutParams: ViewGroup.LayoutParams
     )
     private val referenceUnderlayAlphaLeases = WeakHashMap<View, PanelAlphaLease>()
-    private val clipboardOverlayAlphaLeases = WeakHashMap<View, PanelAlphaLease>()
-    private val settingPanelAlphaLeases = WeakHashMap<View, PanelAlphaLease>()
     private val reparentedTranslatingViews = mutableListOf<ReparentedTranslatingView>()
 
     private val panelTransitionLogUptimeMs = HashMap<String, Long>()
@@ -1650,13 +1624,8 @@ internal object WeTypeAppearanceHooks {
 
         val hadSavedValue = state.floatPopupClearedBackgrounds.containsKey(view)
         val className = view.javaClass.name
-        val isHostView = className.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX) ||
-            className.startsWith(WETYPE_FLOATVIEW_PACKAGE_PREFIX) ||
-            className.startsWith("com.tencent.wetype.plugin.hld.") ||
-            className in FLOAT_KEYBOARD_VIEW_CLASSES
-        val isLargeNativeSurface = isLargeFloatNativeSurface(view, state)
 
-        if (isHostView || isLargeNativeSurface) {
+        if (mayClearFloatKeyboardBackgroundView(view, state)) {
             if (!hadSavedValue) state.floatPopupClearedBackgrounds[view] = view.background
             if (view is ViewGroup || className in FLOAT_KEYBOARD_VIEW_CLASSES) {
                 view.setBackgroundColor(Color.TRANSPARENT)
@@ -2612,73 +2581,6 @@ internal object WeTypeAppearanceHooks {
         view.invalidateOutline()
     }
 
-    private fun activateReferencePanelHide(view: View, className: String, source: String) {
-        val root = view.rootView ?: view
-        panelHideActive = true
-        panelRootView = root
-        activePanelClassName = className
-        activePanelViewReference = WeakReference(view)
-        view.post { hidePanelBackgroundViews(view) }
-    }
-
-    private fun leaseExactReferenceUnderlays(
-        view: View,
-        triggerClassName: String,
-        protectedPanel: View? = null
-    ) {
-        if (protectedPanel != null && (view === protectedPanel || isViewInside(view, protectedPanel))) {
-            return
-        }
-        val className = view.javaClass.name
-        val keepCandidateForS10 = triggerClassName == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW ||
-            triggerClassName == WETYPE_SETTING_KEYBOARD_TYPE_VIEW ||
-            triggerClassName in WETYPE_SETTING_PANEL_CLASSES &&
-            triggerClassName.contains("settingkeyboard", ignoreCase = true) &&
-            triggerClassName.contains("toolbar", ignoreCase = true).not() &&
-            triggerClassName.contains("type", ignoreCase = true).not()
-        if (triggerClassName in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES &&
-            className in WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES &&
-            !(keepCandidateForS10 && className in WETYPE_CANDIDATE_VIEW_CLASSES)
-        ) {
-            if (className == WETYPE_IME_CANDIDATE_VIEW_CLASS) {
-                detachTranslatingCandidateTopView(view)
-            }
-            val existing = referenceUnderlayAlphaLeases[view]
-            if (existing == null) {
-                val lease = PanelAlphaLease(view.alpha, 0f)
-                referenceUnderlayAlphaLeases[view] = lease
-                view.alpha = lease.appliedAlpha
-                view.invalidate()
-            }
-        }
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            leaseExactReferenceUnderlays(group.getChildAt(index), triggerClassName, protectedPanel)
-        }
-    }
-
-    private fun hideClipboardContentBelowClearPanel(root: View, clearPanel: View) {
-        val clipboard = findPanelByExactClass(root, WETYPE_CLIPBOARD_PANEL_CLASS) ?: return
-        if (clipboard === clearPanel || clipboard.rootView !== clearPanel.rootView ||
-            clipboard.visibility != View.VISIBLE
-        ) return
-        clipboardOverlayAlphaLeases.putIfAbsent(clipboard, PanelAlphaLease(clipboard.alpha, 0f))
-        clipboard.alpha = 0f
-        clipboard.invalidate()
-    }
-
-    private fun restoreClipboardOverlayAlphaLeases() {
-        val leases = clipboardOverlayAlphaLeases.entries.toList()
-        clipboardOverlayAlphaLeases.clear()
-        leases.forEach { (view, lease) ->
-            // Restore only while the exact value applied by this module is still present.
-            if (view.alpha == lease.appliedAlpha) {
-                view.alpha = lease.originalAlpha
-                view.invalidate()
-            }
-        }
-    }
-
     private fun restoreReferenceUnderlayAlphaLeases() {
         val leases = referenceUnderlayAlphaLeases.entries.toList()
         referenceUnderlayAlphaLeases.clear()
@@ -2692,26 +2594,30 @@ internal object WeTypeAppearanceHooks {
 
     private fun restoreReferenceAlphaLeases() {
         restoreReferenceUnderlayAlphaLeases()
-        restoreClipboardOverlayAlphaLeases()
     }
 
-    private fun shouldLeaseReferenceUnderlays(triggerClassName: String): Boolean {
-        val kind = PanelLayerIsolationPolicy.classify(triggerClassName)
-        return PanelLayerIsolationPolicy.mayMutateUnderlay(kind)
-    }
-
-    private fun findPanelByExactClass(view: View, className: String): View? {
-        if (view.javaClass.name == className) return view
-        val group = view as? ViewGroup ?: return null
-        for (index in 0 until group.childCount) {
-            findPanelByExactClass(group.getChildAt(index), className)?.let { return it }
+    private fun restorePanelSurfaceBackgroundLeases() {
+        val leases = panelSurfaceBackgrounds.entries.toList()
+        panelSurfaceBackgrounds.clear()
+        if (leases.isEmpty()) return
+        val previousGuard = panelSurfaceBackgroundGuard.get() == true
+        panelSurfaceBackgroundGuard.set(true)
+        try {
+            leases.forEach { (view, lease) ->
+                if (view.background === lease.applied) {
+                    view.background = lease.original
+                    view.invalidate()
+                }
+            }
+        } finally {
+            panelSurfaceBackgroundGuard.set(previousGuard)
         }
-        return null
     }
 
     private fun restorePanelContentLeases() {
         // Host visibility stays untouched. Only undo alpha mutations created by this module.
         restoreReferenceAlphaLeases()
+        restorePanelSurfaceBackgroundLeases()
     }
 
     private fun restoreExactReferenceBackgroundViews(root: View) {
@@ -2719,8 +2625,9 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun restoreReferencePanelState(root: View, reason: String) {
+        panelTransitionGeneration++
         logPanelTransition("restore:$reason") {
-            "restore reason=$reason trigger=${shortPanelClassName(activePanelClassName)} leases=${referenceUnderlayAlphaLeases.size + clipboardOverlayAlphaLeases.size}"
+            "restore reason=$reason trigger=${shortPanelClassName(activePanelClassName)} leases=${referenceUnderlayAlphaLeases.size}"
         }
         restoreExactReferenceBackgroundViews(root)
         reattachTranslatingCandidateTopViews()
@@ -2746,20 +2653,11 @@ internal object WeTypeAppearanceHooks {
     private fun preparePanelBeforeVisible(view: View) {
         panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
         val className = view.javaClass.name
-        if (isCustomToolbarSettingPanelClass(className)) {
-            prepareHostToolbarEditMode(view, "preVisible")
-            return
-        }
         prepareTranslationPanelOwnership(view, className, "preVisible")
         if (!panelHideEnabled) return
-        if (shouldSuppressModulePanelDuringToolbarEdit(view, className)) return
-        if (isSettingKeyboardTypePanel(view, className)) {
-            activateSettingKeyboardTypePanel(view)
-            return
-        }
         if (!isPanelOverlayView(view, className)) return
 
-        rememberActivePanelOverlay(view)
+        takeoverReferencePanelOverlay(view, "preVisible")
         // Clear opaque host chrome before the first paint so clipboard/emoji open does not
         // flash the default white/black square. Content cells stay host-owned.
         clearConfirmedPanelRootBackground(view)
@@ -2774,13 +2672,8 @@ internal object WeTypeAppearanceHooks {
     private fun preparePanelBeforeAdded(view: View) {
         panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
         val className = view.javaClass.name
-        if (isCustomToolbarSettingPanelClass(className)) {
-            prepareHostToolbarEditMode(view, "preAdd")
-            return
-        }
         prepareTranslationPanelOwnership(view, className, "preAdd")
         if (!panelHideEnabled) return
-        if (shouldSuppressModulePanelDuringToolbarEdit(view, className)) return
         if (isPanelOverlayView(view, className)) {
             // Some clipboard/emoji panels are created already-visible and never call
             // setVisibility(VISIBLE). Clear their chrome before ViewGroup.addView attaches
@@ -2829,7 +2722,7 @@ internal object WeTypeAppearanceHooks {
                     clearPanelSurfaceBackgrounds(view)
                     restoreActivePanelContentTree(view)
                     if (isCurrentActivePanel(view) && isVisiblePanelOverlay(view)) {
-                        hidePanelBackgroundViews(view)
+                        hidePanelBackgroundViewsNowAndLater(view)
                     }
                 }
                 return true
@@ -2837,15 +2730,6 @@ internal object WeTypeAppearanceHooks {
         }
         panelChromePreDrawListeners[view] = listener
         observer.addOnPreDrawListener(listener)
-    }
-
-    private fun isSettingKeyboardTypePanel(view: View, className: String): Boolean {
-        return className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW ||
-            (className.contains("SettingKeyboardType", ignoreCase = true) && view is ViewGroup)
-    }
-
-    private fun activateSettingKeyboardTypePanel(view: View) {
-        activateReferencePanelHide(view, view.javaClass.name, "settingKeyboardType")
     }
 
     private fun hookPanelSurfaceBackgroundSetters() {
@@ -3067,9 +2951,17 @@ internal object WeTypeAppearanceHooks {
                 Int::class.javaPrimitiveType!!,
                 ViewGroup.LayoutParams::class.java
             )
+            addView.hookBefore { param ->
+                val parent = param.thisObject as? ViewGroup ?: return@hookBefore
+                val view = param.args.getOrNull(0) as? View ?: return@hookBefore
+                preparePanelBeforeAdded(view)
+                prepareFloatPopupViewBeforeAdded(parent, view)
+            }
             addView.hookAfter { param ->
+                val parent = param.thisObject as? ViewGroup ?: return@hookAfter
                 val view = param.args.getOrNull(0) as? View ?: return@hookAfter
                 handlePanelViewAdded(view)
+                handleFloatPopupViewAdded(parent, view)
             }
             panelAddViewHookInstalled = true
             Log.i("Success: Hook WeType panel addView")
@@ -3088,6 +2980,7 @@ internal object WeTypeAppearanceHooks {
                 val visibility = param.args.getOrNull(0) as? Int ?: return@hookAfter
                 if (visibility == View.VISIBLE) {
                     handlePanelVisibilityChanged(view)
+                    refreshFloatPopupViewVisibility(view)
                 } else {
                     handlePanelVisibilityHidden(view)
                 }
@@ -3108,16 +3001,18 @@ internal object WeTypeAppearanceHooks {
         if (isWeTypeKeyboardContainer(view, className)) {
             if (panelHideActive) {
                 scheduleKeyboardReturnRestore(view, "keyboardAdded")
+            } else {
+                view.post {
+                    restoreReferenceAlphaLeases()
+                    reattachTranslatingCandidateTopViews()
+                }
             }
             return
         }
         if (className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) {
-            if (!panelHideEnabled || panelHideActive) return
-            panelHideActive = true
-            panelRootView = view.rootView
-            activePanelClassName = className
-            activePanelViewReference = WeakReference(view)
-            view.post { hidePanelBackgroundViews(view) }
+            if (!panelHideEnabled) return
+            takeoverReferencePanelOverlay(view, "added")
+            hidePanelBackgroundViewsNowAndLater(view)
             return
         }
     }
@@ -3132,21 +3027,22 @@ internal object WeTypeAppearanceHooks {
             return
         }
         if (panelHideEnabled &&
+            className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES &&
+            view.visibility == View.VISIBLE
+        ) {
+            takeoverReferencePanelOverlay(view, "visible")
+            hidePanelBackgroundViewsNowAndLater(view)
+            return
+        }
+        if (panelHideEnabled &&
             panelHideActive &&
             className in WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES &&
             view.visibility == View.VISIBLE
         ) {
-            restorePanelBackgroundViews(view)
+            // Candidate/handwriting views can become visible while the active panel is
+            // still settling. Their visibility is not a keyboard-return signal.
             return
         }
-        if (!panelHideEnabled || panelHideActive) return
-        if (className !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) return
-        if (view.visibility != View.VISIBLE) return
-        panelHideActive = true
-        panelRootView = view.rootView
-        activePanelClassName = className
-        activePanelViewReference = WeakReference(view)
-        hidePanelBackgroundViews(view)
     }
 
     private fun handlePanelVisibilityHidden(view: View) {
@@ -3157,16 +3053,25 @@ internal object WeTypeAppearanceHooks {
         }
         if (!panelHideActive) return
         if (className !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) return
-        view.post { restorePanelBackgroundViews(view) }
+        if (activePanelViewReference?.get() !== view) return
+        val generation = panelTransitionGeneration
+        view.post {
+            if (panelTransitionGeneration == generation && activePanelViewReference?.get() === view) {
+                restorePanelBackgroundViews(view)
+            }
+        }
     }
 
     private fun scheduleKeyboardReturnRestore(view: View, reason: String) {
         val root = view.rootView ?: panelRootView ?: view
+        val generation = panelTransitionGeneration
         fun restoreOnce(stage: String) {
+            if (panelTransitionGeneration != generation) return
             if (panelHideActive) {
                 restorePanelBackgroundViews(root)
             } else {
                 restoreReferenceAlphaLeases()
+                restorePanelSurfaceBackgroundLeases()
                 reattachTranslatingCandidateTopViews()
                 restoreActiveTranslationOverlay()
             }
@@ -3179,38 +3084,6 @@ internal object WeTypeAppearanceHooks {
                 view.postDelayed({ restoreOnce("${delay}ms") }, delay)
             }
         }
-    }
-
-    private fun scheduleCustomToolbarRestoreIfVisible(root: View) {
-        root.post { restoreCustomToolbarIfVisible(root, "hidden post") }
-        root.postDelayed({ restoreCustomToolbarIfVisible(root, "hidden 64") }, 64L)
-        root.postDelayed({ restoreCustomToolbarIfVisible(root, "hidden 180") }, 180L)
-        // 首次进入键盘选择页返回时，宿主还会继续执行一批延迟的面板稳定回调；
-        // 多补两次恢复，避免工具栏页已经回到前台后又被旧回调置为透明。
-        root.postDelayed({ restoreCustomToolbarIfVisible(root, "hidden 360") }, 360L)
-        root.postDelayed({ restoreCustomToolbarIfVisible(root, "hidden 620") }, 620L)
-    }
-
-    private fun prepareHostToolbarEditMode(view: View, reason: String) {
-        hostToolbarEditViewReference = WeakReference(view)
-        hostToolbarEditSuppressUntilMs = 0L
-        val root = view.rootView ?: panelRootView ?: view
-        // The host toolbar editor is a normal setting page, not a module overlay. Restore its own
-        // tree and let sibling setting pages keep their own visibility state.
-        if (panelHideActive) restorePanelBackgroundViews(root)
-        restoreSettingPanelTree(view)
-        scheduleSettingPanelContentRestore(view)
-        diagPanel("toolbarEdit hostOwned reason=$reason panel=${panelViewState(view)}")
-    }
-
-    private fun finishHostToolbarEditMode(root: View, reason: String) {
-        hostToolbarEditViewReference = null
-        hostToolbarEditSuppressUntilMs = SystemClock.uptimeMillis() + WETYPE_TOOLBAR_EDIT_SUPPRESS_GRACE_MS
-        restoreSettingPanelAlphaLeases()
-        if (!panelHideActive) return
-        if (!isCustomToolbarSettingPanelClass(activePanelClassName)) return
-        diagPanel("$reason release active=$activePanelClassName")
-        restorePanelBackgroundViews(root)
     }
 
     private fun prepareTranslationPanelOwnership(view: View, className: String, reason: String) {
@@ -3243,109 +3116,6 @@ internal object WeTypeAppearanceHooks {
         // Translation content is host-owned; panel code holds no lease on it.
     }
 
-    private fun shouldSuppressModulePanelDuringToolbarEdit(view: View, className: String): Boolean {
-        if (!isToolbarEditConflictPanel(view, className)) return false
-        val now = SystemClock.uptimeMillis()
-        val toolbarView = hostToolbarEditViewReference?.get()
-        if (toolbarView != null && isSameToolbarEditTree(view, toolbarView)) return false
-        val toolbarActive = toolbarView
-            ?.let { toolbar -> toolbar.visibility == View.VISIBLE && toolbar.isShown } == true
-        if (!toolbarActive && now > hostToolbarEditSuppressUntilMs) return false
-        diagPanel("toolbarEdit suppressConflict ${panelViewState(view)} active=$toolbarActive")
-        hideModulePanelForToolbarEdit(view)
-        toolbarView?.let { toolbar ->
-            val root = view.rootView ?: panelRootView ?: toolbar.rootView
-            restoreSettingPanelTree(toolbar)
-            hideNonActiveSettingPanelTrees(root, toolbar)
-        }
-        if (panelHideActive && activePanelViewReference?.get() === view) {
-            restorePanelBackgroundViews(view.rootView ?: panelRootView ?: view)
-        }
-        return true
-    }
-
-    private fun activeToolbarEditConflictPanel(root: View?): View? {
-        val remembered = activePanelViewReference?.get()
-            ?.takeIf { isToolbarEditConflictPanel(it, it.javaClass.name) && it.visibility == View.VISIBLE && it.isShown }
-        val visible = findVisibleToolbarEditConflictPanel(root)
-        return choosePreferredPanelOverlay(visible, remembered)
-            ?.takeIf { isToolbarEditConflictPanel(it, it.javaClass.name) }
-    }
-
-    private fun scheduleToolbarEditConflictSuppression(root: View, toolbar: View) {
-        fun suppressConflicts() {
-            val activeToolbar = hostToolbarEditViewReference?.get()
-            if (activeToolbar !== toolbar) return
-            if (toolbar.visibility != View.VISIBLE || !toolbar.isShown) return
-            hideVisibleToolbarEditConflicts(root, toolbar, "delayedSuppress")
-            restoreSettingPanelTree(toolbar)
-        }
-        suppressConflicts()
-        toolbar.post(::suppressConflicts)
-        toolbar.postDelayed(::suppressConflicts, 64L)
-        toolbar.postDelayed(::suppressConflicts, 180L)
-        toolbar.postDelayed(::suppressConflicts, 360L)
-        toolbar.postDelayed(::suppressConflicts, WETYPE_TOOLBAR_EDIT_SUPPRESS_GRACE_MS)
-    }
-
-    private fun isToolbarEditConflictPanel(view: View, className: String): Boolean =
-        isModulePanelForToolbarEdit(view) ||
-            isSettingKeyboardTypePanel(view, className) ||
-            isSettingKeyboardMenuConflictPanel(view, className)
-
-    private fun isSettingKeyboardMenuConflictPanel(view: View, className: String): Boolean =
-        className == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW ||
-            className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW ||
-            (className.contains("SettingKeyboardType", ignoreCase = true) && view is ViewGroup)
-
-    private fun isSameToolbarEditTree(view: View, toolbar: View): Boolean =
-        view === toolbar || isViewInside(view, toolbar) || isViewInside(toolbar, view)
-
-    private fun hideVisibleToolbarEditConflicts(root: View?, toolbar: View, reason: String): Int {
-        var hidden = 0
-        repeat(8) {
-            val conflict = findVisibleToolbarEditConflictPanel(root) ?: return hidden
-            if (isSameToolbarEditTree(conflict, toolbar)) return hidden
-            diagPanel("toolbarEdit $reason ${panelViewState(conflict)}")
-            hideModulePanelForToolbarEdit(conflict)
-            hidden++
-        }
-        return hidden
-    }
-
-    private fun isModulePanelForToolbarEdit(view: View): Boolean =
-        isPanelOverlayView(view, view.javaClass.name) &&
-            !isSettingPanelClass(view.javaClass.name) &&
-            !isTranslationPanelView(view, view.javaClass.name)
-
-    private fun hideModulePanelForToolbarEdit(view: View) {
-        restoreClipboardOverlayAlphaLeases()
-    }
-
-    private fun restoreCustomToolbarIfVisible(root: View?, reason: String): Boolean {
-        val toolbar = findVisibleCustomToolbarSettingPanel(root) ?: return false
-        if (toolbar == activePanelViewReference?.get() && isVisiblePanelOverlay(toolbar)) return true
-        diagPanel("$reason switchToToolbar ${panelViewState(toolbar)} active=$activePanelClassName")
-        restoreSettingPanelTree(toolbar)
-        activatePanelHideForOverlay(toolbar, toolbar.javaClass.name)
-        return true
-    }
-
-    private fun activatePanelHideForOverlay(view: View, className: String) {
-        val preferredOverlay = choosePreferredPanelOverlay(
-            findVisiblePanelOverlay(view.rootView),
-            view
-        )
-            ?.let { if (isVisiblePanelOverlay(view)) view else it }
-            ?: view
-        if (isCurrentActivePanel(preferredOverlay) && shouldSkipDuplicatePanelRefresh(preferredOverlay)) return
-        restoreActiveTranslationOverlay()
-        rememberActivePanelOverlay(preferredOverlay)
-        hidePanelBackgroundViewsNowAndLater(preferredOverlay)
-        restoreActiveTranslationOverlay()
-        refreshPanelWindowSurface(preferredOverlay)
-    }
-
     private fun rememberActivePanelOverlay(view: View) {
         if (activePanelViewReference?.get() !== view || activePanelClassName != view.javaClass.name) {
             activePanelActivatedUptimeMs = SystemClock.uptimeMillis()
@@ -3354,6 +3124,21 @@ internal object WeTypeAppearanceHooks {
         panelRootView = view.rootView
         activePanelClassName = view.javaClass.name
         activePanelViewReference = WeakReference(view)
+    }
+
+    private fun takeoverReferencePanelOverlay(view: View, reason: String) {
+        val previous = activePanelViewReference?.get()
+        if (panelHideActive && previous !== view) {
+            restoreReferenceAlphaLeases()
+            restorePanelSurfaceBackgroundLeases()
+            reattachTranslatingCandidateTopViews()
+            activePanelClassName = null
+            activePanelViewReference = null
+            panelHideActive = false
+            panelTransitionGeneration++
+            diagPanel("handoff reason=$reason new=${panelViewState(view)}")
+        }
+        rememberActivePanelOverlay(view)
     }
 
     private fun isCurrentActivePanel(view: View?): Boolean {
@@ -3432,6 +3217,9 @@ internal object WeTypeAppearanceHooks {
         diagPanel("hideSchedule source=${panelViewState(source)}")
         hideIfCurrent(source)
         source.post { hideIfCurrent(source) }
+        WETYPE_PANEL_HIDE_SETTLE_DELAYS_MS.forEach { delay ->
+            source.postDelayed({ hideIfCurrent(source) }, delay)
+        }
     }
 
     private fun hidePanelBackgroundViews(source: View) {
@@ -3462,20 +3250,6 @@ internal object WeTypeAppearanceHooks {
         }
     }
 
-    private fun hideExactReferenceUnderlays(root: View, triggerClassName: String) {
-        if (triggerClassName !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) return
-        val before = referenceUnderlayAlphaLeases.size
-        val protectedPanel = activePanelViewReference?.get()
-            ?.takeIf { isSettingPanelClass(triggerClassName) }
-        leaseExactReferenceUnderlays(root, triggerClassName, protectedPanel)
-        if (referenceUnderlayAlphaLeases.size != before) {
-            logPanelTransition("hide:referenceUnderlay:$triggerClassName") {
-                "hide referenceUnderlay trigger=${shortPanelClassName(triggerClassName)} " +
-                    "underlays=${referenceUnderlayAlphaLeases.size}"
-            }
-        }
-    }
-
     private fun collectReferencePanelAlphaTargets(root: View): List<View> {
         val result = ArrayList<View>()
         collectReferencePanelAlphaTargets(root, result)
@@ -3498,7 +3272,6 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun restoreActivePanelContentTree(view: View) {
-        restoreSettingPanelTree(view)
         view.invalidate()
         (view as? ViewGroup)?.invalidate()
     }
@@ -3570,129 +3343,6 @@ internal object WeTypeAppearanceHooks {
         currentInputMethodService?.let { scheduleWindowBlur(it) }
     }
 
-    private fun hideNonActiveSettingPanelTrees(root: View?, activePanel: View) {
-        // Reference behavior only hides the fixed underlay target set. It does not hide
-        // sibling setting panel trees, so leave host-owned setting content untouched.
-    }
-
-    private fun findVisibleCustomToolbarSettingPanel(view: View?): View? {
-        view ?: return null
-        if (view.javaClass.name == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW &&
-            view.visibility == View.VISIBLE &&
-            view.isShown &&
-            view.width > 0 &&
-            view.height > 0
-        ) {
-            return view
-        }
-        val group = view as? ViewGroup ?: return null
-        for (index in 0 until group.childCount) {
-            val child = findVisibleCustomToolbarSettingPanel(group.getChildAt(index))
-            if (child != null) return child
-        }
-        return null
-    }
-
-    private fun stabilizeSettingPanelOverlay(view: View) {
-        if (!isSettingPanelClass(view.javaClass.name)) return
-        val root = view.rootView ?: panelRootView ?: view
-        restoreSettingPanelTree(view)
-        hideNonActiveSettingPanelTrees(root, view)
-        view.post {
-            if (!isCurrentActivePanel(view)) return@post
-            restoreSettingPanelTree(view)
-            hideNonActiveSettingPanelTrees(root, view)
-        }
-        view.postDelayed({
-            if (!isCurrentActivePanel(view)) return@postDelayed
-            restoreSettingPanelTree(view)
-            hideNonActiveSettingPanelTrees(root, view)
-        }, 64L)
-        view.postDelayed({
-            if (!isCurrentActivePanel(view)) return@postDelayed
-            restoreSettingPanelTree(view)
-            hideNonActiveSettingPanelTrees(root, view)
-        }, 180L)
-        scheduleSettingPanelContentRestore(view)
-    }
-
-    private fun scheduleSettingPanelContentRestore(view: View) {
-        fun restoreCurrentOnly() {
-            restoreSettingPanelTree(view)
-        }
-        restoreCurrentOnly()
-        view.post(::restoreCurrentOnly)
-        view.postDelayed(::restoreCurrentOnly, 32L)
-        view.postDelayed(::restoreCurrentOnly, 96L)
-        view.postDelayed(::restoreCurrentOnly, 180L)
-        view.postDelayed(::restoreCurrentOnly, 320L)
-    }
-
-    private fun restoreForSettingPanel(view: View) {
-        val root = view.rootView ?: panelRootView ?: view
-        val activePanel = activePanelViewReference?.get()
-            ?.takeIf { isSettingPanelClass(it.javaClass.name) }
-        if (panelHideActive && activePanel != null) {
-            restoreSettingPanelTree(activePanel)
-            hideNonActiveSettingPanelTrees(root, activePanel)
-            view.post {
-                if (isCurrentActivePanel(activePanel)) {
-                    hideNonActiveSettingPanelTrees(root, activePanel)
-                }
-            }
-            view.postDelayed({
-                if (isCurrentActivePanel(activePanel)) {
-                    hideNonActiveSettingPanelTrees(root, activePanel)
-                }
-            }, 64L)
-            return
-        }
-        restoreSettingPanelTree(root)
-        view.post { restoreSettingPanelTree(root) }
-        view.postDelayed({ restoreSettingPanelTree(root) }, 32L)
-        view.postDelayed({ restoreSettingPanelTree(root) }, 96L)
-        view.postDelayed({ restoreSettingPanelTree(root) }, 180L)
-        view.postDelayed({ restoreSettingPanelTree(root) }, 320L)
-    }
-
-    private fun restoreSettingPanelTree(view: View) {
-        restoreSettingPanelAlphaLeaseFor(view)
-    }
-
-    private fun leaseSettingPanelAlpha(view: View, alpha: Float) {
-        val existing = settingPanelAlphaLeases[view]
-        if (existing == null) {
-            settingPanelAlphaLeases[view] = PanelAlphaLease(view.alpha, alpha)
-        }
-        if (view.alpha != alpha) {
-            view.alpha = alpha
-            view.invalidate()
-        }
-    }
-
-    private fun restoreSettingPanelAlphaLeaseFor(view: View) {
-        val lease = settingPanelAlphaLeases.remove(view)
-        if (lease != null && view.alpha == lease.appliedAlpha) {
-            view.alpha = lease.originalAlpha
-            view.invalidate()
-        }
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            restoreSettingPanelAlphaLeaseFor(group.getChildAt(index))
-        }
-    }
-
-    private fun restoreSettingPanelAlphaLeases() {
-        val leases = settingPanelAlphaLeases.entries.toList()
-        settingPanelAlphaLeases.clear()
-        leases.forEach { (view, lease) ->
-            if (view.alpha == lease.appliedAlpha) {
-                view.alpha = lease.originalAlpha
-                view.invalidate()
-            }
-        }
-    }
-
     private fun clearConfirmedPanelRootBackground(view: View) {
         if (!isPanelSurfaceBackgroundView(view, view.javaClass.name)) return
         applyPanelBackgroundLease(view)
@@ -3749,53 +3399,6 @@ internal object WeTypeAppearanceHooks {
         }
     }
 
-    private fun clearSettingPanelBackgroundWithLease(view: View) {
-        if (!isSettingKeyboardOpaqueBackgroundView(view, view.javaClass.name)) return
-        val current = view.background ?: return
-        val existing = panelSurfaceBackgrounds[view]
-        if (existing != null) {
-            if (current === existing.applied) return
-            if (!(current is ColorDrawable && current.color == Color.TRANSPARENT)) {
-                existing.original = current
-            }
-            val previousSettingGuard = settingKeyboardOpaqueBackgroundGuard.get() == true
-            settingKeyboardOpaqueBackgroundGuard.set(true)
-            panelSurfaceBackgroundGuard.set(true)
-            try {
-                view.background = existing.applied
-                view.invalidate()
-                diagSettingOpaque(
-                    methodName = "clearSettingPanelBackgroundWithLease",
-                    view = view,
-                    keyword = "lease-reuse",
-                    reason = "existing"
-                )
-            } finally {
-                panelSurfaceBackgroundGuard.set(false)
-                settingKeyboardOpaqueBackgroundGuard.set(previousSettingGuard)
-            }
-            return
-        }
-        val applied = Color.TRANSPARENT.toDrawable()
-        panelSurfaceBackgrounds[view] = PanelBackgroundLease(current, applied)
-        val previousSettingGuard = settingKeyboardOpaqueBackgroundGuard.get() == true
-        settingKeyboardOpaqueBackgroundGuard.set(true)
-        panelSurfaceBackgroundGuard.set(true)
-        try {
-            view.background = applied
-            view.invalidate()
-            diagSettingOpaque(
-                methodName = "clearSettingPanelBackgroundWithLease",
-                view = view,
-                keyword = "lease-create",
-                reason = "first"
-            )
-        } finally {
-            panelSurfaceBackgroundGuard.set(false)
-            settingKeyboardOpaqueBackgroundGuard.set(previousSettingGuard)
-        }
-    }
-
     private fun applyPanelBackgroundLease(view: View) {
         val current = view.background ?: return
         val previous = panelSurfaceBackgrounds[view]
@@ -3823,27 +3426,10 @@ internal object WeTypeAppearanceHooks {
         }
     }
 
-    private fun mayClearPanelSurfaceBackground(
-        view: View,
-        className: String,
-        insideActivePanel: Boolean
-    ): Boolean {
-        if (!insideActivePanel) return isKnownPanelSurfaceBackgroundClass(className)
-        val decision = PanelLayerIsolationPolicy.panelBackgroundSurfaceDecision(
-            activePanelKind = PanelLayerIsolationPolicy.classify(activePanelClassName),
-            className = className,
-            resourceEntryName = resourceEntryName(view),
-            insideActivePanel = true
-        )
-        return decision == PanelLayerIsolationPolicy.PanelSurfaceDecision.Clear
-    }
-
     private fun resourceEntryName(view: View): String? = runCatching {
         if (view.id != View.NO_ID) view.resources.getResourceEntryName(view.id) else null
     }.getOrNull()
 
-
-    private fun isInsideImagePreviewPanelTree(view: View): Boolean = isImagePreviewProtectedTree(view)
 
     private fun isImagePreviewProtectedTree(view: View): Boolean {
         var current: View? = view
@@ -3854,57 +3440,6 @@ internal object WeTypeAppearanceHooks {
             current = current.parent as? View
         }
         return false
-    }
-
-    private fun isImagePreviewProtectedContent(view: View): Boolean =
-        PanelLayerIsolationPolicy.isProtectedImagePreviewContent(view.javaClass.name, resourceEntryName(view)) ||
-            isImagePreviewProtectedTree(view) && view is ImageView
-
-    private fun restorePanelSurfaceBackgrounds() {
-        val entries = panelSurfaceBackgrounds.entries.toList()
-        panelSurfaceBackgrounds.clear()
-        if (shouldKeepKeyboardBackgroundsHidden()) {
-            // These views are recycled between normal keyboard, toolbar and logo pages. Keeping
-            // their native opaque drawables cleared prevents a one-frame flash while content
-            // alpha leases above are still being released.
-            return
-        }
-        entries.forEach { (view, lease) ->
-            if (view.background !== lease.applied) return@forEach
-            panelSurfaceBackgroundGuard.set(true)
-            try {
-                view.background = lease.original
-                view.invalidate()
-            } finally {
-                panelSurfaceBackgroundGuard.set(false)
-            }
-        }
-    }
-
-    private fun collectPanelBackgroundViews(root: View): List<View> {
-        val result = ArrayList<View>()
-        collectPanelBackgroundViews(root, result)
-        return result
-    }
-
-    private fun collectPanelBackgroundViews(view: View, result: MutableList<View>) {
-        val className = view.javaClass.name
-        if (isPanelBackgroundView(view, className) && shouldHidePanelBackgroundView(view, className)) {
-            result.add(view)
-        }
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            collectPanelBackgroundViews(group.getChildAt(index), result)
-        }
-    }
-
-    private fun shouldHidePanelBackgroundView(view: View, className: String): Boolean {
-        val activePanelKind = PanelLayerIsolationPolicy.classify(activePanelClassName)
-        if (!PanelLayerIsolationPolicy.mayMutateUnderlay(activePanelKind)) return false
-        val activePanel = activePanelViewReference?.get()
-        if (activePanel == null) return false
-        if (isViewInside(view, activePanel)) return false
-        return className in WETYPE_PANEL_BACKGROUND_CLASSES
     }
 
     private fun isViewInside(view: View, ancestor: View): Boolean {
@@ -3925,42 +3460,20 @@ internal object WeTypeAppearanceHooks {
         return false
     }
 
-    private fun restoreProtectedPanelContentAlpha(view: View) {
-        // No module-owned lease exists for protected content; never normalize host alpha.
-    }
-
-    private fun isInInactiveSettingPanelTree(view: View): Boolean {
-        val activePanel = activePanelViewReference?.get() ?: return false
-        if (!isInsideProtectedPanelTree(view)) return false
-        return !isViewInside(view, activePanel) && !isViewInside(activePanel, view)
-    }
-
-    private fun isConfirmedPanelChromeTarget(view: View, activePanel: View): Boolean {
-        val className = view.javaClass.name
-        if (view === activePanel) return true
-        if (!isViewInside(view, activePanel)) return false
-        return className in WETYPE_PANEL_OVERLAY_CLASSES ||
-            className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES
-    }
-
     private fun isWeTypeKeyboardContainer(view: View, className: String): Boolean {
-        return className.startsWith("com.tencent.wetype.plugin.hld") &&
-            view is ViewGroup &&
-            className.contains("Keyboard") &&
-            !isPanelOverlayView(view, className)
+        if (!className.startsWith("com.tencent.wetype.plugin.hld")) return false
+        if (view !is ViewGroup) return false
+        if (!className.contains("Keyboard")) return false
+        if (isPanelOverlayView(view, className)) return false
+        return PanelLayerIsolationPolicy.classify(className) == PanelLayerIsolationPolicy.PanelKind.Unknown
     }
 
     private fun isPanelOverlayView(view: View, className: String): Boolean {
-        return className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES &&
-            !isSettingPanelClass(className)
+        return className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES
     }
 
     private fun isTranslationPanelView(view: View, className: String): Boolean =
         view is ViewGroup && className.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX)
-
-    private fun isPanelBackgroundView(view: View, className: String): Boolean {
-        return className in WETYPE_PANEL_BACKGROUND_CLASSES
-    }
 
     private fun isPanelSurfaceBackgroundView(view: View, className: String): Boolean {
         if (className in WETYPE_PANEL_OVERLAY_CLASSES ||
@@ -3978,30 +3491,6 @@ internal object WeTypeAppearanceHooks {
             insideActivePanel = insideActivePanel
         )
         return decision == PanelLayerIsolationPolicy.PanelSurfaceDecision.Clear
-    }
-
-    private fun isKnownPanelSurfaceBackgroundClass(className: String): Boolean =
-        className in WETYPE_PANEL_OVERLAY_CLASSES ||
-            className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES ||
-            className in WETYPE_SETTING_PANEL_SURFACE_BACKGROUND_CLASSES
-
-    private fun isExactPanelAnonymousChromeContainer(view: View, activePanel: View): Boolean {
-        if (view === activePanel) return false
-        if (resourceEntryName(view) != null) return false
-        if (view !is ViewGroup) return false
-        val className = view.javaClass.name
-        if (className.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.")) return false
-        if (isInsideProtectedPanelTree(view)) return false
-        var current: View? = view.parent as? View
-        var depth = 1
-        while (current != null && current !== activePanel && depth++ <= 3) {
-            current = current.parent as? View
-        }
-        if (current !== activePanel || depth > 4) return false
-        return className == "android.widget.FrameLayout" ||
-            className == "android.widget.LinearLayout" ||
-            className == "android.widget.RelativeLayout" ||
-            className == "androidx.constraintlayout.widget.ConstraintLayout"
     }
 
     private fun isEmojiPanelActive(): Boolean {
@@ -4030,41 +3519,6 @@ internal object WeTypeAppearanceHooks {
         isSettingPanelClass(className) ||
             className?.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX) == true
 
-    private fun shouldProtectSettingPanelContent(view: View, className: String?): Boolean {
-        if (!isSettingPanelClass(className)) return false
-        if (className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW) return true
-        if (activePanelClassName == WETYPE_SETTING_KEYBOARD_TYPE_VIEW) {
-            val activePanel = activePanelViewReference?.get()
-            if (activePanel != null && !isViewInside(view, activePanel)) return false
-        }
-        return true
-    }
-
-    private fun shouldRestoreForSettingPanel(view: View, className: String?): Boolean {
-        if (!isSettingPanelClass(className)) return false
-        if (className in WETYPE_SETTING_PANEL_CLASSES) return false
-        if (activePanelClassName == WETYPE_SETTING_KEYBOARD_TYPE_VIEW) {
-            val activePanel = activePanelViewReference?.get()
-            if (activePanel != null && isViewInside(view, activePanel)) return false
-        }
-        return true
-    }
-
-    private fun containsKeyboardTypePanel(view: View?): Boolean {
-        view ?: return false
-        if (view.javaClass.name == WETYPE_SETTING_KEYBOARD_TYPE_VIEW && view.parent != null) return true
-        val group = view as? ViewGroup ?: return false
-        for (index in 0 until group.childCount) {
-            if (containsKeyboardTypePanel(group.getChildAt(index))) return true
-        }
-        return false
-    }
-
-    private fun isCustomToolbarSettingPanelClass(className: String?): Boolean {
-        className ?: return false
-        return className == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW
-    }
-
     internal fun stabilizeSettingKeyboardOpaqueBackground(view: View, reason: String = "setter") {
         if (settingKeyboardOpaqueBackgroundGuard.get() == true) return
         val className = view.javaClass.name
@@ -4083,93 +3537,6 @@ internal object WeTypeAppearanceHooks {
         return view is ViewGroup || className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW
     }
 
-    private fun schedulePanelOverlayValidation(inputMethodService: Any) {
-        val root = resolveRootView(inputMethodService) ?: panelRootView ?: return
-        root.postDelayed({ restorePanelBackgroundViewsIfNoPanelOverlay(root, "validate") }, 120L)
-    }
-
-    private fun scheduleRestoreIfNoPanelOverlay(root: View) {
-        root.postDelayed({ restorePanelBackgroundViewsIfNoPanelOverlay(root, "hidden") }, 32L)
-    }
-
-    private fun restorePanelBackgroundViewsIfNoPanelOverlay(root: View, reason: String = "validate") {
-        if (!panelHideActive) return
-        val activeOverlay = findVisiblePanelOverlay(root)
-        if (activeOverlay == null) {
-            diagPanel("$reason restore noOverlay active=$activePanelClassName")
-            restorePanelBackgroundViews(root)
-        } else {
-            diagPanel("$reason keep overlay=${panelViewState(activeOverlay)} active=$activePanelClassName")
-            activatePanelHideForOverlay(activeOverlay, activeOverlay.javaClass.name)
-        }
-    }
-
-    private fun containsVisiblePanelOverlay(view: View?): Boolean {
-        return findVisiblePanelOverlay(view) != null
-    }
-
-    private fun findVisiblePanelOverlay(view: View?): View? {
-        val remembered = activePanelViewReference?.get()
-            ?.takeIf { active ->
-                isPanelOverlayView(active, active.javaClass.name) &&
-                    (view == null ||
-                        active.rootView == view ||
-                        active.rootView == panelRootView)
-            }
-        return collectVisiblePanelOverlays(view, choosePreferredPanelOverlay(null, remembered))
-    }
-
-    private fun collectVisiblePanelOverlays(view: View?, initialBest: View?): View? {
-        view ?: return initialBest
-        var best = initialBest
-        if (isVisiblePanelOverlay(view)) {
-            best = choosePreferredPanelOverlay(best, view)
-        }
-        val group = view as? ViewGroup ?: return best
-        for (index in 0 until group.childCount) {
-            best = collectVisiblePanelOverlays(group.getChildAt(index), best)
-        }
-        return best
-    }
-
-    private fun findVisibleModulePanelOverlay(view: View?): View? {
-        view ?: return null
-        var best: View? = null
-        if (isVisiblePanelOverlay(view) && isModulePanelForToolbarEdit(view)) {
-            best = choosePreferredPanelOverlay(best, view)
-        }
-        val group = view as? ViewGroup ?: return best
-        for (index in 0 until group.childCount) {
-            best = choosePreferredPanelOverlay(best, findVisibleModulePanelOverlay(group.getChildAt(index)))
-        }
-        return best
-    }
-
-    private fun findVisibleToolbarEditConflictPanel(view: View?): View? {
-        view ?: return null
-        var best: View? = null
-        if (isVisibleToolbarEditConflictPanel(view)) {
-            best = choosePreferredPanelOverlay(best, view)
-        }
-        val group = view as? ViewGroup ?: return best
-        for (index in 0 until group.childCount) {
-            best = choosePreferredPanelOverlay(best, findVisibleToolbarEditConflictPanel(group.getChildAt(index)))
-        }
-        return best
-    }
-
-    private fun isVisibleToolbarEditConflictPanel(view: View): Boolean {
-        val className = view.javaClass.name
-        if (!isToolbarEditConflictPanel(view, className)) return false
-        val toolbar = hostToolbarEditViewReference?.get()
-        if (toolbar != null && isSameToolbarEditTree(view, toolbar)) return false
-        return view.visibility == View.VISIBLE &&
-            view.isShown &&
-            view.alpha > 0.01f &&
-            view.width > 0 &&
-            view.height > 0
-    }
-
     private fun isVisiblePanelOverlay(view: View): Boolean {
         val className = view.javaClass.name
         return isPanelOverlayView(view, className) &&
@@ -4178,29 +3545,6 @@ internal object WeTypeAppearanceHooks {
             view.alpha > 0.01f &&
             view.width > 0 &&
             view.height > 0
-    }
-
-    private fun choosePreferredPanelOverlay(current: View?, candidate: View?): View? {
-        candidate ?: return current
-        current ?: return candidate
-        return if (panelOverlayPriority(candidate.javaClass.name) >=
-            panelOverlayPriority(current.javaClass.name)
-        ) {
-            candidate
-        } else {
-            current
-        }
-    }
-
-    private fun panelOverlayPriority(className: String): Int {
-        return when {
-            isEmojiPanelClass(className) -> 300
-            className.contains("CustomPhrase") || className.contains("Clipboard") -> 200
-            className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW -> 130
-            className == WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW -> 120
-            isSettingPanelClass(className) -> 100
-            else -> 0
-        }
     }
 
     private fun isEmojiPanelClass(className: String): Boolean {
@@ -4230,7 +3574,6 @@ internal object WeTypeAppearanceHooks {
         return isSettingPanelClass(className) ||
             isTranslationPanelClass(className) ||
             className in WETYPE_PANEL_OVERLAY_CLASSES ||
-            className in WETYPE_PANEL_BACKGROUND_CLASSES ||
             className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES
     }
 
