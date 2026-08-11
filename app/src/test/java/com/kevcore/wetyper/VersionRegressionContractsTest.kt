@@ -321,6 +321,7 @@ class V221BottomBarAndSearchPolishContractTest {
             settings.indexOf("private fun RowScope.SettingsBottomTab(")
         )
         assertFalse(bar.contains("tween(settingsMotionDuration(120, motionSpeed), easing = EaseOut)"))
+        assertTrue(settings.contains("settingsMotionDuration(90, motionSpeed)"))
         assertTrue(bar.contains("val displayedPosition = animatedSelectedPosition.coerceIn"))
         assertFalse(bar.contains("bottomRebound"))
         assertFalse(bar.contains("spring("))
@@ -447,7 +448,7 @@ class V221KeyShadowColorsContractTest {
     }
     @Test fun legacyShadowPreferencesRemainMigratableButHaveNoSecondUiOwner() {
         assertTrue(settings.contains("private fun KeyShadowColorsPrefRow("))
-        val appearance = settings.substringAfter("title = \"键盘色彩与按键边框\"")
+        val appearance = settings.substringAfter("title = \"键帽色彩与边框\"")
             .substringBefore("title = \"Logo 与字体\"")
         assertFalse(appearance.contains("KeyShadowColorsPrefRow("))
         assertFalse(appearance.contains("title = \"按键阴影\""))
@@ -944,19 +945,25 @@ class V221SettingsIaAndThemeContractTest {
         listOf(
             "\"键盘样式\",",
             "CompactAppearanceTitleControls(",
-            "title = \"窗口背景\"",
-            "title = \"键盘背景\"",
+            "title = \"窗口与边缘\"",
+            "title = \"背景与壁纸\"",
+            "title = \"键帽形状\"",
+            "title = \"键帽色彩与边框\"",
             "title = \"候选栏\"",
-            "title = \"按键与工具栏\"",
-            "title = \"键盘色彩与按键边框\"",
+            "title = \"候选展开面板\"",
+            "title = \"工具栏图标\"",
+            "title = \"系统底栏\"",
             "title = \"Logo 与字体\""
         ).forEach { assertTrue("missing IA token $it", settings.contains(it)) }
         val order = listOf(
-            settings.indexOf("title = \"窗口背景\""),
-            settings.indexOf("title = \"键盘背景\""),
+            settings.indexOf("title = \"窗口与边缘\""),
+            settings.indexOf("title = \"背景与壁纸\""),
+            settings.indexOf("title = \"键帽形状\""),
+            settings.indexOf("title = \"键帽色彩与边框\""),
             settings.indexOf("title = \"候选栏\""),
-            settings.indexOf("title = \"按键与工具栏\""),
-            settings.indexOf("title = \"键盘色彩与按键边框\""),
+            settings.indexOf("title = \"候选展开面板\""),
+            settings.indexOf("title = \"工具栏图标\""),
+            settings.indexOf("title = \"系统底栏\""),
             settings.indexOf("title = \"Logo 与字体\"")
         )
         assertTrue(order.all { it > 0 })
@@ -1879,6 +1886,7 @@ class V226SettingsPolishContractTest {
         assertTrue(settings.contains("M3Text(\"色彩规格\""))
         val card = settings.substring(settings.indexOf("private fun ColorSystemPreferenceCard("), settings.indexOf("private fun CompactSliderControl("))
         assertTrue(card.contains("InlineSegmentedTabs(\n                    labels = listOf(\"Material 3\", \"MIUI X\")"))
+        assertFalse(card.contains("轻拟态"))
         assertTrue(card.contains("InlineSegmentedTabs(\n                    labels = listOf(\"Material 3 (2021)\", \"Expressive (2025)\")"))
         assertTrue(card.contains("maxLines = 3"))
         assertFalse(card.contains("\n                SegmentedTabs("))
@@ -2474,7 +2482,7 @@ class V254RemainingSettingsUiContractTest {
             settings.indexOf("if (settingsPage == 3)")
         )
         assertFalse(appearance.contains("forceLastPair = true"))
-        assertTrue(appearance.indexOf("title = \"键盘色彩与按键边框\"") < appearance.indexOf("title = \"Logo 与字体\""))
+        assertTrue(appearance.indexOf("title = \"键帽色彩与边框\"") < appearance.indexOf("title = \"Logo 与字体\""))
         val grid = settings.substring(
             settings.indexOf("private fun ResponsiveAppearanceSettingsGrid("),
             settings.indexOf("private fun TopbarStatusCapsule(")
@@ -2843,7 +2851,7 @@ class V262SettingsUiContractTest {
             settings.indexOf("if (settingsPage == 3)"),
             settings.indexOf("private fun FloatingSettingsBottomBar(")
         )
-        assertTrue(appearance.contains("title = \"底栏优化\""))
+        assertTrue(appearance.contains("title = \"系统底栏\""))
         assertTrue(appearance.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
         assertTrue(appearance.contains("val next = if (selected == bottomBarType) -1 else selected"))
         assertTrue(appearance.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
@@ -2941,8 +2949,8 @@ class V264OppoBottomPersistenceContractTest {
         assertFalse(defaults.contains("remove(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED"))
     }
     @Test fun cancelableTypeSelectionPersistsBothMarkersAndMutualExclusion() {
-        val group = settings.substringAfter("ExpandableSettingsGroup(\n                                title = \"底栏优化\"")
-            .substringBefore("ExpandableSettingsGroup(\n                                title = \"按键与工具栏\"")
+        val group = settings.substringAfter("ExpandableSettingsGroup(\n                                title = \"系统底栏\"")
+            .substringBefore("ExpandableSettingsGroup(\n                                modifier = Modifier.searchCardAnchor(\"appearance-logo-font\")")
         assertTrue(group.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
         assertTrue(group.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)"))
         assertTrue(group.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)"))
@@ -2983,7 +2991,9 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
         assertTrue(card.contains("painterResource(R.drawable.ic_expand_line)"))
         assertFalse(card.contains("›"))
         assertTrue(expandIcon.contains("<vector"))
-        assertTrue(expandIcon.contains("android:pathData=\"M6,9L12,15L18,9\""))
+        assertTrue(expandIcon.contains("android:width=\"32dp\""))
+        assertTrue(expandIcon.contains("android:pathData=\"M7,11L16,20L25,11\""))
+        assertTrue(expandIcon.contains("android:strokeWidth=\"3.2\""))
     }
     @Test fun secondaryDialogsShareCompactContainerAndCommunityMenusUseIt() {
         val wrapper = settings.substringAfter("private fun AlertDialog(").substringBefore("private fun ConfigCategoryDialog(")
@@ -3107,7 +3117,7 @@ class V266CollapsibleExperimentalAndColorPickerContractTest {
             .substringBefore("if (settingsPage == 3)")
         assertFalse(appearance.contains("AboutGroupTitle(\n                        title = \"设置界面与系统外观\""))
         assertTrue(appearance.contains("Section(\n                            \"键盘样式\""))
-        assertTrue(appearance.contains("title = \"底栏优化\""))
+        assertTrue(appearance.contains("title = \"系统底栏\""))
     }
 }
 
@@ -3293,8 +3303,8 @@ class V266SettingsTitleAlignmentContractTest {
         assertFalse(header.contains("M3Divider(colors)"))
     }
     @Test fun bottomBarSystemTypesUseOneCancelableAlignedSelector() {
-        val group = settings.substringAfter("title = \"底栏优化\"")
-            .substringBefore("title = \"按键与工具栏\"")
+        val group = settings.substringAfter("title = \"系统底栏\"")
+            .substringBefore("title = \"Logo 与字体\"")
         assertTrue(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
         assertTrue(group.contains("selectedIndex = bottomBarType"))
         assertTrue(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
@@ -3312,8 +3322,8 @@ class V266SettingsTitleAlignmentContractTest {
         assertFalse(line.contains("maxLines = 1"))
     }
     @Test fun bottomBarGroupUsesRequestedHierarchyWithoutOverviewCardOrBlankResidue() {
-        val group = settings.substringAfter("title = \"底栏优化\"")
-            .substringBefore("title = \"按键与工具栏\"")
+        val group = settings.substringAfter("title = \"系统底栏\"")
+            .substringBefore("title = \"Logo 与字体\"")
         assertTrue(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
         assertTrue(group.contains("ToolboxItemSurface("))
         assertTrue(group.contains("M3Divider(colors)"))
@@ -3365,8 +3375,8 @@ class V266SettingsTitleHierarchyAuditContractTest {
         assertTrue(appearance.contains("Section(\n                            \"键盘样式\""))
         assertTrue(appearance.contains("modifier = Modifier.searchCardAnchor(\"appearance-keyboard\").searchHighlight(\"appearance-keyboard\")"))
         assertTrue(appearance.contains("modifier = Modifier.searchCardAnchor(\"appearance-window\")"))
-        assertTrue(appearance.contains("title = \"窗口背景\""))
-        assertTrue(appearance.contains("title = \"底栏优化\""))
+        assertTrue(appearance.contains("title = \"窗口与边缘\""))
+        assertTrue(appearance.contains("title = \"系统底栏\""))
         assertTrue(appearance.contains("title = \"Logo 与字体\""))
         assertFalse(appearance.contains("M3Text(\"Logo 与字体\""))
         assertFalse(appearance.contains("图标显示、Logo 导入和字体导入合并在一张任务卡片内"))
@@ -4713,7 +4723,7 @@ class V270SettingsMaterialRendererContractTest {
         }
         // Card glow follows the actual renderer-token corner instead of a height/2 capsule.
         assertFalse(toolbox.contains("size.height / 2f"))
-        assertTrue(toolbox.contains("val cardShape = SettingsSceneShapeTokens.card(miuix, effectiveSoft)"))
+        assertTrue(toolbox.contains("val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)"))
         assertFalse(toolbox.contains("SettingsSurfaceMaterialPolicy.dynamicGlowMotion("))
         assertFalse(toolbox.contains("drawRoundRect(primaryGlow"))
     }
@@ -4868,7 +4878,7 @@ class V271CardMaterialVisibilityContractTest {
         assertTrue(policy.contains("primaryRenderer = renderer"))
         assertTrue(policy.contains("secondaryRenderer = renderer"))
         assertTrue(policy.contains("allowLens = false"))
-        assertTrue(toolbox.contains("val cardShape = SettingsSceneShapeTokens.card(miuix, effectiveSoft)"))
+        assertTrue(toolbox.contains("val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)"))
         assertFalse(toolbox.contains("SettingsSurfaceMaterialPolicy.dynamicGlowMotion("))
         assertFalse(toolbox.contains("drawRoundRect(primaryGlow"))
         val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
@@ -5153,6 +5163,20 @@ class V274DeviceKeyboardCorrectivePolicyTest {
         assertTrue(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(
             "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S8DoublePinT9Keyboard"
         ))
+        assertTrue(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S9FutureT9Keyboard"
+        ))
+        assertTrue(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardHostClass(
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.n",
+            semanticDrawerTypeVerified = true
+        ))
+        assertFalse(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardHostClass(
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.n",
+            semanticDrawerTypeVerified = false
+        ))
+        assertFalse(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(
+            "com.tencent.wetype.plugin.hld.keyboard.candidate.S9FutureT9Keyboard"
+        ))
     }
     @Test fun compatibleAliasesWorkButUnknownVersionsFailClosed() {
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalPressed, HostKeyThemeAttrPolicy.classify("ime_key_white_pressed_mask_color"))
@@ -5204,7 +5228,7 @@ class V274SettingsContinuousShapeContractTest {
         assertTrue(sceneMaterial.contains("drawRoundRect(highlight"))
         assertTrue(sceneMaterial.contains("drawRoundRect(it"))
         val card = settings.substringAfter("private fun ToolboxItemSurface(").substringBefore("private fun DebugField(")
-        assertTrue(card.contains("val cardShape = SettingsSceneShapeTokens.card(miuix, effectiveSoft)"))
+        assertTrue(card.contains("val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)"))
         assertTrue(card.contains(".clip(cardShape)"))
         assertFalse(card.contains("shape = { cardShape }"))
         assertTrue(card.contains("shape = cardShape"))
@@ -5379,7 +5403,7 @@ class V275SettingsSearchCorpusCoverageTest {
             Triple("首笔画栏选中态背景", 2, "appearance-expanded-candidate"),
             Triple("气泡背景", 2, "appearance-popup"),
             Triple("工具栏图标背景", 2, "appearance-toolbar-icon"),
-            Triple("工具栏背景不透明度", 2, "appearance-key-toolbar"),
+            Triple("工具栏背景不透明度", 2, "appearance-toolbar-icon"),
             Triple("按键边框", 2, "appearance-color-border"),
             Triple("选择字体文件", 2, "appearance-logo-font"),
             Triple("动态调色板", 3, "settings-ui"),
@@ -5396,15 +5420,15 @@ class V275SettingsSearchCorpusCoverageTest {
     }
     @Test fun eachAppearanceExpandableOwnerHasAnIndependentExactAnchor() {
         val owners = linkedMapOf(
-            "窗口背景" to "appearance-window",
-            "键盘背景" to "appearance-background",
+            "窗口与边缘" to "appearance-window",
+            "背景与壁纸" to "appearance-background",
+            "键帽形状" to "appearance-key-toolbar",
+            "键帽色彩与边框" to "appearance-color-border",
             "候选栏" to "appearance-candidate",
-            "展开候选界面" to "appearance-expanded-candidate",
-            "按键气泡颜色" to "appearance-popup",
+            "候选展开面板" to "appearance-expanded-candidate",
+            "按键气泡" to "appearance-popup",
             "工具栏图标背景" to "appearance-toolbar-icon",
-            "底栏优化" to "appearance-bottom-bar",
-            "按键与工具栏" to "appearance-key-toolbar",
-            "键盘色彩与按键边框" to "appearance-color-border",
+            "系统底栏" to "appearance-bottom-bar",
             "Logo 与字体" to "appearance-logo-font"
         )
         owners.forEach { (title, anchor) ->
@@ -5422,6 +5446,27 @@ class V275SettingsSearchCorpusCoverageTest {
         assertTrue(settings.contains("keyToolbarAppearanceExpanded = target.cardAnchor == \"appearance-key-toolbar\""))
         assertTrue(settings.contains("logoFontAppearanceExpanded = target.cardAnchor == \"appearance-logo-font\""))
         assertTrue(settings.contains("colorAppearanceExpanded = target.cardAnchor == \"appearance-color-border\""))
+    }
+    @Test fun appearanceOwnersUseKeyboardStructureOrder() {
+        val owners = SettingsSearchIndexPolicy.entries
+            .filter { it.page == 2 && it.cardAnchorOverride.startsWith("appearance-") }
+            .map { it.cardAnchorOverride }
+        assertEquals(
+            listOf(
+                "appearance-keyboard",
+                "appearance-window",
+                "appearance-background",
+                "appearance-key-toolbar",
+                "appearance-color-border",
+                "appearance-candidate",
+                "appearance-expanded-candidate",
+                "appearance-popup",
+                "appearance-toolbar-icon",
+                "appearance-bottom-bar",
+                "appearance-logo-font"
+            ),
+            owners
+        )
     }
     @Test fun feedbackOptionNamesSelectTheirRealReachableSlots() {
         assertEquals(1, SettingsSearchIndexPolicy.navigationTarget(
@@ -5596,6 +5641,52 @@ class V279BottomBarMotionAndSecondaryMaterialContractTest {
         assertTrue(toolbox.contains("SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay"))
         assertTrue(toolbox.contains("Modifier.settingsSceneMaterial("))
         assertTrue(toolbox.contains("sharedBackdropMaterial -> Color.Transparent"))
+    }
+}
+
+// Source: V280RendererSeparationAndBottomBarResponsivenessTest.kt
+class V280RendererSeparationAndBottomBarResponsivenessTest {
+    private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+    private val renderer = File("src/main/java/com/kevcore/wetyper/SettingsThemeRendererPolicy.kt").readText()
+
+    @Test fun removedThirdUiEngineFallsBackToMaterial3AndDoesNotOwnMaterialPath() {
+        val sceneMaterial = settings.substringAfter("private fun Modifier.settingsSceneMaterial(")
+            .substringBefore("private fun Modifier.settingsSecondarySurfaceMaterial(")
+        val toolbox = settings.substringAfter("private fun ToolboxItemSurface(")
+            .substringBefore("private fun DebugField(")
+        assertTrue(sceneMaterial.contains("val uiRenderer = SettingsThemeRendererPolicy.rendererFor(uiEngine)"))
+        assertTrue(sceneMaterial.contains("val renderer = requestedRenderer"))
+        assertTrue(sceneMaterial.contains("val activeGlow = LocalSettingsDynamicGlowActive.current &&"))
+        assertFalse(sceneMaterial.contains("neumorphic"))
+        assertFalse(toolbox.contains("neumorphic"))
+        assertEquals(
+            SettingsThemeRendererPolicy.Renderer.Material3,
+            SettingsThemeRendererPolicy.rendererFor(2)
+        )
+    }
+
+    @Test fun material3AndMiuixKeepDistinctShapesAndSurfaceSignals() {
+        val material = SettingsThemeRendererPolicy.tokensFor(SettingsThemeRendererPolicy.ENGINE_MATERIAL3)
+        val miui = SettingsThemeRendererPolicy.tokensFor(SettingsThemeRendererPolicy.ENGINE_MIUI_X)
+        val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
+            .substringBefore("private fun RowScope.SettingsBottomTab(")
+        val toolbox = settings.substringAfter("private fun ToolboxItemSurface(")
+            .substringBefore("private fun DebugField(")
+        assertTrue(material.cardCornerDp - miui.cardCornerDp >= 10)
+        assertTrue(material.bottomBarCornerDp - miui.bottomBarCornerDp >= 14)
+        assertTrue(bottom.contains("RoundedRectangle(bottomBarGeometry.outerCornerDp.dp, RoundedCornerStyle.Continuous)"))
+        assertTrue(bottom.contains("SettingsSceneShapeTokens.Capsule"))
+        assertTrue(toolbox.contains("miuix -> BorderStroke("))
+        assertTrue(renderer.contains("cardShadowDp = 1"))
+        assertTrue(renderer.contains("cardShadowDp = 0"))
+    }
+
+    @Test fun bottomTabSelectionUsesShortCommittedTween() {
+        val shell = settings.substringAfter("val settingsPageLabels = remember")
+            .substringBefore("val settingsPageSubtitles = remember")
+        assertTrue(shell.contains("settingsMotionDuration(90, motionSpeed)"))
+        assertTrue(shell.contains("easing = EaseOut"))
+        assertFalse(shell.contains("spring("))
     }
 }
 

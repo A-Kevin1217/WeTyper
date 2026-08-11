@@ -11,6 +11,8 @@ class HomeEntryAndCandidateContractsTest {
     private val runtimeSettings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
     private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+    private val manifest = File("src/main/AndroidManifest.xml").readText()
+    private val strings = File("src/main/res/values/strings.xml").readText()
 
     @Test fun homeModuleEntryUsesSubtleMd3TonalSurface() {
         val colors = mainHook.substringAfter("private fun resolveHomeModuleEntryColors(activity: Activity)")
@@ -40,6 +42,12 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(rightEdge.contains("\"fixed-content-column-right\""))
         assertFalse(rightEdge.contains("\"react-root-right\""))
         assertTrue(mainHook.contains("relativeRight > fallbackRight + dp(root.context, 8f)"))
+        assertTrue(mainHook.contains("private fun isWeTypeHomeFeatureFrameNearHeader("))
+        assertTrue(update.contains("rawFeatureFrame?.takeIf { isWeTypeHomeFeatureFrameNearHeader(content, anchorFrame, it) }"))
+        assertTrue(update.contains("tracker.featureCardReference = null"))
+        assertTrue(rightEdge.contains("anchorFrame: HomeModuleAnchorFrame? = null"))
+        assertTrue(rightEdge.contains("featureRect.takeIf { isWeTypeHomeFeatureFrameNearHeader(content, anchorFrame, it) }"))
+        assertTrue(mainHook.contains("if (textSignal <= 0 && relativeTop > dp(root.context, 520f)) return Int.MIN_VALUE"))
         assertTrue(mainHook.contains("private fun resolveWeTypeHomeAdaptiveCardRight("))
         assertTrue(mainHook.contains("scoreWeTypeHomeAdaptiveCardRightCandidate"))
         assertTrue(sizing.contains("val height = anchorHeight"))
@@ -73,7 +81,7 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(resourceHooks.contains("val containerResources = container.resources"))
         assertTrue(resourceHooks.contains("createCandidateBackgroundStyle(firstCandidate, containerResources)"))
         assertTrue(resourceHooks.contains("candidateStyleResources[container] = containerResources"))
-        assertTrue(resourceHooks.contains("CandidateAppearanceScopePolicy.acceptsCandidateItemContainer("))
+        assertTrue(resourceHooks.contains("CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure("))
         assertTrue(resourceHooks.contains("idMatches = view.id == descriptor.containerId"))
         assertTrue(resourceHooks.contains("candidateTextOwners(itemRoot, descriptor).forEach { text ->"))
         assertTrue(resourceHooks.contains("val textResources = (text as? View)?.resources ?: containerResources"))
@@ -106,7 +114,7 @@ class HomeEntryAndCandidateContractsTest {
         val candidateGroup = settings.substringAfter("searchCardAnchor(\"appearance-candidate\")")
             .substringBefore("searchCardAnchor(\"appearance-expanded-candidate\")")
         val colorBorderGroup = settings.substringAfter("searchCardAnchor(\"appearance-color-border\")")
-            .substringBefore("searchCardAnchor(\"appearance-logo-font\")")
+            .substringBefore("searchCardAnchor(\"appearance-candidate\")")
         listOf(
             "ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT",
             "ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT",
@@ -121,6 +129,36 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(candidateGroup.contains("ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN"))
         assertTrue(candidateGroup.contains("\"普通候选词背景左边距\""))
         assertTrue(candidateGroup.contains("saveAppearanceRuntimeSettings()"))
+    }
+
+    @Test fun candidateBackgroundUserValuesBypassHostDefaultMerge() {
+        val merge = runtimeSettings.substringAfter("private fun applyHostOriginalDefaults(snapshot: Snapshot): Snapshot")
+            .substringBefore("private fun buildHostOriginalDefaults(context: Context)")
+        val candidateFields = listOf(
+            "candidateBackgroundAlpha",
+            "candidateBackgroundAlphaLight",
+            "candidateBackgroundAlphaDark",
+            "candidateBackgroundColorLight",
+            "candidateBackgroundColorDark",
+            "candidateBackgroundCorner",
+            "normalCandidateBackgroundAlphaLight",
+            "normalCandidateBackgroundAlphaDark",
+            "normalCandidateBackgroundColorLight",
+            "normalCandidateBackgroundColorDark",
+            "normalCandidateBackgroundCorner"
+        )
+        candidateFields.forEach { field ->
+            assertTrue("candidate field must preserve snapshot: $field", merge.contains("$field = snapshot.$field"))
+            assertFalse("candidate field must not merge host default: $field", merge.contains("$field = replaceIfDefault"))
+        }
+    }
+
+    @Test fun brandAccentDoesNotTintHostButtonTextResources() {
+        val groups = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperAppearanceColorGroups.kt").readText()
+        val theme = groups.substringAfter("id = \"theme_color\"")
+            .substringBefore("WeTypeAppearanceColorGroup(\n            id = LIGHT_KEY_COLOR_GROUP_ID")
+        assertFalse(theme.contains("ime_skin_color_btn_white_text"))
+        assertFalse(theme.contains("ime_skin_color_btn_white_text_pressed"))
     }
 
     @Test fun explicitAppearanceIntsAreNeverReplacedByDynamicDefaults() {
@@ -165,6 +203,15 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(resourceHooks.contains("resolveCandidateBackgroundColorResolvers(candidateViewClass)"))
         assertTrue(resourceHooks.contains("resolveKotlinPropertyGetter(owner, \"backgroundColor\")"))
         assertTrue(resourceHooks.contains("CandidateAppearanceScopePolicy.backgroundColorResolverPriority(method.name)"))
+        assertTrue(resourceHooks.contains("propertyGetter == null &&"))
+        assertTrue(resourceHooks.contains("semanticResolvers.isEmpty() &&"))
+        assertTrue(resourceHooks.contains("candidates.size == 1"))
+        assertTrue(resourceHooks.contains("private fun candidateBackgroundDarkMode("))
+        assertTrue(resourceHooks.contains("observedHostColor: Int?"))
+        assertTrue(resourceHooks.contains("luminance >= 0.68f -> false"))
+        assertTrue(resourceHooks.contains("luminance <= 0.32f -> true"))
+        assertTrue(resourceHooks.contains("val hostColor = param.result as? Int"))
+        assertTrue(resourceHooks.contains("resolveCandidateBackgroundStyle(param.thisObject, hostColor)"))
         assertTrue(resourceHooks.contains("Modifier.isPrivate(method.modifiers)"))
         assertTrue(resourceHooks.contains("method.parameterTypes.isEmpty()"))
         val backgroundResolver = resourceHooks.substringAfter("private fun resolveCandidateBackgroundColorResolvers(owner: Class<*>): List<Method>")
@@ -195,6 +242,38 @@ class HomeEntryAndCandidateContractsTest {
             )
         )
         assertFalse(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemContainer(
+                idMatches = true,
+                resourceEntryName = null,
+                isTextView = false
+            )
+        )
+        assertTrue(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
+                idMatches = true,
+                resourceEntryName = null,
+                isTextView = false,
+                isSelfDrawCandidateView = true,
+                verifiedCandidateTree = true
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
+                idMatches = true,
+                resourceEntryName = null,
+                isTextView = false,
+                isSelfDrawCandidateView = true,
+                verifiedCandidateTree = false
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemText(
+                idMatches = true,
+                resourceEntryName = null,
+                isTextView = true
+            )
+        )
+        assertFalse(
             CandidateAppearanceScopePolicy.rejectsViewHint(
                 className = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
                 resourceEntryName = "candidate_item_container_rl"
@@ -203,6 +282,9 @@ class HomeEntryAndCandidateContractsTest {
         listOf(
             "number_symbol_bar",
             "symbol_top_row",
+            "top_row",
+            "key_container",
+            "s4_symbol_key_container",
             "custom_toolbar_item_container_view",
             "candidate_expand_icon",
             "candidate_more_arrow"
@@ -238,6 +320,43 @@ class HomeEntryAndCandidateContractsTest {
         )
         assertTrue(allowed)
         assertFalse(symbolRail)
+        assertTrue(
+            CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
+                classNamesFromSelfToRoot = sequenceOf(
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.CandidateItem",
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                    "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
+                ),
+                resourceEntryNamesFromSelfToRoot = sequenceOf("candidate_item_container_rl", null, null),
+                candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
+                classNamesFromSelfToRoot = sequenceOf(
+                    "com.tencent.wetype.plugin.hld.keyboard.symbol.SymbolTopRow",
+                    "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
+                ),
+                resourceEntryNamesFromSelfToRoot = sequenceOf("symbol_top_row", null),
+                candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
+                classNamesFromSelfToRoot = sequenceOf(
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.CandidateItem",
+                    "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
+                ),
+                resourceEntryNamesFromSelfToRoot = sequenceOf("candidate_item_container_rl", null),
+                candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
+            )
+        )
     }
 
     @Test fun appearanceCardSwitchesAreIndependentFromExpandIcon() {
@@ -247,9 +366,30 @@ class HomeEntryAndCandidateContractsTest {
         assertFalse(group.contains(".fillMaxWidth()\n                    .clickable(onClick = onToggle)"))
         assertTrue(group.contains(".clickable(role = Role.Button, onClick = onToggle)"))
         assertTrue(group.contains("trailingContent?.invoke()"))
+        assertTrue(group.contains("contentEnabled: Boolean = true"))
+        assertTrue(group.contains("alpha(if (contentEnabled) 1f else 0.46f)"))
+        assertTrue(group.contains("matchParentSize()"))
         assertFalse(group.contains("FilledTonalIconButton("))
         assertTrue(group.contains("painterResource(R.drawable.ic_expand_line)"))
+        assertTrue(group.contains(".size(48.dp)"))
+        assertTrue(group.contains("indication = null"))
+        assertTrue(group.contains(".size(36.dp)"))
         assertTrue(group.contains("graphicsLayer { rotationZ = if (expanded) 180f else 0f }"))
+    }
+
+    @Test fun launcherInfoModuleSettingsEntryUsesRealIconAndAliasTarget() {
+        val settingsActivity = manifest.substringAfter("android:name=\".SettingsActivity\"")
+            .substringBefore("<!-- 桌面启动器别名")
+        val infoAlias = manifest.substringAfter("android:name=\".ModuleSettingsAlias\"")
+            .substringBefore("<receiver")
+        assertTrue(settingsActivity.contains("android:icon=\"@drawable/icon\""))
+        assertTrue(settingsActivity.contains("android:label=\"@string/module_settings_label\""))
+        assertFalse(settingsActivity.contains("android.intent.category.INFO"))
+        assertTrue(infoAlias.contains("android:targetActivity=\".SettingsActivity\""))
+        assertTrue(infoAlias.contains("android:icon=\"@drawable/icon\""))
+        assertTrue(infoAlias.contains("android:label=\"@string/module_settings_label\""))
+        assertTrue(infoAlias.contains("android.intent.category.INFO"))
+        assertTrue(strings.contains("<string name=\"module_settings_label\">模块设置</string>"))
     }
 
     @Test fun xposedCandidateAndExpandedColorsResolveDynamicExpressionsFromRemotePrefs() {
@@ -257,6 +397,10 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(runtimeSettings.contains("val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() }"))
         assertTrue(runtimeSettings.contains("resolveDynamicColorExpressions(resources, prefs)"))
         assertTrue(runtimeSettings.contains("DynamicColorExpression.resolvePreference(resources, prefs, key, fallback)"))
+        assertTrue(runtimeSettings.contains("KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT"))
+        assertTrue(runtimeSettings.contains("KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK"))
+        assertTrue(runtimeSettings.contains("KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT"))
+        assertTrue(runtimeSettings.contains("KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK"))
         assertTrue(runtimeSettings.contains("readSnapshotXposedResolved(context.resources).expandedCandidateStyle"))
         assertFalse(runtimeSettings.contains("readSnapshotXposed().resolveExpandedCandidateExpressions(context)"))
     }

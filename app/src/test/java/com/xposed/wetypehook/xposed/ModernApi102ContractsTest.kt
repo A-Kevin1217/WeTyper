@@ -64,6 +64,7 @@ class ModernApi102ContractsTest {
     }
 
     @Test fun runtimeClassifierRequiresConcreteHostFeatures() {
+        val classifierSource = File("src/main/java/com/xposed/wetypehook/RuntimeTargetClassifier.kt").readText()
         val unknown = RuntimeTargetClassifier.classifySignals(
             packageName = "com.example.app",
             processName = "com.example.app",
@@ -98,7 +99,19 @@ class ModernApi102ContractsTest {
         assertTrue(system.isSystemServer)
         assertTrue(wetype.isWeTypeHost)
         assertTrue(wetype.isMiuiImeHost)
-        assertTrue(miuiIme.isMiuiImeHost)
-        assertTrue(miuiIme.requiresGenericMiuiCompatibility)
+        assertFalse(miuiIme.isSupported)
+        assertFalse(miuiIme.isMiuiImeHost)
+        assertFalse(miuiIme.requiresGenericMiuiCompatibility)
+        assertTrue(miuiIme.reason.startsWith("generic-miui-ime-skipped"))
+        assertTrue(classifierSource.contains("service.permission == Manifest.permission.BIND_INPUT_METHOD"))
+        assertFalse(classifierSource.contains("service.packageName == packageName"))
+    }
+
+    @Test fun api102PackageReadyUsesDynamicRuntimeClassification() {
+        val entry = File("src/main/java/com/kevcore/wetyper/ModernModuleEntry.kt").readText()
+        assertFalse(entry.contains("if (!param.isFirstPackage)"))
+        assertTrue(entry.contains("val target = mainHook.handleModernPackage("))
+        assertTrue(entry.contains("if (target.isSupported)"))
+        assertTrue(entry.contains("removeActiveTarget(param.packageName)"))
     }
 }

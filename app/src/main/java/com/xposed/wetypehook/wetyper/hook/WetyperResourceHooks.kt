@@ -192,12 +192,14 @@ internal object WeTypeResourceHooks {
     private data class CandidateBackgroundStyle(
         val firstCandidate: Boolean,
         val darkMode: Boolean,
+        val settingsRevision: Long,
         val color: Int,
         val corner: Int
     )
     private data class CandidateTextStyle(
         val firstCandidate: Boolean,
         val darkMode: Boolean,
+        val settingsRevision: Long,
         val color: Int
     )
     private val candidateBackgroundStyles = Collections.synchronizedMap(
@@ -2291,7 +2293,7 @@ internal object WeTypeResourceHooks {
             clazz.name.contains('$')
         ) return false
         val paintFields = t9SymbolDividerPaintFields(clazz).size
-        if (paintFields !in 1..4) return false
+        if (paintFields !in 1..8) return false
         val hasViewConstructor = clazz.declaredConstructors.any { constructor ->
             constructor.parameterTypes.any { type -> View::class.java.isAssignableFrom(type) }
         }
@@ -2320,14 +2322,22 @@ internal object WeTypeResourceHooks {
     private fun applyT9SymbolDividerPaintColor(drawer: Any, keyboardHint: View? = null) {
         if (!WeTypeSettings.isAppearanceEnabledXposed()) return
         if (!ModernActionSettings.isColorBorderAppearanceEnabled()) return
-        if (!KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(selfDrawDrawerType(drawer))) return
+        val verifiedDrawerType = KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(
+            selfDrawDrawerType(drawer)
+        )
+        if (!verifiedDrawerType) return
         val keyboard = keyboardHint ?: selfDrawDrawerKeyboard(drawer) ?: return
-        if (!KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(keyboard.javaClass.name)) return
+        if (!KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardHostClass(
+                keyboard.javaClass.name,
+                semanticDrawerTypeVerified = verifiedDrawerType
+            )
+        ) return
         val color = resolveKeyBorderColor(keyboard.resources)
         var applied = false
         t9SymbolDividerPaintFields(drawer.javaClass).forEach { field ->
             val paint = runCatching { field.get(drawer) as? Paint }.getOrNull() ?: return@forEach
-            if (paint.style == Paint.Style.STROKE && paint.color != color) {
+            if (paint.style != Paint.Style.STROKE) return@forEach
+            if (paint.color != color) {
                 paint.color = color
                 applied = true
             }
@@ -4337,6 +4347,25 @@ internal object WeTypeResourceHooks {
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
+    private fun candidateBackgroundDarkMode(
+        resources: Resources,
+        observedHostColor: Int?
+    ): Boolean {
+        val configDark = isDarkMode(resources)
+        val color = observedHostColor ?: return configDark
+        if (Color.alpha(color) == 0 && (color and 0x00FFFFFF) == 0) return configDark
+        val luminance = (
+            0.299f * Color.red(color) +
+                0.587f * Color.green(color) +
+                0.114f * Color.blue(color)
+            ) / 255f
+        return when {
+            luminance >= 0.68f -> false
+            luminance <= 0.32f -> true
+            else -> configDark
+        }
+    }
+
     private fun applyColorToTypedValue(outValue: TypedValue, color: Int) {
         outValue.type = if (Color.alpha(color) == 0xFF) {
             TypedValue.TYPE_INT_COLOR_RGB8
@@ -4392,18 +4421,21 @@ internal object WeTypeResourceHooks {
         return CandidateTextStyle(
             firstCandidate = firstCandidate,
             darkMode = darkMode,
+            settingsRevision = WeTypeSettings.xposedSnapshotRevision(),
             color = WeTypeSettings.getCandidateTextColorXposed(resources, firstCandidate)
         )
     }
 
     private fun createCandidateBackgroundStyle(
         firstCandidate: Boolean,
-        resources: Resources
+        resources: Resources,
+        observedHostColor: Int? = null
     ): CandidateBackgroundStyle {
-        val darkMode = isDarkMode(resources)
+        val darkMode = candidateBackgroundDarkMode(resources, observedHostColor)
         return CandidateBackgroundStyle(
             firstCandidate = firstCandidate,
             darkMode = darkMode,
+            settingsRevision = WeTypeSettings.xposedSnapshotRevision(),
             color = withForcedAlpha(
                 WeTypeSettings.getCandidateBackgroundColorXposed(
                     darkMode,
@@ -4421,19 +4453,33 @@ internal object WeTypeResourceHooks {
         val current = candidateTextStyles[owner] ?: return null
         val resources = (owner as? View)?.resources ?: candidateStyleResources[owner]
             ?: return current
-        if (current.darkMode == isDarkMode(resources)) return current
+        val settingsRevision = WeTypeSettings.xposedSnapshotRevision()
+        if (current.darkMode == isDarkMode(resources) &&
+            current.settingsRevision == settingsRevision
+        ) return current
         return createCandidateTextStyle(current.firstCandidate, resources).also {
             candidateTextStyles[owner] = it
         }
     }
 
     private fun resolveCandidateBackgroundStyle(candidate: Any?): CandidateBackgroundStyle? {
+        return resolveCandidateBackgroundStyle(candidate, null)
+    }
+
+    private fun resolveCandidateBackgroundStyle(
+        candidate: Any?,
+        observedHostColor: Int?
+    ): CandidateBackgroundStyle? {
         val owner = candidate ?: return null
         val current = candidateBackgroundStyles[owner] ?: return null
         val resources = (owner as? View)?.resources ?: candidateStyleResources[owner]
             ?: return current
-        if (current.darkMode == isDarkMode(resources)) return current
-        return createCandidateBackgroundStyle(current.firstCandidate, resources).also {
+        val settingsRevision = WeTypeSettings.xposedSnapshotRevision()
+        val darkMode = candidateBackgroundDarkMode(resources, observedHostColor)
+        if (current.darkMode == darkMode &&
+            current.settingsRevision == settingsRevision
+        ) return current
+        return createCandidateBackgroundStyle(current.firstCandidate, resources, observedHostColor).also {
             candidateBackgroundStyles[owner] = it
         }
     }
@@ -4533,6 +4579,7 @@ internal object WeTypeResourceHooks {
             }
             resolvers.forEach { resolver ->
                 resolver.hookAfter { param ->
+                    val hostColor = param.result as? Int
                     if (!isBoundCandidateStyleOwner(
                             candidate = param.thisObject,
                             expectedId = descriptor.containerId,
@@ -4540,7 +4587,7 @@ internal object WeTypeResourceHooks {
                         )
                     ) return@hookAfter
                     if (!ModernActionSettings.isCandidateAppearanceEnabled()) return@hookAfter
-                    param.result = resolveCandidateBackgroundStyle(param.thisObject)?.color
+                    param.result = resolveCandidateBackgroundStyle(param.thisObject, hostColor)?.color
                         ?: return@hookAfter
                 }
             }
@@ -4564,11 +4611,19 @@ internal object WeTypeResourceHooks {
         val propertyGetter = resolveKotlinPropertyGetter(owner, "backgroundColor")
         val semanticResolvers = candidates
             .filter { CandidateAppearanceScopePolicy.acceptsBackgroundColorResolverName(it.name) }
+        val structuralFallback = if (propertyGetter == null &&
+            semanticResolvers.isEmpty() &&
+            candidates.size == 1
+        ) {
+            candidates
+        } else {
+            emptyList()
+        }
         return (listOfNotNull(propertyGetter) + semanticResolvers.sortedWith(
             compareBy<Method> { method ->
                 CandidateAppearanceScopePolicy.backgroundColorResolverPriority(method.name)
             }.thenBy { it.name }
-        ))
+        ) + structuralFallback)
             .distinct()
             .onEach { it.isAccessible = true }
     }
@@ -5846,6 +5901,14 @@ internal object WeTypeResourceHooks {
             clearCandidateItemStyles(itemRoot, descriptor)
             return
         }
+        if (itemRoot is View && CandidateAppearanceScopePolicy.rejectsViewHint(
+                itemRoot.javaClass.name,
+                resourceEntryName(itemRoot)
+            )
+        ) {
+            clearCandidateItemStyles(itemRoot, descriptor)
+            return
+        }
         val firstCandidate = position == 0
         val container = runCatching {
             descriptor.childLookupMethod.invoke(itemRoot, descriptor.containerId)
@@ -5854,6 +5917,14 @@ internal object WeTypeResourceHooks {
                 clearCandidateItemStyles(itemRoot, descriptor)
                 return
             }
+        if (container is View && CandidateAppearanceScopePolicy.rejectsViewHint(
+                container.javaClass.name,
+                resourceEntryName(container)
+            )
+        ) {
+            clearCandidateItemStyles(itemRoot, descriptor)
+            return
+        }
         if (container !is View || !isInCandidateViewTree(container) ||
             !isCandidateItemOwnedByScrollView(itemRoot, descriptor) ||
             !isCandidateBoundItemContainer(container, descriptor)
@@ -5897,10 +5968,14 @@ internal object WeTypeResourceHooks {
         if (candidate == null) return false
         val isTextView = descriptor.textClass?.isInstance(candidate) == true
         val view = candidate as? View ?: return true
-        return CandidateAppearanceScopePolicy.acceptsCandidateItemContainer(
+        if (CandidateAppearanceScopePolicy.rejectsViewHint(view.javaClass.name, resourceEntryName(view))) return false
+        val entryName = resourceEntryName(view)
+        return CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
             idMatches = view.id == descriptor.containerId,
-            resourceEntryName = resourceEntryName(view),
-            isTextView = isTextView
+            resourceEntryName = entryName,
+            isTextView = isTextView,
+            isSelfDrawCandidateView = descriptor.selfViewBaseClass.isInstance(candidate),
+            verifiedCandidateTree = entryName == null && isInCandidateViewTree(view)
         )
     }
 
@@ -5909,6 +5984,7 @@ internal object WeTypeResourceHooks {
         val isTextView = descriptor.textClass?.isInstance(candidate) != false
         val textId = descriptor.textId ?: return true
         val view = candidate as? View ?: return true
+        if (CandidateAppearanceScopePolicy.rejectsViewHint(view.javaClass.name, resourceEntryName(view))) return false
         return CandidateAppearanceScopePolicy.acceptsCandidateItemText(
             idMatches = view.id == textId,
             resourceEntryName = resourceEntryName(view),
@@ -6077,11 +6153,12 @@ internal object WeTypeResourceHooks {
 
     private fun isInCandidateViewTree(view: View): Boolean {
         val views = generateSequence(view) { it.parent as? View }.toList()
-        return CandidateAppearanceScopePolicy.acceptsCandidateTree(
+        return CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
             classNamesFromSelfToRoot = views.asSequence().map { it.javaClass.name },
             resourceEntryNamesFromSelfToRoot = views.asSequence().map(::resourceEntryName),
             candidateViewClass = CANDIDATE_VIEW_CLASS,
-            candidateScrollViewClass = CANDIDATE_SCROLL_VIEW_CLASS
+            candidateScrollViewClass = CANDIDATE_SCROLL_VIEW_CLASS,
+            candidateSelfViewPackage = CANDIDATE_SELF_VIEW_PACKAGE
         )
     }
 

@@ -18,7 +18,7 @@ android {
         applicationId "com.kevcore.wetyper"
         minSdk 31
         targetSdk 35
-        versionCode 400
+        versionCode 407
         versionName "1.4beta"
     }
 

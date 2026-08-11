@@ -62,6 +62,9 @@ class SettingsBlurPreferencePolicyTest {
         assertEquals(0, SettingsBlurPreferencePolicy.cardBlurDp(24, 0))
         assertEquals(24, SettingsBlurPreferencePolicy.cardBlurDp(24, 50))
         assertEquals(48, SettingsBlurPreferencePolicy.cardBlurDp(24, 100))
+        assertEquals(0, SettingsBlurPreferencePolicy.materialBlurDp(24, 0, 1))
+        assertEquals(30, SettingsBlurPreferencePolicy.materialBlurDp(48, 100, 2))
+        assertEquals(24, SettingsBlurPreferencePolicy.chromeBlurDp(32, 1))
     }
     @Test fun primaryExpandedAndSecondaryMaterialConsumeTheSameBlurToken() {
         val renderer = SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
@@ -131,7 +134,7 @@ class SettingsCrashDiagnosticsPolicyTest {
     private fun input(throwable: Throwable = RuntimeException("boom")): SettingsCrashDiagnosticsPolicy.CrashReportInput =
         SettingsCrashDiagnosticsPolicy.CrashReportInput(
             timestampMillis = 1_800_000_000_000L,
-            appInfo = SettingsCrashDiagnosticsPolicy.AppInfo("com.kevcore.wetyper", 271, "1.4beta"),
+            appInfo = SettingsCrashDiagnosticsPolicy.AppInfo("com.kevcore.wetyper", 404, "1.4beta"),
             processName = "com.kevcore.wetyper",
             pid = 42,
             threadName = "main",

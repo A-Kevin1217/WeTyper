@@ -57,22 +57,25 @@ internal object SettingsThemeRendererPolicy {
     )
 
     fun rendererFor(engine: Int): Renderer =
-        if (engine == ENGINE_MIUI_X) Renderer.MiuiX else Renderer.Material3
+        when (engine) {
+            ENGINE_MIUI_X -> Renderer.MiuiX
+            else -> Renderer.Material3
+        }
 
     fun tokensFor(engine: Int): Tokens = when (rendererFor(engine)) {
         Renderer.Material3 -> Tokens(
             renderer = Renderer.Material3,
-            cardCornerDp = 24,
-            softCardCornerDp = 20,
-            emphasisCardCornerDp = 28,
+            cardCornerDp = 28,
+            softCardCornerDp = 22,
+            emphasisCardCornerDp = 32,
             secondaryOverlayCornerDp = 24,
-            controlCornerDp = 16,
+            controlCornerDp = 18,
             smallControlCornerDp = 12,
             horizontalPaddingDp = 12,
-            verticalPaddingDp = 4,
+            verticalPaddingDp = 5,
             dialogHorizontalPaddingDp = 20,
             dialogVerticalPaddingDp = 16,
-            sectionSpacingDp = 12,
+            sectionSpacingDp = 14,
             sectionTitleStartPaddingDp = 24,
             sectionTitleTopPaddingDp = 0,
             sectionTitleBottomPaddingDp = 8,
@@ -88,8 +91,8 @@ internal object SettingsThemeRendererPolicy {
             glassBlurDp = 20,
             bottomBarCornerDp = 32,
             bottomIndicatorCornerDp = 28,
-            bottomBarOutlineAlpha = 0.12f,
-            cardShadowDp = 0,
+            bottomBarOutlineAlpha = 0.10f,
+            cardShadowDp = 1,
             sectionSpringDampingRatio = 0.86f,
             sectionSpringStiffness = 360f,
             pageEnterDurationMs = 210,
@@ -103,12 +106,12 @@ internal object SettingsThemeRendererPolicy {
         )
         Renderer.MiuiX -> Tokens(
             renderer = Renderer.MiuiX,
-            cardCornerDp = 22,
-            softCardCornerDp = 18,
-            emphasisCardCornerDp = 24,
-            secondaryOverlayCornerDp = 18,
-            controlCornerDp = 14,
-            smallControlCornerDp = 10,
+            cardCornerDp = 16,
+            softCardCornerDp = 14,
+            emphasisCardCornerDp = 20,
+            secondaryOverlayCornerDp = 14,
+            controlCornerDp = 12,
+            smallControlCornerDp = 8,
             horizontalPaddingDp = 8,
             verticalPaddingDp = 2,
             dialogHorizontalPaddingDp = 16,
@@ -122,25 +125,25 @@ internal object SettingsThemeRendererPolicy {
             segmentedCornerDp = 12,
             segmentedHorizontalPaddingDp = 10,
             segmentedVerticalPaddingDp = 8,
-            surfaceAlpha = 0.96f,
-            softSurfaceAlpha = 0.50f,
-            glassTintAlpha = 0.14f,
-            glassFallbackAlpha = 0.38f,
-            glassBlurDp = 16,
-            bottomBarCornerDp = 22,
-            bottomIndicatorCornerDp = 17,
-            bottomBarOutlineAlpha = 0.18f,
-            cardShadowDp = 1,
+            surfaceAlpha = 0.98f,
+            softSurfaceAlpha = 0.56f,
+            glassTintAlpha = 0.10f,
+            glassFallbackAlpha = 0.46f,
+            glassBlurDp = 14,
+            bottomBarCornerDp = 18,
+            bottomIndicatorCornerDp = 12,
+            bottomBarOutlineAlpha = 0.24f,
+            cardShadowDp = 0,
             sectionSpringDampingRatio = 0.78f,
             sectionSpringStiffness = 460f,
             pageEnterDurationMs = 175,
             pageEnterOffsetDivisor = 12,
             sectionStaggerMs = 16,
             sectionInitialScale = 0.985f,
-            bottomReboundFastDampingRatio = 0.44f,
-            bottomReboundFastStiffness = 1120f,
-            bottomReboundSlowDampingRatio = 0.78f,
-            bottomReboundSlowStiffness = 960f
+            bottomReboundFastDampingRatio = 0.40f,
+            bottomReboundFastStiffness = 1280f,
+            bottomReboundSlowDampingRatio = 0.74f,
+            bottomReboundSlowStiffness = 1080f
         )
     }
 
@@ -149,4 +152,5 @@ internal object SettingsThemeRendererPolicy {
 
     fun bottomReboundStiffness(engine: Int, fastRelease: Boolean): Float =
         tokensFor(engine).let { if (fastRelease) it.bottomReboundFastStiffness else it.bottomReboundSlowStiffness }
+
 }

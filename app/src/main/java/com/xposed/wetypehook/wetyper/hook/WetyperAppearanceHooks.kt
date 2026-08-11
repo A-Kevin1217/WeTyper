@@ -2529,7 +2529,7 @@ internal object WeTypeAppearanceHooks {
             colorsHash = runCatching {
                 WeTypeSettings.getCurrentBackgroundColorsXposed(context).contentHashCode()
             }.getOrDefault(0),
-            blurRadius = WeTypeSettings.getBlurRadiusXposed(context),
+            blurRadius = effectiveWindowBlurRadius(context, decorWidth, backgroundHeight),
             edgeHighlightEnabled = WeTypeSettings.isEdgeHighlightEnabledXposed(context),
             edgeHighlightIntensity = WeTypeSettings.getEdgeHighlightIntensityXposed(context),
             gradientEffect = WeTypeSettings.getBackgroundGradientEffectXposed(),
@@ -2543,6 +2543,20 @@ internal object WeTypeAppearanceHooks {
             wallpaperPath = WeTypeSettings.getBackgroundWallpaperPathXposed(wallpaperTarget),
             wallpaperAlpha = WeTypeSettings.getBackgroundWallpaperAlphaXposed()
         )
+    }
+
+    private fun effectiveWindowBlurRadius(context: Context, targetWidth: Int, targetHeight: Int): Int {
+        val configured = WeTypeSettings.getBlurRadiusXposed(context).coerceIn(0, 32)
+        if (configured <= 0) return 0
+        val displayMetrics = context.resources.displayMetrics
+        val displayArea = (displayMetrics.widthPixels.toLong() * displayMetrics.heightPixels.toLong())
+            .coerceAtLeast(1L)
+        val targetArea = targetWidth.coerceAtLeast(0).toLong() * targetHeight.coerceAtLeast(0).toLong()
+        return when {
+            targetArea >= displayArea * 36L / 100L -> configured.coerceAtMost(24)
+            targetArea >= displayArea * 24L / 100L -> configured.coerceAtMost(28)
+            else -> configured
+        }
     }
 
     private fun setupHeightChangeListeners(inputMethodService: Any, context: Context, state: WeTypeWindowState) {
@@ -2753,7 +2767,11 @@ internal object WeTypeAppearanceHooks {
         wallpaperTarget: String = resolveActiveWallpaperTarget()
     ): BackgroundDrawableResult {
         val color = WeTypeSettings.getCurrentBackgroundColorXposed(context)
-        val blurRadius = WeTypeSettings.getBlurRadiusXposed(context)
+        val blurRadius = effectiveWindowBlurRadius(
+            context,
+            targetView.width.takeIf { it > 0 } ?: targetView.resources.displayMetrics.widthPixels,
+            targetView.height.takeIf { it > 0 } ?: targetView.resources.displayMetrics.heightPixels
+        )
         val edgeHighlightEnabled = includeEdgeHighlight && WeTypeSettings.isEdgeHighlightEnabledXposed(context)
         val edgeHighlightIntensity = WeTypeSettings.getEdgeHighlightIntensityXposed(context)
         val tintDrawable = if (includeTint) createTintDrawable(context, color, cornerRadii) else null

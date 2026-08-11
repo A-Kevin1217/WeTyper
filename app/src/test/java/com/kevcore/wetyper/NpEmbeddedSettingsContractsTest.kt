@@ -27,6 +27,9 @@ class NpEmbeddedSettingsContractsTest {
     private val weTypeSettings = File(
         "src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt"
     ).readText()
+    private val runtimeTargetClassifier = File(
+        "src/main/java/com/xposed/wetypehook/RuntimeTargetClassifier.kt"
+    ).readText()
 
     private fun block(start: String, end: String): String {
         val startIndex = embeddedSettings.indexOf(start)
@@ -112,7 +115,8 @@ class NpEmbeddedSettingsContractsTest {
     @Test fun npApi101EntryAndResourcePathAreSafeWhenModulePathIsPresent() {
         assertTrue(modernEntry.contains("mainHook.initModern(moduleApplicationInfo.sourceDir)"))
         assertTrue(modernEntry.contains("mainHook.handleModernPackage("))
-        assertTrue(modernEntry.contains("packageName == \"com.miui.phrase\""))
+        assertTrue(runtimeTargetClassifier.contains("packageName == MIUI_PHRASE_PACKAGE"))
+        assertTrue(runtimeTargetClassifier.contains("classAvailable(MIUI_INPUT_PROVIDER)"))
         assertTrue(mainHook.contains("fun initModern(moduleApkPath: String?)"))
         assertTrue(mainHook.contains("fun rememberEmbeddedModuleCandidate(apkPath: String?)"))
         assertTrue(mainHook.contains("private fun currentModulePathOrNull(): String?"))

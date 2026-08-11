@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">WeTyper</string>
+    <string name="module_settings_label">模块设置</string>
     <string name="xposed_description">微信输入法增强模块</string>
 </resources>

@@ -579,6 +579,10 @@ class Phase3CConfigContractTest {
         assertTrue(resourceHooks.contains("refreshBoundCandidateItems()"))
         assertTrue(mainHook.contains("getReplacementTypefaceStateKey = ::weTypeFontTypefaceStateKey"))
         assertTrue(mainHook.contains("systemFallback="))
+        assertTrue(mainHook.contains("|fontScale="))
+        assertTrue(mainHook.contains("|revision="))
+        assertTrue(mainHook.contains("|mtime="))
+        assertTrue(mainHook.contains("|size="))
     }
     @Test fun soundPlaceholderIsRemovedAndReloadOmitsSoundBoundary() {
         val placeholderName = "Modern" + "Sound" + "Feedback"

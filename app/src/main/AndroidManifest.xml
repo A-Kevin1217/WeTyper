@@ -84,15 +84,12 @@
             android:name=".SettingsActivity"
             android:excludeFromRecents="false"
             android:exported="true"
+            android:icon="@drawable/icon"
+            android:label="@string/module_settings_label"
             android:process=":hld"
             android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/AppTheme.Starting">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.INFO" />
-            </intent-filter>
-        </activity>
+            android:theme="@style/AppTheme.Starting" />
 
         <!-- 桌面启动器别名，用于控制图标显示/隐藏 -->
         <activity-alias
@@ -105,6 +102,21 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 桌面长按二级入口，和启动器图标分离，确保图标/标题/点击目标稳定。 -->
+        <activity-alias
+            android:name=".ModuleSettingsAlias"
+            android:targetActivity=".SettingsActivity"
+            android:exported="true"
+            android:enabled="true"
+            android:icon="@drawable/icon"
+            android:label="@string/module_settings_label">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
 

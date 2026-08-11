@@ -240,7 +240,7 @@ class NarrowImeArtifactMigrationContractTest {
         assertTrue(block.contains("hookScopedT9SymbolDividerPaint()"))
         assertTrue(block.contains("declaredMethods.singleOrNull"))
         assertTrue(resource.contains("if (id != \"symbol\") return null"))
-        assertTrue(block.contains("KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass"))
+        assertTrue(block.contains("KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardHostClass"))
         assertTrue(block.contains("resolveKeyBorderColor(owner.resources)"))
     }
     @Test fun scopedT9SymbolDividerUsesSemanticDrawerAndDoesNotPromoteObfuscatedColors() {
@@ -253,6 +253,7 @@ class NarrowImeArtifactMigrationContractTest {
         assertTrue(block.contains("KeyBorderSeparatorPolicy.T9_SYMBOL_DIVIDER_ATTR"))
         assertTrue(block.contains("attrField.readers"))
         assertTrue(block.contains("isPotentialSemanticDividerDrawerClass"))
+        assertTrue(block.contains("paintFields !in 1..8"))
         assertTrue(block.contains("KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(selfDrawDrawerType(drawer))"))
         assertTrue(block.contains("Paint.Style.STROKE"))
         assertTrue(block.contains("resolveKeyBorderColor(keyboard.resources)"))

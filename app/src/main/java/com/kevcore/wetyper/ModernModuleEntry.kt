@@ -31,22 +31,22 @@ class ModernModuleEntry : XposedModule() {
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
-        if (!param.isFirstPackage) {
-            log(Log.INFO, TAG, "Skip secondary package=${param.packageName}")
-            return
-        }
         try {
             val readyProcessName = processName
                 ?.takeUnless { it.isBlank() }
                 ?: Application.getProcessName()
-            recordActiveTarget(param, readyProcessName)
-            mainHook.handleModernPackage(
+            val target = mainHook.handleModernPackage(
                 param.packageName,
                 readyProcessName,
                 param.applicationInfo,
                 param.classLoader
             )
-            log(Log.INFO, TAG, "Native package=${param.packageName} process=$readyProcessName")
+            if (target.isSupported) {
+                recordActiveTarget(param, readyProcessName)
+            } else {
+                removeActiveTarget(param.packageName)
+            }
+            log(Log.INFO, TAG, "Native package=${param.packageName} process=$readyProcessName reason=${target.reason}")
         } catch (throwable: Throwable) {
             log(Log.ERROR, TAG, "Failed native package=${param.packageName}", throwable)
         }
@@ -116,6 +116,12 @@ class ModernModuleEntry : XposedModule() {
     private fun recordActiveTarget(target: ActiveTargetState) {
         synchronized(activeTargets) {
             activeTargets[target.packageName] = target
+        }
+    }
+
+    private fun removeActiveTarget(packageName: String) {
+        synchronized(activeTargets) {
+            activeTargets.remove(packageName)
         }
     }
 

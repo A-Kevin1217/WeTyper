@@ -381,7 +381,7 @@ class KeySurfaceSingleOwnerContractTest {
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Fill"))
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.PressedFill"))
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Shadow"))
-        assertTrue(resolver.contains("if (!WeTypeSettings.isAppearanceEnabledXposed()) return null"))
+        assertTrue(resolver.contains("if (!ModernActionSettings.isColorBorderAppearanceEnabled()) return null"))
         assertTrue(resolver.contains("if (!KeySurfaceOwnershipPolicy.shouldOverrideHostColor(layer)) return null"))
         assertTrue(resolver.contains("configured fill alpha works"))
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Border"))
@@ -392,8 +392,8 @@ class KeySurfaceSingleOwnerContractTest {
     }
     @Test
     fun settingsDoNotOfferASecondKeyFillOrPressedBackgroundOwner() {
-        val group = settingsSource.substringAfter("title = \"键盘色彩与按键边框\"")
-            .substringBefore("title = \"Logo 与字体\"")
+        val group = settingsSource.substringAfter("title = \"键帽色彩与边框\"")
+            .substringBefore("title = \"候选栏\"")
         assertTrue(group.contains("ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR"))
         assertTrue(group.contains("ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR"))
         assertFalse(group.contains("title = \"普通键背景\""))
@@ -404,17 +404,19 @@ class KeySurfaceSingleOwnerContractTest {
     }
     @Test
     fun keyToolbarGroupExposesKeyOpacityWithoutMergingItIntoToolbarOpacity() {
-        val group = settingsSource.substringAfter("title = \"按键与工具栏\"")
-            .substringBefore("title = \"键盘色彩与按键边框\"")
-        assertTrue(group.contains("ActionConfig.KEY_UI_KEY_CORNER_RADIUS, \"按键圆角\""))
-        assertTrue(group.contains("ActionConfig.KEY_UI_KEY_BG_ALPHA, \"按键不透明度\""))
-        assertTrue(group.contains("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, \"工具栏背景不透明度\""))
-        assertTrue(group.indexOf("ActionConfig.KEY_UI_KEY_BG_ALPHA") < group.indexOf("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY"))
+        val group = settingsSource.substringAfter("title = \"键帽形状\"")
+            .substringBefore("title = \"键帽色彩与边框\"")
+        val toolbarGroup = settingsSource.substringAfter("title = \"工具栏图标\"")
+            .substringBefore("title = \"系统底栏\"")
+        assertTrue(group.contains("ActionConfig.KEY_UI_KEY_CORNER_RADIUS, \"键帽圆角\""))
+        assertTrue(group.contains("ActionConfig.KEY_UI_KEY_BG_ALPHA, \"键帽不透明度\""))
+        assertFalse(group.contains("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY"))
+        assertTrue(toolbarGroup.contains("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, \"工具栏背景不透明度\""))
     }
     @Test
     fun popupForegroundPreferencesAreNotPresentedAsKeyContentControls() {
-        val group = settingsSource.substringAfter("SectionCaption(\"按键气泡\"")
-            .substringBefore("SectionCaption(\"工具栏图标\"")
+        val group = settingsSource.substringAfter("title = \"按键气泡\"")
+            .substringBefore("title = \"工具栏图标\"")
         assertFalse(group.contains("按键文字与图标"))
         listOf(
             "KEY_UI_POPUP_TEXT_NORMAL_LIGHT", "KEY_UI_POPUP_TEXT_NORMAL_DARK",

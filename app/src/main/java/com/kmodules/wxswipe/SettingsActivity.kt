@@ -130,6 +130,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton as MaterialTextButton
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -1634,7 +1635,6 @@ internal fun WeTyperSettingsApp(
     val renderQuality = settingsPrefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2)
     val motionSpeed = settingsPrefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2)
     val backgroundHazeStyle = remember(colorScheme, backgroundBlurAmount, renderQuality) {
-        val blurScale = backgroundBlurAmount / 50f
         HazeStyle(
             backgroundColor = colorScheme.background,
             tint = HazeTint(
@@ -1642,8 +1642,9 @@ internal fun WeTyperSettingsApp(
                     alpha = (0.08f + 0.18f * (backgroundBlurAmount / 100f)).coerceIn(0.08f, 0.26f)
                 )
             ),
-            blurRadius = (settingsQualityDp(20, renderQuality) * blurScale).roundToInt().coerceIn(0, 72).dp,
-            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.01f, 0.08f),
+            blurRadius = SettingsBlurPreferencePolicy.materialBlurDp(20, backgroundBlurAmount, renderQuality).dp,
+            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality) * if (backgroundBlurAmount <= 0) 0f else 1f)
+                .coerceIn(0.0f, 0.08f),
             fallbackTint = HazeTint(
                 colorScheme.surface.copy(alpha = 0.74f)
             )
@@ -1892,12 +1893,20 @@ private fun settingsColorScheme(
     ) else palette.copy(
         primaryContainer = palette.primaryContainer.copy(alpha = 0.82f)
     )
-    val adjusted = if (uiEngine == 1) expressive.copy(
-        surfaceContainer = if (dark) Color(0xFF202124) else Color(0xFFF2F2F4),
-        surfaceVariant = if (colorSpec == 1) expressive.surfaceVariant
-        else if (dark) Color(0xFF2B2C30) else Color(0xFFE5E5E9)
-    ) else expressive
+    val adjusted = when (uiEngine) {
+        SettingsThemeRendererPolicy.ENGINE_MIUI_X -> expressive.copy(
+            surfaceContainer = if (dark) Color(0xFF202124) else Color(0xFFF2F2F4),
+            surfaceVariant = if (colorSpec == 1) expressive.surfaceVariant
+            else if (dark) Color(0xFF2B2C30) else Color(0xFFE5E5E9)
+        )
+        else -> expressive
+    }
     return materialColorScheme(adjusted, dark)
+}
+
+private fun settingsUiEngineLabel(engine: Int): String = when (engine) {
+    SettingsThemeRendererPolicy.ENGINE_MIUI_X -> "MIUI X"
+    else -> "Material 3"
 }
 
 private fun tonalSpotSettingsPalette(dark: Boolean): M3Palette = blueFallbackPalette(dark)
@@ -2083,8 +2092,8 @@ private enum class ConfigCategory(val id: String, val title: String, val summary
     QUICK_GESTURES("quick_gestures", "快捷手势", "上滑、下滑、长按、手势阈值与下滑文字"),
     PANELS("panels", "面板功能", "剪贴板、表情面板及自动返回行为"),
     HAPTICS("haptics", "震动反馈", "按下与抬起的震动风格、时长和强度"),
-    KEYBOARD_APPEARANCE("keyboard_appearance", "键盘外观", "键盘背景、候选栏、按键色彩、边框、Logo 与字体"),
-    SETTINGS_UI("settings_ui", "设置界面", "Material 3/MIUI X、调色板、背景与统一界面效果"),
+    KEYBOARD_APPEARANCE("keyboard_appearance", "键盘外观", "背景与壁纸、候选栏、键帽色彩、底栏、Logo 与字体"),
+    SETTINGS_UI("settings_ui", "设置界面", "Material 3、MIUI X、调色板与统一界面效果"),
     MODULE_BEHAVIOR("module_behavior", "模块行为", "桌面图标、静默后台与调试内容");
 
     companion object {
@@ -3848,9 +3857,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             animationSpec = if (motionSpeed == 0) {
                 snap()
             } else {
-                spring(
-                    dampingRatio = 0.82f,
-                    stiffness = if (motionSpeed >= 2) 420f else 300f
+                tween(
+                    durationMillis = settingsMotionDuration(90, motionSpeed),
+                    easing = EaseOut
                 )
             },
             label = "settings-bottom-bar-selected-position"
@@ -4343,15 +4352,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         ) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-window").searchHighlight("appearance-window"),
-                                title = "窗口背景",
+                                title = "窗口与边缘",
                                 summary = "模糊、高光、键盘外轮廓",
                                 expanded = windowAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED, !windowAppearanceExpanded) { windowAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
                                         checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
-                                        title = "窗口背景",
+                                        title = "窗口与边缘",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, it) }
                                 }
@@ -4369,15 +4379,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-background").searchHighlight("appearance-background"),
-                                title = "键盘背景",
+                                title = "背景与壁纸",
                                 summary = "壁纸、纯色、渐变",
                                 expanded = backgroundAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED, !backgroundAppearanceExpanded) { backgroundAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
                                         checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
-                                        title = "键盘背景",
+                                        title = "背景与壁纸",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, it) }
                                 }
@@ -4461,11 +4472,114 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             }
                             ExpandableSettingsGroup(
+                                modifier = Modifier.searchCardAnchor("appearance-key-toolbar").searchHighlight("appearance-key-toolbar"),
+                                title = "键帽形状",
+                                summary = "键帽圆角、键帽不透明度",
+                                expanded = keyToolbarAppearanceExpanded,
+                                colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, !keyToolbarAppearanceExpanded) { keyToolbarAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
+                                        title = "键帽形状",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, it) }
+                                }
+                            ) {
+                            PairedSliderPrefRow(
+                                prefs,
+                                ActionConfig.KEY_UI_KEY_CORNER_RADIUS, "键帽圆角", "dp", 0, 60,
+                                ActionConfig.KEY_UI_KEY_BG_ALPHA, "键帽不透明度", "", 0, 255,
+                                appearanceResetToken, colors
+                            ) { saveAppearanceRuntimeSettings() }
+                            }
+                            ExpandableSettingsGroup(
+                                title = "键帽色彩与边框",
+                                summary = "浅深色背景、键帽边框与键帽填充",
+                                expanded = colorAppearanceExpanded,
+                                colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED, !colorAppearanceExpanded) { colorAppearanceExpanded = it } },
+                                modifier = Modifier.layoutId("appearance-color-border").searchCardAnchor("appearance-color-border").searchHighlight("appearance-color-border"),
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
+                                        title = "键帽色彩与边框",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, it) }
+                                }
+                            ) {
+                            M3Divider(colors)
+                            if (globalThemeTab == 0) {
+                                if (backgroundColorCount == 1) {
+                                    BackgroundColorPrefRow(
+                                        prefs = prefs,
+                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
+                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
+                                        title = "浅色键盘背景",
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) { saveAppearanceRuntimeSettings() }
+                                } else {
+                                    BackgroundColorPrefRow(
+                                        prefs = prefs,
+                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
+                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
+                                        title = "浅色键盘背景颜色 1",
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) { saveAppearanceRuntimeSettings() }
+                                }
+                                if (backgroundColorCount >= 2) {
+                                    M3Divider(colors)
+                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                }
+                                if (backgroundColorCount >= 3) {
+                                    M3Divider(colors)
+                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                            } else {
+                                if (backgroundColorCount == 1) {
+                                    BackgroundColorPrefRow(
+                                        prefs = prefs,
+                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
+                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
+                                        title = "深色键盘背景",
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) { saveAppearanceRuntimeSettings() }
+                                } else {
+                                    BackgroundColorPrefRow(
+                                        prefs = prefs,
+                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
+                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
+                                        title = "深色键盘背景颜色 1",
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) { saveAppearanceRuntimeSettings() }
+                                }
+                                if (backgroundColorCount >= 2) {
+                                    M3Divider(colors)
+                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                }
+                                if (backgroundColorCount >= 3) {
+                                    M3Divider(colors)
+                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                            }
+                        }
+                            ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-candidate").searchHighlight("appearance-candidate"),
                                 title = "候选栏",
-                                summary = "首选词/普通候选词文本、背景与拼音栏间距",
+                                summary = "首选词、普通候选词、拼音栏",
                                 expanded = candidateAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED, !candidateAppearanceExpanded) { candidateAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
@@ -4575,15 +4689,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-expanded-candidate").searchHighlight("appearance-expanded-candidate"),
-                                title = "候选展开界面",
-                                summary = "展开根背景、拼音栏、首笔画栏和删除键",
+                                title = "候选展开面板",
+                                summary = "展开根背景、拼音栏、首笔画和删除键",
                                 expanded = expandedCandidateAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED, !expandedCandidateAppearanceExpanded) { expandedCandidateAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
                                         checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
-                                        title = "候选展开界面",
+                                        title = "候选展开面板",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED, it) }
                                 }
@@ -4601,6 +4716,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "只改气泡背景；文本颜色始终交还宿主",
                                 expanded = popupAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED, !popupAppearanceExpanded) { popupAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
@@ -4643,15 +4759,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-toolbar-icon").searchHighlight("appearance-toolbar-icon"),
-                                title = "工具栏图标背景",
-                                summary = "候选工具区图标背景",
+                                title = "工具栏图标",
+                                summary = "候选工具区图标背景与透明度",
                                 expanded = toolbarIconAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED, !toolbarIconAppearanceExpanded) { toolbarIconAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
                                         checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
-                                        title = "工具栏图标背景",
+                                        title = "工具栏图标",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED, it) }
                                 }
@@ -4697,7 +4814,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-bottom-bar").searchHighlight("appearance-bottom-bar"),
-                                title = "底栏优化",
+                                title = "系统底栏",
                                 summary = when {
                                     miuiBottomEnabled -> "当前：MIUI / HyperOS"
                                     oppoBottomEnabled -> "当前：ColorOS / realme UI"
@@ -4705,11 +4822,12 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 },
                                 expanded = bottomBarAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED, !bottomBarAppearanceExpanded) { bottomBarAppearanceExpanded = it } },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
                                         checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] ?: true,
-                                        title = "底栏优化",
+                                        title = "系统底栏",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, it) }
                                 }
@@ -4751,110 +4869,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 }
                             }
                             ExpandableSettingsGroup(
-                                modifier = Modifier.searchCardAnchor("appearance-key-toolbar").searchHighlight("appearance-key-toolbar"),
-                                title = "按键与工具栏",
-                                summary = "键帽圆角、按键与工具栏不透明度",
-                                expanded = keyToolbarAppearanceExpanded,
-                                colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, !keyToolbarAppearanceExpanded) { keyToolbarAppearanceExpanded = it } },
-                                trailingContent = {
-                                    AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
-                                        title = "按键与工具栏",
-                                        colors = colors
-                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, it) }
-                                }
-                            ) {
-                            PairedSliderPrefRow(
-                                prefs,
-                                ActionConfig.KEY_UI_KEY_CORNER_RADIUS, "按键圆角", "dp", 0, 60,
-                                ActionConfig.KEY_UI_KEY_BG_ALPHA, "按键不透明度", "", 0, 255,
-                                appearanceResetToken, colors
-                            ) { saveAppearanceRuntimeSettings() }
-                            }
-                            ExpandableSettingsGroup(
-                                title = "键盘色彩与按键边框",
-                                summary = "键盘背景、候选词与按键边框；键帽填充由宿主皮肤唯一负责",
-                                expanded = colorAppearanceExpanded,
-                                colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED, !colorAppearanceExpanded) { colorAppearanceExpanded = it } },
-                                modifier = Modifier.layoutId("appearance-color-border").searchCardAnchor("appearance-color-border").searchHighlight("appearance-color-border"),
-                                trailingContent = {
-                                    AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
-                                        title = "键盘色彩与按键边框",
-                                        colors = colors
-                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, it) }
-                                }
-                            ) {
-                            M3Divider(colors)
-                            if (globalThemeTab == 0) {
-                                if (backgroundColorCount == 1) {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
-                                        title = "浅色键盘背景",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                } else {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
-                                        title = "浅色键盘背景颜色 1",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 2) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 3) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                            } else {
-                                if (backgroundColorCount == 1) {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
-                                        title = "深色键盘背景",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                } else {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
-                                        title = "深色键盘背景颜色 1",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 2) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 3) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                            }
-                        }
-                            ExpandableSettingsGroup(
                                 title = "Logo 与字体",
                                 summary = "无标、P 标、自定义 Logo 与字体",
                                 expanded = logoFontAppearanceExpanded,
                                 colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED] ?: true,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED, !logoFontAppearanceExpanded) { logoFontAppearanceExpanded = it } },
                                 modifier = Modifier.layoutId("appearance-logo-font").searchCardAnchor("appearance-logo-font").searchHighlight("appearance-logo-font"),
                                 trailingContent = {
@@ -5487,7 +5506,11 @@ private fun Modifier.settingsSceneMaterial(
     dynamicGlowAlpha: Float = 1f
 ): Modifier {
     val plan = LocalSettingsSurfacePlan.current
-    val renderer = when (scene) {
+    val uiEngine = LocalSettingsUiEngine.current
+    val uiRenderer = SettingsThemeRendererPolicy.rendererFor(uiEngine)
+    val material3Ui = uiRenderer == SettingsThemeRendererPolicy.Renderer.Material3
+    val miuixUi = uiRenderer == SettingsThemeRendererPolicy.Renderer.MiuiX
+    val requestedRenderer = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PageBackground -> plan.effectiveRenderer
         SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
         SettingsSurfaceMaterialPolicy.Scene.ExpandableCard,
@@ -5499,6 +5522,7 @@ private fun Modifier.settingsSceneMaterial(
         SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface,
         SettingsSurfaceMaterialPolicy.Scene.OperationFeedback -> plan.secondaryRenderer
     }
+    val renderer = requestedRenderer
     val variant = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PageBackground -> SettingsSurfaceMaterialPolicy.Variant.PageBackground
         SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
@@ -5511,12 +5535,14 @@ private fun Modifier.settingsSceneMaterial(
     }
     val tokens = SettingsSurfaceMaterialPolicy.tokens(
         variant,
-        LocalSettingsUiEngine.current,
+        uiEngine,
         renderer,
-        materialBlurPercent = LocalSettingsCardBlurPercent.current
+        materialBlurPercent = LocalSettingsCardBlurPercent.current,
+        renderQuality = LocalSettingsRenderQuality.current
     )
     val phase = LocalSettingsCardDynamicGlowPhase.current
-    val activeGlow = LocalSettingsDynamicGlowActive.current && renderer == SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow
+    val activeGlow = LocalSettingsDynamicGlowActive.current &&
+        renderer == SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow
     val glowModel = SettingsSurfaceMaterialPolicy.dynamicGlowMotion(
         phaseRadians = phase,
         quality = LocalSettingsRenderQuality.current,
@@ -5526,6 +5552,8 @@ private fun Modifier.settingsSceneMaterial(
     )
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val outlineColor = MaterialTheme.colorScheme.outline
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val surfaceTintColor = MaterialTheme.colorScheme.surfaceTint
     val sharedBackdrop = LocalSettingsBackdrop.current
     val fallback = when (renderer) {
         SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> containerColor.copy(alpha = modifierFallbackAlpha)
@@ -5586,6 +5614,28 @@ private fun Modifier.settingsSceneMaterial(
                 SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass -> Color.White.copy(alpha = if (isLight) 0.16f else 0.09f)
                 SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> outlineColor.copy(alpha = tokens.borderAlpha)
             }
+            val material3Tonal = if (material3Ui && renderer == SettingsSurfaceMaterialPolicy.Renderer.FollowSolid &&
+                variant != SettingsSurfaceMaterialPolicy.Variant.PageBackground
+            ) {
+                Brush.verticalGradient(
+                    listOf(
+                        surfaceTintColor.copy(alpha = if (isLight) 0.070f else 0.105f),
+                        primaryColor.copy(alpha = if (isLight) 0.035f else 0.060f),
+                        Color.Transparent
+                    )
+                )
+            } else null
+            val miuixTonal = if (miuixUi && renderer == SettingsSurfaceMaterialPolicy.Renderer.FollowSolid &&
+                variant != SettingsSurfaceMaterialPolicy.Variant.PageBackground
+            ) {
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isLight) 0.18f else 0.055f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = if (isLight) 0.020f else 0.10f)
+                    )
+                )
+            } else null
             val glow = if (activeGlow) Brush.radialGradient(
                 listOf(
                     Color.White.copy(alpha = glowModel.ambientAlpha * 0.64f * dynamicGlowAlpha),
@@ -5617,6 +5667,8 @@ private fun Modifier.settingsSceneMaterial(
             } else null
             onDrawBehind {
                 drawRoundRect(highlight, cornerRadius = CornerRadius(radius, radius))
+                material3Tonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
+                miuixTonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
                 liquidCaustic?.let {
                     drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus)
                 }
@@ -5638,7 +5690,8 @@ private fun Modifier.settingsSecondarySurfaceMaterial(
         SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay,
         LocalSettingsUiEngine.current,
         renderer,
-        materialBlurPercent = LocalSettingsCardBlurPercent.current
+        materialBlurPercent = LocalSettingsCardBlurPercent.current,
+        renderQuality = LocalSettingsRenderQuality.current
     )
     val stableCorner = tokens.cornerRadiusDp
     // Secondary popups/menus share the scene renderer: frosted/liquid use a light shared-backdrop
@@ -7214,6 +7267,7 @@ private fun TopbarActionCluster(
     modifier: Modifier = Modifier
 ) {
     val miuix = LocalSettingsUiEngine.current == 1
+    val renderQuality = LocalSettingsRenderQuality.current
     val glassChrome = LocalSettingsBackgroundEnabled.current &&
         LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
     val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
@@ -7235,8 +7289,8 @@ private fun TopbarActionCluster(
                         style = HazeStyle(
                             backgroundColor = colors.surface,
                             tint = HazeTint(colors.surface.copy(alpha = if (miuix) 0.28f else 0.42f)),
-                            blurRadius = if (miuix) 18.dp else 24.dp,
-                            noiseFactor = 0.04f,
+                            blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(if (miuix) 18 else 24, renderQuality).dp,
+                            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
                             fallbackTint = HazeTint(colors.surface.copy(alpha = if (miuix) 0.88f else 0.94f))
                         )
                     )
@@ -7508,6 +7562,7 @@ private fun ModuleMenuAnchor(
     embedded: Boolean = false
 ) {
     val buttonShape = SettingsSceneShapeTokens.Capsule
+    val renderQuality = LocalSettingsRenderQuality.current
     val useStandaloneGlass = !embedded && LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
     Box(
         modifier = Modifier
@@ -7522,8 +7577,8 @@ private fun ModuleMenuAnchor(
                             style = HazeStyle(
                                 backgroundColor = colors.surface,
                                 tint = HazeTint(colors.surface.copy(alpha = 0.34f)),
-                                blurRadius = 22.dp,
-                                noiseFactor = 0.04f,
+                                blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(22, renderQuality).dp,
+                                noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
                                 fallbackTint = HazeTint(colors.surface.copy(alpha = 0.86f))
                             )
                         )
@@ -7759,7 +7814,8 @@ private fun InlineSegmentedTabs(
         SettingsSurfaceMaterialPolicy.Variant.ControlSelection,
         LocalSettingsUiEngine.current,
         LocalSettingsEffectiveSurfaceRenderer.current,
-        heightDp = token.segmentedHeightDp
+        heightDp = token.segmentedHeightDp,
+        renderQuality = LocalSettingsRenderQuality.current
     )
     val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Row(
@@ -7911,12 +7967,12 @@ private fun FloatingSettingsBottomBar(
     // Keep both selected and unselected bottom-tab content intentionally light; selection is only a small contrast lift.
     val selectedIconColor = colors.primary.copy(alpha = if (isLightTheme) 0.78f else 0.86f)
     val contentColor = colors.onSurfaceVariant.copy(alpha = if (isLightTheme) 0.62f else 0.70f)
-    val shape = SettingsSceneShapeTokens.Capsule
-    val blurRadius = when (effectiveQuality) {
-        0 -> 10.dp
-        1 -> 20.dp
-        else -> 30.dp
+    val shape: Shape = if (miuix) {
+        RoundedRectangle(bottomBarGeometry.outerCornerDp.dp, RoundedCornerStyle.Continuous)
+    } else {
+        SettingsSceneShapeTokens.Capsule
     }
+    val blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(22, effectiveQuality).dp
     val useGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS
 
     BoxWithConstraints(
@@ -7953,7 +8009,11 @@ private fun FloatingSettingsBottomBar(
             selectedPosition = displayedPosition,
             isLtr = isLtr
         )
-        val indicatorShape: Shape = SettingsSceneShapeTokens.Capsule
+        val indicatorShape: Shape = if (miuix) {
+            RoundedRectangle(bottomBarGeometry.capsuleCornerDp.dp, RoundedCornerStyle.Continuous)
+        } else {
+            SettingsSceneShapeTokens.Capsule
+        }
         val visualSelectedIndex = displayedPosition.roundToInt().coerceIn(0, labels.lastIndex)
         val indicatorBase = Modifier
             .padding(vertical = verticalPadding)
@@ -8071,7 +8131,10 @@ private fun FloatingSettingsBottomBar(
 
 private fun bottomBarEffectLabel(effect: Int, uiEngine: Int): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
     SETTINGS_BOTTOM_BAR_FROSTED_GLASS -> "毛玻璃"
-    else -> if (uiEngine == SettingsThemeRendererPolicy.ENGINE_MIUI_X) "跟随 UI / 实色（MIUI X tonal）" else "跟随 UI / 实色（Material 3 tonal）"
+    else -> when (uiEngine.coerceIn(0, 1)) {
+        SettingsThemeRendererPolicy.ENGINE_MIUI_X -> "跟随 UI / 实色（MIUI X tonal）"
+        else -> "跟随 UI / 实色（Material 3 tonal）"
+    }
 }
 
 @Composable
@@ -10480,6 +10543,7 @@ private fun ExpandableSettingsGroup(
     colors: M3Palette,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    contentEnabled: Boolean = true,
     trailingContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -10498,7 +10562,6 @@ private fun ExpandableSettingsGroup(
                 headlineContent = {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .clickable(role = Role.Button, onClick = onToggle)
                             .padding(vertical = 2.dp)
                     ) {
@@ -10520,8 +10583,13 @@ private fun ExpandableSettingsGroup(
                         trailingContent?.invoke()
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clickable(role = Role.Button, onClick = onToggle)
+                                .size(48.dp)
+                                .clickable(
+                                    interactionSource = null,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = onToggle
+                                )
                                 .semantics {
                                     contentDescription = if (expanded) "收起$title" else "展开$title"
                                 },
@@ -10532,7 +10600,7 @@ private fun ExpandableSettingsGroup(
                                 contentDescription = null,
                                 colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(36.dp)
                                     .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
                             )
                         }
@@ -10551,10 +10619,25 @@ private fun ExpandableSettingsGroup(
             CompositionLocalProvider(
                 LocalSettingsSurfaceDepth provides LocalSettingsSurfaceDepth.current + 1
             ) {
-                Column(
-                    modifier = Modifier.padding(bottom = 4.dp),
-                    content = content
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .alpha(if (contentEnabled) 1f else 0.46f),
+                        content = content
+                    )
+                    if (!contentEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                        )
+                    }
+                }
             }
         }
     }
@@ -10614,16 +10697,17 @@ private fun rememberSettingsCardHazeStyle(
     val renderQuality = LocalSettingsRenderQuality.current
     return remember(colors, cardBlurPercent, renderQuality, token) {
         val strength = SettingsBlurPreferencePolicy.sanitizePercent(cardBlurPercent) / 50f
+        val qualityScale = settingsRenderQualityScale(renderQuality)
         HazeStyle(
             backgroundColor = if (miuix) Color.Transparent else colors.surface,
             tint = HazeTint(colors.surface.copy(alpha = settingsCardGlassTintAlpha(token, strength))),
-            blurRadius = SettingsBlurPreferencePolicy.cardBlurDp(
+            blurRadius = SettingsBlurPreferencePolicy.materialBlurDp(
                 token.glassBlurDp,
                 cardBlurPercent,
-                settingsRenderQualityScale(renderQuality)
+                renderQuality
             ).dp,
-            noiseFactor = ((if (miuix) 0.025f else 0.05f) *
-                settingsRenderQualityScale(renderQuality)).coerceIn(0.01f, 0.08f),
+            noiseFactor = ((if (miuix) 0.022f else 0.045f) * qualityScale *
+                if (cardBlurPercent <= 0) 0f else 1f).coerceIn(0.0f, 0.08f),
             fallbackTint = HazeTint(colors.surface.copy(alpha = settingsCardGlassFallbackAlpha(token, strength)))
         )
     }
@@ -10668,7 +10752,8 @@ private fun ToolboxItemSurface(
         if (effectiveSoft) SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay else SettingsSurfaceMaterialPolicy.Variant.PrimarySurface,
         LocalSettingsUiEngine.current,
         renderer,
-        materialBlurPercent = LocalSettingsCardBlurPercent.current
+        materialBlurPercent = LocalSettingsCardBlurPercent.current,
+        renderQuality = LocalSettingsRenderQuality.current
     )
     val hazeState = LocalSettingsHazeState.current
     val glassPrimary = materialTokens.allowBlur
@@ -10721,7 +10806,10 @@ private fun ToolboxItemSurface(
                 1.dp,
                 Color.White.copy(alpha = if (effectiveSoft) 0.08f else 0.13f)
             )
-            miuix -> null
+            miuix -> BorderStroke(
+                0.8.dp,
+                colors.onSurface.copy(alpha = if (effectiveSoft) 0.08f else 0.12f)
+            )
             else -> BorderStroke(1.dp, colors.outline.copy(alpha = if (effectiveSoft) 0.08f else 0.12f))
         },
         content = content
@@ -12694,7 +12782,7 @@ private fun ColorSystemPreferenceCard(
                 M3Text("主题与色彩系统", colors.onSurface, 16, FontWeight.Medium)
                 Spacer(Modifier.height(3.dp))
                 M3Text(
-                    "${if (uiEngine == 0) "Material 3" else "MIUI X"} · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
+                    "${settingsUiEngineLabel(uiEngine)} · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
                     colors.onSurfaceVariant,
                     13,
                     maxLines = 3

@@ -56,6 +56,12 @@ object WeTypeSettings {
     private const val KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT = "candidate_background_color_light"
     private const val KEY_CANDIDATE_BACKGROUND_COLOR_DARK = "candidate_background_color_dark"
     private const val KEY_CANDIDATE_BACKGROUND_CORNER = "candidate_background_corner"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_ALPHA_LIGHT = "ui_candidate_bg_alpha_light"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_ALPHA_DARK = "ui_candidate_bg_alpha_dark"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT = "ui_candidate_bg_color_light"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK = "ui_candidate_bg_color_dark"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_CORNER = "ui_candidate_bg_corner"
+    private const val KEY_UI_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP = "ui_candidate_bg_left_margin"
     private const val KEY_CANDIDATE_TEXT_COLOR_LIGHT = "candidate_color_light"
     private const val KEY_CANDIDATE_TEXT_COLOR_DARK = "candidate_color_dark"
     private const val KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT = "normal_candidate_color_light"
@@ -70,10 +76,22 @@ object WeTypeSettings {
         "normal_candidate_background_color_light"
     private const val KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK =
         "normal_candidate_background_color_dark"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT =
+        "ui_normal_candidate_bg_alpha_light"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK =
+        "ui_normal_candidate_bg_alpha_dark"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT =
+        "ui_normal_candidate_bg_color_light"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK =
+        "ui_normal_candidate_bg_color_dark"
     private const val KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER =
         "normal_candidate_background_corner"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_CORNER =
+        "ui_normal_candidate_bg_corner"
     private const val KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
         "normal_candidate_background_left_margin_dp"
+    private const val KEY_UI_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
+        "ui_normal_candidate_bg_left_margin"
     private const val KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP = "candidate_pinyin_left_margin_dp"
     private const val KEY_CANDIDATE_PINYIN_TOP_PADDING_DP = "candidate_pinyin_top_padding_dp"
     private const val KEY_CANDIDATE_PINYIN_BOTTOM_PADDING_DP = "candidate_pinyin_bottom_padding_dp"
@@ -246,6 +264,8 @@ object WeTypeSettings {
     @Volatile
     private var cachedXposedSnapshot: Snapshot? = null
     @Volatile
+    private var xposedSnapshotRevision: Long = 0L
+    @Volatile
     private var xposedPrefsPackageName: String = MODULE_PACKAGE_NAME
     @Volatile
     private var hostOriginalDefaults: Snapshot? = null
@@ -254,6 +274,7 @@ object WeTypeSettings {
 
     private val xposedPrefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         cachedXposedSnapshot = null
+        xposedSnapshotRevision++
     }
 
     data class ExpandedCandidateSurface(
@@ -414,13 +435,17 @@ object WeTypeSettings {
 
     fun reloadXposedPreferences() {
         cachedXposedSnapshot = null
+        xposedSnapshotRevision++
         synchronized(xposedPrefsLock) {
             runCatching {
                 remotePrefs?.unregisterOnSharedPreferenceChangeListener(xposedPrefChangeListener)
             }
             remotePrefs = null
         }
-        ModernActionSettings.syncAppearanceRuntimeEnabled(readSnapshotXposed().appearanceEnabled)
+        val remotePrefsUnavailable = synchronized(xposedPrefsLock) { getRemotePrefsLocked() == null }
+        val snapshot = readSnapshotXposed()
+        ModernActionSettings.syncAppearanceRuntimeEnabled(snapshot.appearanceEnabled)
+        if (remotePrefsUnavailable) return
     }
 
     fun configureStorage(hostPackageName: String) {
@@ -431,7 +456,10 @@ object WeTypeSettings {
             remotePrefs = null
         }
         cachedXposedSnapshot = null
+        xposedSnapshotRevision++
     }
+
+    fun xposedSnapshotRevision(): Long = xposedSnapshotRevision
 
     fun readHostRuntimeDefaults(context: Context): Snapshot? {
         val appContext = context.applicationContext ?: context
@@ -1193,6 +1221,8 @@ object WeTypeSettings {
     ): Snapshot {
         fun color(key: String, fallback: Int): Int =
             DynamicColorExpression.resolvePreference(resources, prefs, key, fallback)
+        fun color(key: String, uiKey: String, fallback: Int): Int =
+            color(uiKey, color(key, fallback))
         return copy(
             lightColor = color(KEY_LIGHT_COLOR, lightColor),
             darkColor = color(KEY_DARK_COLOR, darkColor),
@@ -1200,14 +1230,24 @@ object WeTypeSettings {
             lightColor3 = color(KEY_LIGHT_COLOR_3, lightColor3),
             darkColor2 = color(KEY_DARK_COLOR_2, darkColor2),
             darkColor3 = color(KEY_DARK_COLOR_3, darkColor3),
-            candidateBackgroundColorLight = color(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT, candidateBackgroundColorLight),
-            candidateBackgroundColorDark = color(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, candidateBackgroundColorDark),
+            candidateBackgroundColorLight = color(
+                KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                candidateBackgroundColorLight
+            ),
+            candidateBackgroundColorDark = color(
+                KEY_CANDIDATE_BACKGROUND_COLOR_DARK,
+                KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK,
+                candidateBackgroundColorDark
+            ),
             normalCandidateBackgroundColorLight = color(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
                 normalCandidateBackgroundColorLight
             ),
             normalCandidateBackgroundColorDark = color(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
                 normalCandidateBackgroundColorDark
             ),
             candidateTextColorLight = color(KEY_CANDIDATE_TEXT_COLOR_LIGHT, candidateTextColorLight),
@@ -1342,10 +1382,45 @@ object WeTypeSettings {
                 primary.backgroundWallpaperEmojiName,
                 fallback.backgroundWallpaperEmojiName
             ),
+            candidateBackgroundAlphaLight = mergedInt(
+                KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                primary.candidateBackgroundAlphaLight,
+                fallback.candidateBackgroundAlphaLight
+            ),
+            candidateBackgroundAlphaDark = mergedInt(
+                KEY_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                primary.candidateBackgroundAlphaDark,
+                fallback.candidateBackgroundAlphaDark
+            ),
+            candidateBackgroundColorLight = mergedInt(
+                KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                primary.candidateBackgroundColorLight,
+                fallback.candidateBackgroundColorLight
+            ),
+            candidateBackgroundColorDark = mergedInt(
+                KEY_CANDIDATE_BACKGROUND_COLOR_DARK,
+                primary.candidateBackgroundColorDark,
+                fallback.candidateBackgroundColorDark
+            ),
             candidateBackgroundCorner = mergedFloat(
                 KEY_CANDIDATE_BACKGROUND_CORNER,
                 primary.candidateBackgroundCorner,
                 fallback.candidateBackgroundCorner
+            ),
+            candidateBackgroundLeftMarginDp = mergedInt(
+                KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                primary.candidateBackgroundLeftMarginDp,
+                fallback.candidateBackgroundLeftMarginDp
+            ),
+            candidateTextColorLight = mergedInt(
+                KEY_CANDIDATE_TEXT_COLOR_LIGHT,
+                primary.candidateTextColorLight,
+                fallback.candidateTextColorLight
+            ),
+            candidateTextColorDark = mergedInt(
+                KEY_CANDIDATE_TEXT_COLOR_DARK,
+                primary.candidateTextColorDark,
+                fallback.candidateTextColorDark
             ),
             normalCandidateTextColorLight = mergedInt(
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
@@ -1688,6 +1763,20 @@ object WeTypeSettings {
     }
 
     private fun SharedPreferences.toSnapshot(): Snapshot {
+        fun intSetting(key: String, uiKey: String, fallback: Int): Int {
+            if (contains(uiKey)) {
+                return runCatching { getInt(uiKey, fallback) }.getOrDefault(fallback)
+            }
+            return runCatching { getInt(key, fallback) }.getOrDefault(fallback)
+        }
+        fun floatSetting(key: String, uiKey: String, fallback: Float): Float {
+            if (contains(uiKey)) {
+                return runCatching { getInt(uiKey, fallback.toInt()).toFloat() }
+                    .getOrElse { runCatching { getFloat(uiKey, fallback) }.getOrDefault(fallback) }
+            }
+            return runCatching { getFloat(key, fallback) }
+                .getOrElse { runCatching { getInt(key, fallback.toInt()).toFloat() }.getOrDefault(fallback) }
+        }
         val shouldMigrateLegacyKeyOpacity = contains(KEY_KEY_OPACITY) &&
             !getBoolean(KEY_KEY_OPACITY_MIGRATED, false)
         val legacyKeyOpacity = if (shouldMigrateLegacyKeyOpacity) {
@@ -1742,37 +1831,61 @@ object WeTypeSettings {
                 KEY_CANDIDATE_BACKGROUND_ALPHA,
                 DEFAULT_CANDIDATE_BACKGROUND_ALPHA
             ),
-            candidateBackgroundAlphaLight = getInt(
+            candidateBackgroundAlphaLight = intSetting(
                 KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                KEY_UI_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
                 getInt(KEY_CANDIDATE_BACKGROUND_ALPHA, DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT)
             ).coerceIn(0, 255),
-            candidateBackgroundAlphaDark = getInt(
+            candidateBackgroundAlphaDark = intSetting(
                 KEY_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                KEY_UI_CANDIDATE_BACKGROUND_ALPHA_DARK,
                 getInt(KEY_CANDIDATE_BACKGROUND_ALPHA, DEFAULT_CANDIDATE_BACKGROUND_ALPHA_DARK)
             ).coerceIn(0, 255),
-            candidateBackgroundColorLight = getInt(
+            candidateBackgroundColorLight = intSetting(
                 KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT,
                 DEFAULT_CANDIDATE_BACKGROUND_COLOR_LIGHT
             ),
-            candidateBackgroundColorDark = getInt(
+            candidateBackgroundColorDark = intSetting(
                 KEY_CANDIDATE_BACKGROUND_COLOR_DARK,
+                KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK,
                 DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK
             ),
-            normalCandidateBackgroundAlphaLight = getInt(
+            normalCandidateBackgroundAlphaLight = intSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
-                getInt(KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT)
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                intSetting(
+                    KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                    KEY_UI_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT
+                )
             ).coerceIn(0, 255),
-            normalCandidateBackgroundAlphaDark = getInt(
+            normalCandidateBackgroundAlphaDark = intSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
-                getInt(KEY_CANDIDATE_BACKGROUND_ALPHA_DARK, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK)
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                intSetting(
+                    KEY_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                    KEY_UI_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK
+                )
             ).coerceIn(0, 255),
-            normalCandidateBackgroundColorLight = getInt(
+            normalCandidateBackgroundColorLight = intSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
-                getInt(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT)
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                intSetting(
+                    KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                    KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT
+                )
             ),
-            normalCandidateBackgroundColorDark = getInt(
+            normalCandidateBackgroundColorDark = intSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
-                getInt(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK)
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                intSetting(
+                    KEY_CANDIDATE_BACKGROUND_COLOR_DARK,
+                    KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK
+                )
             ),
             candidateTextColorLight = getInt(
                 KEY_CANDIDATE_TEXT_COLOR_LIGHT,
@@ -1790,22 +1903,31 @@ object WeTypeSettings {
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
                 getInt(KEY_CANDIDATE_TEXT_COLOR_DARK, DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK)
             ),
-            candidateBackgroundCorner = getFloat(
+            candidateBackgroundCorner = floatSetting(
                 KEY_CANDIDATE_BACKGROUND_CORNER,
+                KEY_UI_CANDIDATE_BACKGROUND_CORNER,
                 DEFAULT_CANDIDATE_BACKGROUND_CORNER
             ).coerceIn(0f, MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()),
-            candidateBackgroundLeftMarginDp = getInt(
+            candidateBackgroundLeftMarginDp = intSetting(
                 KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                KEY_UI_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
                 DEFAULT_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
             ).coerceIn(0, 64),
-            normalCandidateBackgroundCorner = getFloat(
+            normalCandidateBackgroundCorner = floatSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER,
-                getFloat(KEY_CANDIDATE_BACKGROUND_CORNER, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER)
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+                floatSetting(
+                    KEY_CANDIDATE_BACKGROUND_CORNER,
+                    KEY_UI_CANDIDATE_BACKGROUND_CORNER,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER
+                )
             ).coerceIn(0f, MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()),
-            normalCandidateBackgroundLeftMarginDp = getInt(
+            normalCandidateBackgroundLeftMarginDp = intSetting(
                 KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
-                getInt(
+                KEY_UI_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                intSetting(
                     KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                    KEY_UI_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
                     DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
                 )
             ).coerceIn(0, 64),
@@ -2060,64 +2182,17 @@ object WeTypeSettings {
                 LEGACY_DEFAULT_DARK_COLOR,
                 SYNC_DEFAULT_DARK_COLOR
             ),
-            candidateBackgroundAlpha = replaceIfDefault(
-                snapshot.candidateBackgroundAlpha,
-                host.candidateBackgroundAlpha,
-                DEFAULT_CANDIDATE_BACKGROUND_ALPHA,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
-            ),
-            candidateBackgroundAlphaLight = replaceIfDefault(
-                snapshot.candidateBackgroundAlphaLight,
-                host.candidateBackgroundAlphaLight,
-                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
-            ),
-            candidateBackgroundAlphaDark = replaceIfDefault(
-                snapshot.candidateBackgroundAlphaDark,
-                host.candidateBackgroundAlphaDark,
-                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_DARK,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
-            ),
-            candidateBackgroundColorLight = replaceIfDefault(
-                snapshot.candidateBackgroundColorLight,
-                host.candidateBackgroundColorLight,
-                DEFAULT_CANDIDATE_BACKGROUND_COLOR_LIGHT,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
-            ),
-            candidateBackgroundColorDark = replaceIfDefault(
-                snapshot.candidateBackgroundColorDark,
-                host.candidateBackgroundColorDark,
-                DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
-            ),
-            normalCandidateBackgroundAlphaLight = replaceIfDefault(
-                snapshot.normalCandidateBackgroundAlphaLight,
-                host.normalCandidateBackgroundAlphaLight,
-                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
-                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
-            ),
-            normalCandidateBackgroundAlphaDark = replaceIfDefault(
-                snapshot.normalCandidateBackgroundAlphaDark,
-                host.normalCandidateBackgroundAlphaDark,
-                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
-                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_DARK,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
-            ),
-            normalCandidateBackgroundColorLight = replaceIfDefault(
-                snapshot.normalCandidateBackgroundColorLight,
-                host.normalCandidateBackgroundColorLight,
-                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
-                DEFAULT_CANDIDATE_BACKGROUND_COLOR_LIGHT,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
-            ),
-            normalCandidateBackgroundColorDark = replaceIfDefault(
-                snapshot.normalCandidateBackgroundColorDark,
-                host.normalCandidateBackgroundColorDark,
-                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
-                DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK,
-                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
-            ),
+            candidateBackgroundAlpha = snapshot.candidateBackgroundAlpha,
+            candidateBackgroundAlphaLight = snapshot.candidateBackgroundAlphaLight,
+            candidateBackgroundAlphaDark = snapshot.candidateBackgroundAlphaDark,
+            candidateBackgroundColorLight = snapshot.candidateBackgroundColorLight,
+            candidateBackgroundColorDark = snapshot.candidateBackgroundColorDark,
+            candidateBackgroundCorner = snapshot.candidateBackgroundCorner,
+            normalCandidateBackgroundAlphaLight = snapshot.normalCandidateBackgroundAlphaLight,
+            normalCandidateBackgroundAlphaDark = snapshot.normalCandidateBackgroundAlphaDark,
+            normalCandidateBackgroundColorLight = snapshot.normalCandidateBackgroundColorLight,
+            normalCandidateBackgroundColorDark = snapshot.normalCandidateBackgroundColorDark,
+            normalCandidateBackgroundCorner = snapshot.normalCandidateBackgroundCorner,
             candidateTextColorLight = snapshot.candidateTextColorLight,
             candidateTextColorDark = snapshot.candidateTextColorDark,
             normalCandidateTextColorLight = snapshot.normalCandidateTextColorLight,
@@ -2314,6 +2389,12 @@ object WeTypeSettings {
             contains(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT) ||
             contains(KEY_CANDIDATE_BACKGROUND_COLOR_DARK) ||
             contains(KEY_CANDIDATE_BACKGROUND_CORNER) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_ALPHA_LIGHT) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_ALPHA_DARK) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_COLOR_LIGHT) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_COLOR_DARK) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_CORNER) ||
+            contains(KEY_UI_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP) ||
             contains(KEY_CANDIDATE_TEXT_COLOR_LIGHT) ||
             contains(KEY_CANDIDATE_TEXT_COLOR_DARK) ||
             contains(KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT) ||
@@ -2325,6 +2406,12 @@ object WeTypeSettings {
             contains(KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK) ||
             contains(KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER) ||
             contains(KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_CORNER) ||
+            contains(KEY_UI_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP) ||
             contains(KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP) ||
             contains(KEY_CANDIDATE_PINYIN_TOP_PADDING_DP) ||
             contains(KEY_CANDIDATE_PINYIN_BOTTOM_PADDING_DP) ||

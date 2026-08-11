@@ -21,7 +21,16 @@ object CandidateAppearanceScopePolicy {
         "arrow",
         "fold",
         "unfold",
-        "collapse"
+        "collapse",
+        "top_row",
+        "toprow",
+        "symbol_bar",
+        "number_bar",
+        "digit",
+        "keyboard",
+        "key_container",
+        "s4_symbol_key_container",
+        "symbol_key"
     )
 
     fun acceptsCandidateItemContainer(
@@ -30,8 +39,23 @@ object CandidateAppearanceScopePolicy {
         isTextView: Boolean
     ): Boolean {
         if (!idMatches || isTextView) return false
-        val entry = resourceEntryName ?: return true
+        val entry = resourceEntryName ?: return false
         return entry == CANDIDATE_ITEM_CONTAINER
+    }
+
+    fun acceptsCandidateItemContainerByStructure(
+        idMatches: Boolean,
+        resourceEntryName: String?,
+        isTextView: Boolean,
+        isSelfDrawCandidateView: Boolean,
+        verifiedCandidateTree: Boolean
+    ): Boolean {
+        if (acceptsCandidateItemContainer(idMatches, resourceEntryName, isTextView)) return true
+        return idMatches &&
+            resourceEntryName == null &&
+            !isTextView &&
+            isSelfDrawCandidateView &&
+            verifiedCandidateTree
     }
 
     fun acceptsCandidateItemText(
@@ -40,7 +64,7 @@ object CandidateAppearanceScopePolicy {
         isTextView: Boolean
     ): Boolean {
         if (!idMatches || !isTextView) return false
-        val entry = resourceEntryName ?: return true
+        val entry = resourceEntryName ?: return false
         return entry == CANDIDATE_ITEM_TEXT
     }
 
@@ -65,6 +89,32 @@ object CandidateAppearanceScopePolicy {
             depth++
         }
         return false
+    }
+
+    fun acceptsBoundCandidateItemTree(
+        classNamesFromSelfToRoot: Sequence<String>,
+        resourceEntryNamesFromSelfToRoot: Sequence<String?>,
+        candidateViewClass: String,
+        candidateScrollViewClass: String,
+        candidateSelfViewPackage: String,
+        maxDepth: Int = 14
+    ): Boolean {
+        val classes = classNamesFromSelfToRoot.iterator()
+        val entries = resourceEntryNamesFromSelfToRoot.iterator()
+        var depth = 0
+        var sawSelfDrawCandidate = false
+        var sawScrollView = false
+        var sawCandidateView = false
+        while (classes.hasNext() && entries.hasNext() && depth < maxDepth) {
+            val className = classes.next()
+            val entryName = entries.next()
+            if (rejectsViewHint(className, entryName)) return false
+            if (className.startsWith(candidateSelfViewPackage)) sawSelfDrawCandidate = true
+            if (className == candidateScrollViewClass) sawScrollView = true
+            if (className == candidateViewClass) sawCandidateView = true
+            depth++
+        }
+        return sawSelfDrawCandidate && sawScrollView && sawCandidateView
     }
 
     fun acceptsBackgroundColorResolverName(name: String): Boolean {

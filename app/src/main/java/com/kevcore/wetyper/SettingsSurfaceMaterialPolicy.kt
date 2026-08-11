@@ -328,7 +328,8 @@ internal object SettingsSurfaceMaterialPolicy {
         engine: Int,
         renderer: Renderer,
         heightDp: Int = 0,
-        materialBlurPercent: Int = SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT
+        materialBlurPercent: Int = SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT,
+        renderQuality: Int = 1
     ): Tokens {
         val theme = SettingsThemeRendererPolicy.tokensFor(engine)
         val radiusByHeight = if (heightDp > 0) (heightDp / 2).coerceAtLeast(1) else Int.MAX_VALUE
@@ -346,6 +347,15 @@ internal object SettingsSurfaceMaterialPolicy {
             Variant.ControlSelection -> SurfaceLayer.Control
             Variant.OperationFeedback -> SurfaceLayer.Feedback
         }
+        val blurRadiusDp = SettingsBlurPreferencePolicy.materialBlurDp(when (variant) {
+            Variant.PageBackground -> theme.glassBlurDp
+            Variant.PrimarySurface -> theme.glassBlurDp
+            // Primary cards, expanded content, and secondary/dialog surfaces deliberately
+            // consume one material-strength token. Geometry may differ; material may not.
+            Variant.SecondaryOverlay -> theme.glassBlurDp
+            Variant.ControlSelection -> (theme.glassBlurDp * 0.35f).toInt().coerceAtLeast(1)
+            Variant.OperationFeedback -> (theme.glassBlurDp * 0.45f).toInt().coerceAtLeast(1)
+        }, materialBlurPercent, renderQuality)
         return Tokens(
             variant = variant,
             layer = layer,
@@ -370,16 +380,8 @@ internal object SettingsSurfaceMaterialPolicy {
                 Renderer.LiquidGlass -> if (variant == Variant.SecondaryOverlay) 0.86f else theme.glassFallbackAlpha
                 Renderer.DynamicGlow -> 1.00f
             }.coerceIn(0f, 1f),
-            blurRadiusDp = SettingsBlurPreferencePolicy.cardBlurDp(when (variant) {
-                Variant.PageBackground -> theme.glassBlurDp
-                Variant.PrimarySurface -> theme.glassBlurDp
-                // Primary cards, expanded content, and secondary/dialog surfaces deliberately
-                // consume one material-strength token. Geometry may differ; material may not.
-                Variant.SecondaryOverlay -> theme.glassBlurDp
-                Variant.ControlSelection -> (theme.glassBlurDp * 0.35f).toInt().coerceAtLeast(1)
-                Variant.OperationFeedback -> (theme.glassBlurDp * 0.45f).toInt().coerceAtLeast(1)
-            }, materialBlurPercent),
-            allowBlur = renderer == Renderer.FrostedGlass,
+            blurRadiusDp = blurRadiusDp,
+            allowBlur = renderer == Renderer.FrostedGlass && blurRadiusDp > 0,
             allowLens = false
         )
     }

@@ -89,6 +89,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+import kotlin.math.abs
 
 private const val TAG = "miuiime"
 private const val WETYPE_PACKAGE = "com.tencent.wetype"
@@ -247,12 +248,12 @@ class MainHook {
         lastHomeModuleScrollDiagnosticUptimeMs = 0L
     }
 
-    fun handleModernPackage(
+    internal fun handleModernPackage(
         packageName: String,
         processName: String,
         appInfo: ApplicationInfo?,
         classLoader: ClassLoader
-    ) {
+    ): RuntimeTargetClassifier.Target {
         HookEnvironment.init(classLoader, TAG)
         val target = RuntimeTargetClassifier.classify(
             packageName,
@@ -262,14 +263,14 @@ class MainHook {
         )
         if (target.isPhraseHost) {
             startPackageValidationHook(appInfo?.sourceDir, classLoader)
-            return
+            return target
         }
         if (!target.isSupported) {
             val token = "$packageName:$processName"
             if (ignoredRuntimeTargets.add(token)) {
                 Log.i("Skip unsupported runtime target package=$packageName process=$processName reason=${target.reason}")
             }
-            return
+            return target
         }
         bindModernPreferences()
         val miuiBottomEnabled = MiuiBottomBarPolicy.shouldInstall(
@@ -279,9 +280,10 @@ class MainHook {
             if (miuiBottomEnabled && ModernActionSettings.isMiuiUnlockSupportEnabled()) {
                 startPermissionHook()
             }
-            return
+            return target
         }
         startHook(packageName, processName, appInfo, classLoader, miuiBottomEnabled, target)
+        return target
     }
 
     private fun bindModernPreferences() {
@@ -856,8 +858,12 @@ class MainHook {
         rootView.getLocationOnScreen(rootLocation)
         inputFrame.getLocationOnScreen(inputLocation)
         bottomArea.getLocationOnScreen(bottomLocation)
-        return bottomLocation[1] + bottomArea.height == rootLocation[1] + rootView.height &&
-            inputLocation[1] + inputFrame.height == bottomLocation[1]
+        val tolerance = (navigationInset / 3).coerceIn(2, 12)
+        val bottomTouchesRoot = abs((bottomLocation[1] + bottomArea.height) -
+            (rootLocation[1] + rootView.height)) <= tolerance
+        val inputTouchesBottom = abs((inputLocation[1] + inputFrame.height) -
+            bottomLocation[1]) <= tolerance
+        return bottomTouchesRoot && inputTouchesBottom
     }
 
     private fun hookSupportImeList(clazz: Class<*>) {
@@ -1048,17 +1054,28 @@ class MainHook {
     private fun weTypeFontTypefaceStateKey(): String {
         val customEnabled = WeTypeSettings.isCustomFontEnabledXposed()
         val systemEnabled = WeTypeSettings.isSystemFontEnabledXposed()
+        val revision = WeTypeSettings.xposedSnapshotRevision()
+        val fontScale = Resources.getSystem().configuration.fontScale
         return when {
             customEnabled -> buildString {
                 append("custom:")
-                append(WeTypeSettings.getCustomFontPathXposed())
+                val customPath = WeTypeSettings.getCustomFontPathXposed()
+                append(customPath)
                 append('|')
                 append(WeTypeSettings.getCustomFontNameXposed())
+                append("|mtime=")
+                append(runCatching { File(customPath).lastModified() }.getOrDefault(0L))
+                append("|size=")
+                append(runCatching { File(customPath).length() }.getOrDefault(0L))
                 append("|systemFallback=")
                 append(systemEnabled)
+                append("|fontScale=")
+                append(fontScale)
+                append("|revision=")
+                append(revision)
             }
-            systemEnabled -> "system"
-            else -> "host"
+            systemEnabled -> "system:fontScale=$fontScale|revision=$revision"
+            else -> "host:revision=$revision"
         }
     }
 
@@ -1574,18 +1591,25 @@ class MainHook {
             refreshHomeModuleEntryAnchors(content, tracker)
         }
         val anchorFrame = resolveWeTypeHomeAnchorFrame(content, tracker)
-        val featureFrame = resolveWeTypeHomeFeatureFrame(content, entry, tracker)
+        val rawFeatureFrame = resolveWeTypeHomeFeatureFrame(content, entry, tracker)
+        val featureFrame = rawFeatureFrame?.takeIf { isWeTypeHomeFeatureFrameNearHeader(content, anchorFrame, it) }
         if (featureFrame != null) {
             tracker.lastFeatureRightEdgePx = featureFrame.right
             tracker.lastFeatureRootWidthPx = content.width
             tracker.verifiedContentColumnRightPx = featureFrame.right
+        } else if (rawFeatureFrame != null) {
+            tracker.lastFeatureRightEdgePx = 0
+            tracker.lastFeatureRootWidthPx = 0
+            tracker.verifiedContentColumnRightPx = 0
+            tracker.featureCardReference = null
         }
         val (targetRight, rightEdgeSource) = resolveWeTypeHomeEntryRightEdge(
             activity,
             content,
             entry,
             tracker,
-            featureFrame
+            featureFrame,
+            anchorFrame
         )
         val minLeft = dp(activity, 16f)
         val maxRight = minOf(targetRight, content.width - dp(activity, 12f))
@@ -1670,14 +1694,17 @@ class MainHook {
         if (header != null) tracker.headerAnchorReference = WeakReference(header)
         val feature = findWeTypeHomeFeatureCard(content, null)
         if (feature != null && isWeTypeHomeCardRightReference(content, feature)) {
-            tracker.featureCardReference = WeakReference(feature)
             val featureRect = Rect()
             val contentRect = Rect()
             if (feature.getGlobalVisibleRect(featureRect) && content.getGlobalVisibleRect(contentRect)) {
                 featureRect.offset(-contentRect.left, -contentRect.top)
-                tracker.lastFeatureRightEdgePx = featureRect.right
-                tracker.lastFeatureRootWidthPx = content.width
-                tracker.verifiedContentColumnRightPx = featureRect.right
+                val headerFrame = header?.let { resolveWeTypeHomeHeaderFrame(content, it) }
+                if (isWeTypeHomeFeatureFrameNearHeader(content, headerFrame, featureRect)) {
+                    tracker.featureCardReference = WeakReference(feature)
+                    tracker.lastFeatureRightEdgePx = featureRect.right
+                    tracker.lastFeatureRootWidthPx = content.width
+                    tracker.verifiedContentColumnRightPx = featureRect.right
+                }
             }
         }
         tracker.lastAnchorRootWidthPx = content.width
@@ -1704,6 +1731,14 @@ class MainHook {
         if (!anchor.getGlobalVisibleRect(rect) || !content.getGlobalVisibleRect(rootRect)) return null
         rect.offset(-rootRect.left, -rootRect.top)
         return HomeModuleAnchorFrame(anchor, normalizeWeTypeHomeHeaderRect(content, rect))
+    }
+
+    private fun resolveWeTypeHomeHeaderFrame(content: ViewGroup, header: View): HomeModuleAnchorFrame? {
+        val rect = Rect()
+        val rootRect = Rect()
+        if (!header.getGlobalVisibleRect(rect) || !content.getGlobalVisibleRect(rootRect)) return null
+        rect.offset(-rootRect.left, -rootRect.top)
+        return HomeModuleAnchorFrame(header, normalizeWeTypeHomeHeaderRect(content, rect))
     }
 
     private fun resolveWeTypeHomeFeatureFrame(
@@ -1751,6 +1786,25 @@ class MainHook {
         } else {
             safeTop
         }
+    }
+
+    private fun isWeTypeHomeFeatureFrameNearHeader(
+        content: ViewGroup,
+        anchorFrame: HomeModuleAnchorFrame?,
+        featureFrame: Rect
+    ): Boolean {
+        if (featureFrame.width() <= 0 || featureFrame.height() <= 0) return false
+        val top = featureFrame.top
+        val bottom = featureFrame.bottom
+        if (bottom < -dp(content.context, 24f)) return false
+        if (top > dp(content.context, 520f)) return false
+        val anchorRect = anchorFrame?.rect
+        if (anchorRect != null) {
+            val minTop = anchorRect.bottom - dp(content.context, 24f)
+            val maxTop = anchorRect.bottom + dp(content.context, 360f)
+            return top in minTop..maxTop
+        }
+        return top in -dp(content.context, 40f)..dp(content.context, 420f)
     }
 
     private fun resolveHomeModuleEntrySafeHeight(
@@ -2141,7 +2195,8 @@ class MainHook {
         content: ViewGroup,
         entry: View,
         tracker: HomeModuleEntryTracker,
-        featureFrame: Rect? = null
+        featureFrame: Rect? = null,
+        anchorFrame: HomeModuleAnchorFrame? = null
     ): Pair<Int, String> {
         val fallbackRight = resolveWeTypeHomeFallbackContentRight(activity, content)
         val maxTrustedRight = fallbackRight + dp(activity, 8f)
@@ -2158,7 +2213,7 @@ class MainHook {
                     null
                 } else {
                     featureRect.offset(-contentRect.left, -contentRect.top)
-                    featureRect
+                    featureRect.takeIf { isWeTypeHomeFeatureFrameNearHeader(content, anchorFrame, it) }
                 }
             }
         val measuredRight = referenceFrame
@@ -2419,7 +2474,9 @@ class MainHook {
         val relativeTop = rect.top - rootRect.top
         val relativeLeft = rect.left - rootRect.left
         val rootWidth = root.width.coerceAtLeast(view.width)
+        val textSignal = scoreWeTypeHomeFeatureTextSignal(view)
         if (relativeTop < -dp(root.context, 420f) || relativeTop > root.height) return Int.MIN_VALUE
+        if (textSignal <= 0 && relativeTop > dp(root.context, 520f)) return Int.MIN_VALUE
         if (relativeLeft < 0 || relativeLeft > root.width * 0.42f) return Int.MIN_VALUE
         if (view.width < (rootWidth * 0.36f).toInt() && view.width < dp(root.context, 300f)) return Int.MIN_VALUE
         if (view.width > (rootWidth * 0.995f).toInt() && view.height < dp(root.context, 120f)) return Int.MIN_VALUE
@@ -2434,7 +2491,7 @@ class MainHook {
         if (view.width >= (rootWidth * 0.5f).toInt()) score += 8
         if (view.width >= (rootWidth * 0.7f).toInt()) score += 8
         if (view.height >= dp(root.context, 160f)) score += 6
-        score += scoreWeTypeHomeFeatureTextSignal(view)
+        score += textSignal
         if (collectViewText(view, 4).joinToString(" ").contains("设置")) score -= 16
         return score
     }

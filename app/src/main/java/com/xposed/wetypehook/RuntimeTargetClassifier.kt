@@ -15,12 +15,17 @@ internal object RuntimeTargetClassifier {
     private const val ANDROID_PACKAGE = "android"
     private const val MIUI_PHRASE_PACKAGE = "com.miui.phrase"
     private const val MIUI_INPUT_PROVIDER = "com.miui.provider.InputProvider"
-    private const val WETYPE_HLD_SERVICE = "com.tencent.wetype.plugin.hld.WxHldService"
     private const val INPUT_METHOD_BOTTOM_MANAGER = "com.miui.inputmethod.InputMethodBottomManager"
     private const val INPUT_METHOD_SERVICE_INJECTOR =
         "android.inputmethodservice.InputMethodServiceInjector"
     private const val INPUT_METHOD_SERVICE_STUB =
         "android.inputmethodservice.InputMethodServiceStubImpl"
+    private val WETYPE_RUNTIME_MARKERS = arrayOf(
+        "com.tencent.wetype.plugin.hld.WxHldService",
+        "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw.keyboard.S2ChineseQwertyKeyboard"
+    )
 
     data class Target(
         val isSystemServer: Boolean = false,
@@ -78,11 +83,11 @@ internal object RuntimeTargetClassifier {
             return Target(isPhraseHost = true, reason = "phrase-provider")
         }
 
-        val isWeTypeHost = classAvailable(WETYPE_HLD_SERVICE)
+        val isWeTypeHost = WETYPE_RUNTIME_MARKERS.any(classAvailable)
         val hasMiuiRuntime = classAvailable(INPUT_METHOD_SERVICE_INJECTOR) ||
             classAvailable(INPUT_METHOD_SERVICE_STUB)
         val hasBottomManager = classAvailable(INPUT_METHOD_BOTTOM_MANAGER)
-        val isMiuiImeHost = packageDeclaresInputMethod && hasMiuiRuntime
+        val isMiuiImeHost = isWeTypeHost && packageDeclaresInputMethod && hasMiuiRuntime
         return Target(
             isWeTypeHost = isWeTypeHost,
             isMiuiImeHost = isMiuiImeHost,
@@ -90,7 +95,7 @@ internal object RuntimeTargetClassifier {
             reason = when {
                 isWeTypeHost && isMiuiImeHost -> "wetype-miui-ime:$processName"
                 isWeTypeHost -> "wetype-service:$processName"
-                isMiuiImeHost -> "miui-ime-service:$processName"
+                packageDeclaresInputMethod && hasMiuiRuntime -> "generic-miui-ime-skipped:$processName"
                 else -> "no-supported-runtime-feature"
             }
         )
@@ -118,7 +123,7 @@ internal object RuntimeTargetClassifier {
             packageInfo.services.orEmpty().any { service ->
                 service.enabled &&
                     service.permission == Manifest.permission.BIND_INPUT_METHOD &&
-                    service.packageName == packageName
+                    service.name.orEmpty().isNotBlank()
             }
         }.getOrDefault(false)
     }
