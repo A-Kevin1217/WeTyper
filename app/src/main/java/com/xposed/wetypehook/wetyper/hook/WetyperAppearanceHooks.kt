@@ -30,6 +30,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.RoundedCorner
@@ -42,14 +43,15 @@ import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import androidx.core.graphics.drawable.toDrawable
 import com.kevcore.wetyper.ModernActionSettings
 import com.kevcore.wetyper.ModernExpandedCandidateHooks
 import com.kevcore.wetyper.NpResourceLifecyclePolicy
 import com.kevcore.wetyper.PanelLayerIsolationPolicy
-import com.kevcore.wetyper.TranslationOverlayLeasePolicy
 import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.Log
+import com.xposed.wetypehook.xposed.findMethodInHierarchy
 import com.xposed.wetypehook.xposed.getObjectAs
 import com.xposed.wetypehook.xposed.hookAfter
 import com.xposed.wetypehook.xposed.hookBefore
@@ -85,24 +87,10 @@ private const val WETYPE_FLOATVIEW_PACKAGE_PREFIX = "com.tencent.wetype.plugin.h
 private const val WETYPE_TRANSLATION_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.translatingwhilewriting."
 private const val WETYPE_IME_CANDIDATE_VIEW_CLASS =
     "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
-private const val WETYPE_TRANSLATING_VIEW_SIMPLE_NAME = "TranslatingCandidateTopView"
 private const val WETYPE_PANEL_DIAG_TAG = "WeTyperDiag"
-private const val WETYPE_PANEL_REFRESH_DEDUP_MS = 220L
 private const val WETYPE_NUMERIC_OWNER_DIAG_LIMIT = 4
-private const val WETYPE_PANEL_SURFACE_CLEAR_MAX_DEPTH = 8
-private const val WETYPE_PANEL_SURFACE_CLEAR_MAX_NODES = 128
 private const val WETYPE_WINDOW_BLUR_REFRESH_DEDUP_MS = 120L
 private const val WETYPE_WINDOW_BLUR_COALESCE_DELAY_MS = 48L
-private const val WETYPE_SETTING_OPAQUE_DIAG_DEDUP_MS = 900L
-private val WETYPE_FLOAT_BOTTOM_HIDE_DELAYS_MS = longArrayOf(32L, 96L)
-private const val WETYPE_FLOAT_REFRESH_DEDUP_MS = 96L
-private const val WETYPE_FLOAT_REFRESH_SETTLE_DELAY_MS = 64L
-private val WETYPE_FLOAT_REFRESH_INITIAL_DELAYS_MS = longArrayOf(0L, 48L, 112L, 220L, 360L)
-private val WETYPE_FLOAT_REFRESH_REATTACH_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L, 360L)
-private val WETYPE_FLOAT_REFRESH_ADD_VIEW_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)
-private val WETYPE_FLOAT_REFRESH_VISIBILITY_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)
-private val WETYPE_PANEL_KEYBOARD_RETURN_RESTORE_DELAYS_MS = longArrayOf(0L, 32L, 96L, 180L, 320L)
-private val WETYPE_PANEL_HIDE_SETTLE_DELAYS_MS = longArrayOf(16L, 48L, 112L, 220L)
 
 private val WETYPE_EXACT_CHROME_PANEL_ROOTS = setOf(
     "com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard",
@@ -126,64 +114,19 @@ private const val WETYPE_CLIPBOARD_PANEL_CLASS =
     "com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard"
 private const val WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS =
     "com.tencent.wetype.plugin.hld.keyboard.S29ClipboardCleanRecordKeyboard"
+private const val WETYPE_SETTINGS_KEYBOARD_CLASS =
+    "com.tencent.wetype.plugin.hld.keyboard.S10SettingsKeyboard"
 
-private val WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES = setOf(
-    WETYPE_CLIPBOARD_PANEL_CLASS,
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiShowBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiPagerView",
-    WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS,
-    "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
+private val WETYPE_TRANSPARENT_PANEL_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard",
+    WETYPE_CLIPBOARD_PANEL_CLASS,
+    "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
+    "com.tencent.wetype.plugin.hld.keyboard.S35RequestAIKeyboard"
+)
+
+private val WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingCustomToolbarView",
     "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView"
-)
-
-private val WETYPE_PANEL_OVERLAY_CLASSES = setOf(
-    "com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiShowBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiPagerView",
-    "com.tencent.wetype.plugin.hld.keyboard.S29ClipboardCleanRecordKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.S34ClipboardBombKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S11EmojiKeyboard"
-)
-
-private val WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES = setOf(
-    "com.tencent.wetype.plugin.hld.handwrite.ImeHandWriteKeyboardView",
-    "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingRecyclerView",
-    "com.tencent.wetype.plugin.hld.view.ImeRadiusImageView",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteFullScreenKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.HandWriteKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S2ChineseQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S3EnglishQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S4NumberKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S5SymbolKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S9DoublePinQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S8DoublePinT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S7StrokeT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S28HandwriteFindWordT26Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S27HandwriteFindWordT9Keyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S26PureNumberKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S17WuBiQwertyKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S13ChineseNumberSymbolKeyboard",
-    "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S12EnglishNumberSymbolKeyboard"
-)
-
-private val WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES = setOf(
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiPagerView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeEmojiShowBoardView",
-    "com.tencent.wetype.plugin.hld.emoji.ImeSymbolEmojiTypeScrollView",
-    "com.tencent.wetype.plugin.hld.sticker.customemoji.view.d",
-    "com.tencent.wetype.plugin.hld.sticker.m",
-    "com.tencent.wetype.plugin.hld.sticker.g",
-    "com.tencent.wetype.plugin.hld.sticker.u",
-    "com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView",
-    "com.tencent.wetype.plugin.hld.customphrase.ImeCustomPhraseScrollView",
-    "com.tencent.wetype.plugin.hld.customphrase.ImeCustomPhraseItemScrollView"
 )
 
 private val WETYPE_EMOJI_PANEL_CLASSES = setOf(
@@ -198,12 +141,6 @@ private val WETYPE_SETTING_PANEL_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView"
 )
 
-private val WETYPE_SETTING_PANEL_SURFACE_BACKGROUND_CLASSES = setOf(
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingCustomToolbarView",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingKeyboardTypeView",
-    "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingRecyclerView"
-)
-
 private const val WETYPE_SETTING_CUSTOM_TOOLBAR_VIEW =
     "com.tencent.wetype.plugin.hld.view.settingkeyboard.S10SettingCustomToolbarView"
 
@@ -215,18 +152,6 @@ private const val WETYPE_SETTING_RECYCLER_VIEW =
 
 private val WETYPE_CANDIDATE_VIEW_CLASSES = setOf(
     "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
-)
-
-private val WETYPE_VERIFIED_PANEL_BACKGROUND_IDS = setOf(
-    "t15_clipboard_list",
-    "clipboard_scroll_view",
-    "clipboard_content_scrollview",
-    "clipboard_empty_bg",
-    "s11_emoji_title_board",
-    "s11_emoji_content_container",
-    "s11_emoji_type_container",
-    "emoji_show_container",
-    "emoji_type_root"
 )
 
 private val FLOAT_KEYBOARD_VIEW_CLASSES = setOf(
@@ -514,18 +439,6 @@ internal object WeTypeAppearanceHooks {
         val identity: String
     )
 
-    private data class FloatHiddenBottomViewState(
-        val visibility: Int,
-        val background: Drawable?,
-        val layout: CollapsedBottomBarLayoutSnapshot?
-    )
-
-    private data class CollapsedBottomBarLayoutSnapshot(
-        val height: Int,
-        val topMargin: Int?,
-        val bottomMargin: Int?
-    )
-
     private data class WeTypeWindowState(
         var blurApplyToken: Int = 0,
         var blurEligible: Boolean = false,
@@ -546,14 +459,15 @@ internal object WeTypeAppearanceHooks {
         var floatPopupOriginalBg: Drawable? = null,
         var floatPopupRegisteredViews: MutableList<View> = mutableListOf(),
         var floatPopupHeightChangeListener: View.OnLayoutChangeListener? = null,
+        var floatPopupObservedView: View? = null,
+        var floatPopupGlobalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null,
+        var floatPopupPreDrawListener: ViewTreeObserver.OnPreDrawListener? = null,
+        var floatPopupAttachListener: View.OnAttachStateChangeListener? = null,
+        var floatPopupReconcilePending: Boolean = false,
         var floatPopupBackgroundApplyToken: Int = 0,
         var floatPopupClearedBackgrounds: MutableMap<View, Drawable?> = IdentityHashMap(),
         var floatPopupClearedImages: MutableMap<ImageView, Drawable?> = IdentityHashMap(),
-        var floatPopupSetterLogKeys: MutableSet<String> = LinkedHashSet(),
         var floatPopupOpaqueSnapshotLogged: Boolean = false,
-        var floatPopupHiddenBottomViews: MutableMap<View, FloatHiddenBottomViewState> = IdentityHashMap(),
-        var floatPopupLastRefreshUptimeMs: Long = 0L,
-        var floatPopupLastRefreshReason: String? = null,
         var windowBackgroundLastScheduleUptimeMs: Long = 0L,
         var windowBackgroundPending: Boolean = false,
         var windowBackgroundLastApplyUptimeMs: Long = 0L,
@@ -656,83 +570,708 @@ internal object WeTypeAppearanceHooks {
     @Volatile
     private var panelHideEnabled = false
 
-    @Volatile
-    private var panelHideActive = false
-
-    @Volatile
-    private var panelRootView: View? = null
-
-    @Volatile
-    private var activePanelClassName: String? = null
-
-    @Volatile
-    private var activePanelViewReference: WeakReference<View>? = null
-
-    @Volatile
-    private var activePanelActivatedUptimeMs = 0L
-
-    @Volatile
-    private var panelTransitionGeneration = 0L
-
-    private data class PanelAlphaLease(val originalAlpha: Float, val appliedAlpha: Float)
-    private data class ReparentedTranslatingView(
-        val translatingView: View,
-        val originalParent: ViewGroup,
-        val originalIndex: Int,
-        val originalLayoutParams: ViewGroup.LayoutParams
+    private data class PanelLayoutRegistration(
+        val observer: WeakReference<ViewTreeObserver>,
+        val listener: ViewTreeObserver.OnGlobalLayoutListener
     )
-    private val referenceUnderlayAlphaLeases = WeakHashMap<View, PanelAlphaLease>()
-    private val reparentedTranslatingViews = mutableListOf<ReparentedTranslatingView>()
-
-    private val panelTransitionLogUptimeMs = HashMap<String, Long>()
-    private val settingOpaqueDiagLastUptimeMs = HashMap<String, Long>()
+    private val panelInstanceLock = Any()
+    private val panelRootsByContainer = WeakHashMap<ViewGroup, MutableMap<View, Boolean>>()
+    private val panelContainerByRoot = WeakHashMap<View, WeakReference<ViewGroup>>()
+    private val panelUnderlayOriginalVisibilities =
+        WeakHashMap<ViewGroup, MutableMap<View, Int>>()
+    private val panelUnderlaysByContainer = WeakHashMap<ViewGroup, List<WeakReference<View>>>()
+    private val panelUnderlayStructureTokens = WeakHashMap<ViewGroup, Int>()
+    private val internalSettingUnderlayOriginalVisibilities =
+        WeakHashMap<ViewGroup, MutableMap<View, Int>>()
+    private val internalSettingUnderlaysByContainer = WeakHashMap<ViewGroup, List<WeakReference<View>>>()
+    private val internalSettingUnderlayStructureTokens = WeakHashMap<ViewGroup, Int>()
+    private val internalSettingContainers = WeakHashMap<ViewGroup, Boolean>()
+    private val internalSettingContainerByOverlay = WeakHashMap<View, WeakReference<ViewGroup>>()
+    private val panelAttachListeners = WeakHashMap<View, View.OnAttachStateChangeListener>()
+    private val internalSettingAttachListeners = WeakHashMap<View, View.OnAttachStateChangeListener>()
+    private val panelLayoutRegistrations = WeakHashMap<ViewGroup, PanelLayoutRegistration>()
+    private val internalSettingLayoutRegistrations = WeakHashMap<ViewGroup, PanelLayoutRegistration>()
+    private val panelSyncPosted = WeakHashMap<ViewGroup, Boolean>()
+    private val internalSettingSyncPosted = WeakHashMap<ViewGroup, Boolean>()
+    private var panelKeyboardBaseClasses: Set<Class<*>> = emptySet()
+    private var panelCandidateViewClass: Class<*>? = null
+    @Volatile
+    private var panelWindowVisible = false
 
     @Volatile
-    private var translationOverlayLease: TranslationOverlayLeasePolicy.Lease? = null
-
-    @Volatile
-    private var translationOverlayViewReference: WeakReference<View>? = null
-
-    @Volatile
-    private var translationOverlayGeneration = 0L
-
-    @Volatile
-    private var lastPanelRefreshViewReference: WeakReference<View>? = null
-
-    @Volatile
-    private var lastPanelRefreshUptimeMs = 0L
-
-    @Volatile
-    private var lastPanelRefreshWasReady = false
-
-    @Volatile
-    private var panelAddViewHookInstalled = false
-
-    @Volatile
-    private var panelVisibilityHookInstalled = false
-
+    private var currentPanelWallpaperTarget: String? = null
     @Volatile
     private var currentInputMethodService: Any? = null
 
-    private data class PanelBackgroundLease(
-        var original: Drawable?,
-        var applied: Drawable
-    )
-    private val panelSurfaceBackgrounds = WeakHashMap<View, PanelBackgroundLease>()
-    private val panelChromeAttachListeners = WeakHashMap<View, View.OnAttachStateChangeListener>()
-    private val panelChromePreDrawListeners = WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>()
-    private val panelSurfaceBackgroundGuard = object : ThreadLocal<Boolean>() {
-        override fun initialValue(): Boolean = false
-    }
-    private val settingKeyboardOpaqueBackgroundGuard = object : ThreadLocal<Boolean>() {
-        override fun initialValue(): Boolean = false
-    }
     private var numericOwnerDiagCount = 0
     private val floatPopupContentSetterGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
     }
     private val floatPopupWindowBackgroundGuard = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
+    }
+
+    private fun hookPanelInstanceLifecycle() {
+        val hookedMethods = mutableSetOf<java.lang.reflect.Method>()
+        val externalPanels = WETYPE_TRANSPARENT_PANEL_CLASSES.mapNotNull { className ->
+            runCatching {
+                val panelClass = loadClassOrNull(className) ?: return@runCatching null
+                val showMethod = panelClass.declaredMethods.firstOrNull { method ->
+                    method.returnType == Void.TYPE &&
+                        method.parameterTypes.size == 2 &&
+                        method.parameterTypes[1] == Bundle::class.java
+                } ?: return@runCatching null
+                panelClass to showMethod.apply { isAccessible = true }
+            }.onFailure { error ->
+                Log.i("Failed: Resolve panel instance lifecycle for $className")
+                Log.i(error)
+            }.getOrNull()
+        }
+
+        panelKeyboardBaseClasses = externalPanels.mapNotNull { (panelClass, _) ->
+            runCatching { findPanelKeyboardBaseClass(panelClass) }.getOrNull()
+        }.toSet()
+        panelCandidateViewClass = loadClassOrNull(WETYPE_IME_CANDIDATE_VIEW_CLASS)
+
+        externalPanels.forEach { (panelClass, showMethod) ->
+            if (!hookedMethods.add(showMethod)) return@forEach
+            showMethod.hookAfter { param -> reconcilePanelInstance(param.thisObject as? View) }
+            Log.i("Success: Hook panel instance lifecycle for ${panelClass.name}")
+        }
+        hookInternalSettingPanelInstances(hookedMethods)
+    }
+
+    private fun reconcilePanelInstances(inputMethodService: Any) {
+        if (!panelWindowVisible || !panelHideEnabled) return
+        val root = resolveRootView(inputMethodService) ?: return
+        fun visit(view: View) {
+            when (view.javaClass.name) {
+                in WETYPE_TRANSPARENT_PANEL_CLASSES -> reconcilePanelInstance(view)
+                in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES -> reconcileInternalSettingPanelInstance(view)
+            }
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index -> visit(view.getChildAt(index)) }
+            }
+        }
+        visit(root)
+        synchronized(panelInstanceLock) {
+            panelRootsByContainer.keys.toList()
+        }.forEach(::schedulePanelUnderlaySync)
+        synchronized(panelInstanceLock) {
+            internalSettingContainers.keys.toList()
+        }.forEach(::scheduleInternalSettingUnderlaySync)
+    }
+
+    private fun reconcilePanelInstance(view: View?) {
+        if (!panelWindowVisible || !panelHideEnabled) return
+        val panelRoot = view?.takeIf { it.javaClass.name in WETYPE_TRANSPARENT_PANEL_CLASSES } ?: return
+        clearActivePanelBackgroundSurfaces(panelRoot)
+        ensurePanelAttachListener(panelRoot)
+        fun registerWhenAttached(retriesRemaining: Int) {
+            val container = findPanelContainer(panelRoot)
+            if (container != null) {
+                registerPanelRoot(container, panelRoot)
+                schedulePanelUnderlaySync(container)
+            } else if (retriesRemaining > 0) {
+                HookEnvironment.postTracked(panelRoot, 32L) {
+                    registerWhenAttached(retriesRemaining - 1)
+                }
+            }
+        }
+        registerWhenAttached(retriesRemaining = 5)
+    }
+
+    private fun registerPanelRoot(container: ViewGroup, panelRoot: View) {
+        synchronized(panelInstanceLock) {
+            panelRootsByContainer.getOrPut(container) { WeakHashMap() }[panelRoot] = true
+            panelContainerByRoot[panelRoot] = WeakReference(container)
+        }
+        currentPanelWallpaperTarget = panelWallpaperTarget(panelRoot.javaClass.name)
+        ensurePanelLayoutRegistration(container)
+    }
+
+    private fun ensurePanelAttachListener(panelRoot: View) {
+        val listener = synchronized(panelInstanceLock) {
+            if (panelAttachListeners.containsKey(panelRoot)) {
+                null
+            } else {
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {
+                        reconcilePanelInstance(view)
+                    }
+
+                    override fun onViewDetachedFromWindow(view: View) {
+                        val container = synchronized(panelInstanceLock) {
+                            panelContainerByRoot[view]?.get()
+                        }
+                        container?.let(::schedulePanelUnderlaySync)
+                    }
+                }.also { panelAttachListeners[panelRoot] = it }
+            }
+        } ?: return
+        panelRoot.addOnAttachStateChangeListener(listener)
+    }
+
+    private fun findPanelContainer(view: View): ViewGroup? {
+        val overlayHost = view.parent as? ViewGroup ?: return null
+        return overlayHost.parent as? ViewGroup
+    }
+
+    private fun findPanelKeyboardBaseClass(panelClass: Class<*>): Class<*> {
+        var candidate = panelClass
+        while (true) {
+            val superclass = candidate.superclass ?: break
+            val hasKeyboardType = superclass.methods.any { method ->
+                method.name == "getKeyboardType" && method.parameterCount == 0
+            }
+            if (!View::class.java.isAssignableFrom(superclass) || !hasKeyboardType) break
+            candidate = superclass
+        }
+        check(
+            View::class.java.isAssignableFrom(candidate) &&
+                candidate != View::class.java &&
+                candidate != ViewGroup::class.java &&
+                candidate.methods.any { it.name == "getKeyboardType" && it.parameterCount == 0 }
+        ) { "Invalid WeType keyboard base: ${candidate.name}" }
+        return candidate
+    }
+
+    private fun ensurePanelLayoutRegistration(container: ViewGroup) {
+        val observer = container.viewTreeObserver
+        if (!observer.isAlive) return
+        var previous: PanelLayoutRegistration? = null
+        val registration = synchronized(panelInstanceLock) {
+            panelLayoutRegistrations[container]?.let { current ->
+                if (current.observer.get() === observer) return@synchronized null
+                previous = current
+            }
+            val reference = WeakReference(container)
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                reference.get()?.let(::syncPanelUnderlay)
+            }
+            PanelLayoutRegistration(WeakReference(observer), listener).also {
+                panelLayoutRegistrations[container] = it
+            }
+        } ?: return
+        previous?.let { old ->
+            old.observer.get()?.takeIf { it.isAlive }
+                ?.removeOnGlobalLayoutListener(old.listener)
+        }
+        observer.addOnGlobalLayoutListener(registration.listener)
+    }
+
+    private fun removePanelLayoutRegistration(container: ViewGroup) {
+        val registration = synchronized(panelInstanceLock) {
+            panelLayoutRegistrations.remove(container)
+        } ?: return
+        registration.observer.get()?.takeIf { it.isAlive }
+            ?.removeOnGlobalLayoutListener(registration.listener)
+    }
+
+    private fun schedulePanelUnderlaySync(container: ViewGroup) {
+        ensurePanelLayoutRegistration(container)
+        val shouldPost = synchronized(panelInstanceLock) {
+            if (panelSyncPosted[container] == true) {
+                false
+            } else {
+                panelSyncPosted[container] = true
+                true
+            }
+        }
+        if (!shouldPost) return
+        val posted = HookEnvironment.postTracked(container) {
+            synchronized(panelInstanceLock) { panelSyncPosted.remove(container) }
+            syncPanelUnderlay(container)
+            HookEnvironment.postTracked(container, 48L) { syncPanelUnderlay(container) }
+            HookEnvironment.postTracked(container, 144L) { syncPanelUnderlay(container) }
+        }
+        if (!posted) {
+            synchronized(panelInstanceLock) { panelSyncPosted.remove(container) }
+            syncPanelUnderlay(container)
+        }
+    }
+
+    private fun syncPanelUnderlay(container: ViewGroup) {
+        if (!panelWindowVisible || !panelHideEnabled) {
+            restorePanelUnderlay(container)
+            removePanelLayoutRegistration(container)
+            return
+        }
+        val visibleRoots = synchronized(panelInstanceLock) {
+            panelRootsByContainer[container]
+                ?.keys
+                ?.filter { root ->
+                    root.isAttachedToWindow && root.isShown && isDescendantOf(root, container)
+                }
+                ?.toSet()
+                .orEmpty()
+        }
+        if (visibleRoots.isEmpty()) {
+            restorePanelUnderlay(container)
+            removePanelLayoutRegistration(container)
+            return
+        }
+        visibleRoots.forEach(::clearActivePanelBackgroundSurfaces)
+        hidePanelUnderlays(container, visibleRoots)
+    }
+
+    private fun clearActivePanelBackgroundSurfaces(panelRoot: View) {
+        val kind = PanelLayerIsolationPolicy.classify(panelRoot.javaClass.name)
+        if (!PanelLayerIsolationPolicy.mayMutateUnderlay(kind)) return
+
+        fun visit(view: View) {
+            val decision = PanelLayerIsolationPolicy.panelBackgroundSurfaceDecision(
+                kind,
+                view.javaClass.name,
+                resourceEntryName(view),
+                insideActivePanel = true
+            )
+            if (decision == PanelLayerIsolationPolicy.PanelSurfaceDecision.Clear &&
+                !isTransparentBackground(view.background)
+            ) {
+                if (view is ViewGroup) {
+                    view.setBackgroundColor(Color.TRANSPARENT)
+                } else {
+                    view.background = null
+                }
+            }
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index -> visit(view.getChildAt(index)) }
+            }
+        }
+        visit(panelRoot)
+    }
+
+    private fun isTransparentBackground(background: Drawable?): Boolean {
+        if (background == null) return true
+        return (background as? ColorDrawable)?.color == Color.TRANSPARENT
+    }
+
+    private fun hidePanelUnderlays(container: ViewGroup, visibleRoots: Set<View>) {
+        val underlays = resolvePanelUnderlays(container)
+        val rootsToRestore = mutableListOf<Pair<View, Int>>()
+        val toHide = mutableListOf<View>()
+        synchronized(panelInstanceLock) {
+            val originals = panelUnderlayOriginalVisibilities
+                .getOrPut(container) { WeakHashMap() }
+            visibleRoots.forEach { root ->
+                originals.remove(root)?.let { original ->
+                    rootsToRestore += root to original
+                }
+            }
+            underlays.forEach { underlay ->
+                if (underlay !in visibleRoots &&
+                    underlay.visibility == View.VISIBLE &&
+                    underlay.isShown
+                ) {
+                    if (!originals.containsKey(underlay)) {
+                        originals[underlay] = underlay.visibility
+                    }
+                    toHide += underlay
+                }
+            }
+        }
+        rootsToRestore.forEach { (view, original) ->
+            if (view.visibility == View.INVISIBLE) view.visibility = original
+        }
+        toHide.forEach { it.visibility = View.INVISIBLE }
+    }
+
+    private fun resolvePanelUnderlays(container: ViewGroup): List<View> {
+        val structureToken = panelContainerStructureToken(container)
+        synchronized(panelInstanceLock) {
+            val cached = panelUnderlaysByContainer[container]
+                ?.mapNotNull(WeakReference<View>::get)
+                ?.takeIf { underlays ->
+                    panelUnderlayStructureTokens[container] == structureToken &&
+                        underlays.all { isDescendantOf(it, container) }
+                }
+            if (cached != null) return cached
+        }
+        val resolved = mutableListOf<View>()
+        fun visit(view: View) {
+            if (isTrackedKeyboardRoot(view) || isTrackedCandidateView(view)) {
+                resolved += view
+                return
+            }
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index -> visit(view.getChildAt(index)) }
+            }
+        }
+        visit(container)
+        synchronized(panelInstanceLock) {
+            panelUnderlaysByContainer[container] = resolved.map(::WeakReference)
+            panelUnderlayStructureTokens[container] = structureToken
+        }
+        return resolved
+    }
+
+    private fun panelContainerStructureToken(container: ViewGroup): Int {
+        var token = container.childCount
+        repeat(container.childCount) { index ->
+            val child = container.getChildAt(index)
+            token = 31 * token + System.identityHashCode(child)
+            token = 31 * token + child.javaClass.name.hashCode()
+            token = 31 * token + ((child as? ViewGroup)?.childCount ?: 0)
+        }
+        return token
+    }
+
+    private fun restorePanelUnderlay(container: ViewGroup) {
+        val originals = synchronized(panelInstanceLock) {
+            panelUnderlayOriginalVisibilities.remove(container)
+                ?.entries
+                ?.toList()
+                .orEmpty()
+        }
+        originals.forEach { (view, original) ->
+            if (view.visibility == View.INVISIBLE) view.visibility = original
+        }
+    }
+
+    private fun isTrackedKeyboardRoot(view: View): Boolean =
+        panelKeyboardBaseClasses.any { it.isInstance(view) }
+
+    private fun isTrackedCandidateView(view: View): Boolean =
+        panelCandidateViewClass?.isInstance(view) == true
+
+    private fun isDescendantOf(view: View, ancestor: ViewGroup): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun hookInternalSettingPanelInstances(hookedMethods: MutableSet<java.lang.reflect.Method>) {
+        WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES.forEach { className ->
+            runCatching {
+                val overlayClass = loadClassOrNull(className) ?: return@runCatching
+                val renderMethod = overlayClass.findMethodInHierarchy {
+                    returnType == Void.TYPE &&
+                        parameterTypes.contentEquals(
+                            arrayOf(
+                                View::class.java,
+                                Bundle::class.java,
+                                Boolean::class.javaPrimitiveType,
+                            ),
+                        )
+                }.apply { isAccessible = true }
+                if (hookedMethods.add(renderMethod)) {
+                    renderMethod.hookBefore { param ->
+                        registerInternalSettingPanel(param.thisObject as? View)
+                    }
+                    renderMethod.hookAfter { param ->
+                        (param.thisObject as? View)?.let { overlay ->
+                            reconcileInternalSettingPanelInstance(overlay)
+                            scheduleInternalSettingOverlayReconcile(overlay)
+                        }
+                    }
+                }
+                Log.i("Success: Hook internal setting panel for $className")
+            }.onFailure { error ->
+                Log.i("Failed: Hook internal setting panel for $className")
+                Log.i(error)
+            }
+        }
+    }
+
+    private fun registerInternalSettingPanel(view: View?) {
+        if (!panelWindowVisible || !panelHideEnabled) return
+        val overlay = view?.takeIf {
+            it.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES &&
+                hasAncestorClass(it, WETYPE_SETTINGS_KEYBOARD_CLASS)
+        } ?: return
+        val container = overlay.parent as? ViewGroup ?: return
+        synchronized(panelInstanceLock) {
+            internalSettingContainerByOverlay[overlay] = WeakReference(container)
+            internalSettingContainers[container] = true
+        }
+        currentPanelWallpaperTarget = panelWallpaperTarget(overlay.javaClass.name)
+        ensureInternalSettingAttachListener(overlay)
+        ensureInternalSettingLayoutRegistration(container)
+        hideInternalSettingUnderlay(container)
+    }
+
+    private fun scheduleInternalSettingOverlayReconcile(overlay: View) {
+        val reconcile = {
+            reconcileInternalSettingPanelInstance(overlay)
+            Unit
+        }
+        if (!HookEnvironment.postTracked(overlay, action = reconcile)) reconcile()
+    }
+
+    private fun reconcileInternalSettingPanelInstance(view: View?) {
+        if (!panelWindowVisible || !panelHideEnabled) return
+        val overlay = view?.takeIf {
+            it.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES
+        } ?: return
+        registerInternalSettingPanel(overlay)
+        val container = (overlay.parent as? ViewGroup) ?: synchronized(panelInstanceLock) {
+            internalSettingContainerByOverlay[overlay]?.get()
+        } ?: return
+        scheduleInternalSettingUnderlaySync(container)
+    }
+
+    private fun ensureInternalSettingAttachListener(overlay: View) {
+        val listener = synchronized(panelInstanceLock) {
+            if (internalSettingAttachListeners.containsKey(overlay)) {
+                null
+            } else {
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) {
+                        reconcileInternalSettingPanelInstance(view)
+                    }
+
+                    override fun onViewDetachedFromWindow(view: View) {
+                        reconcileInternalSettingPanelInstance(view)
+                    }
+                }.also { internalSettingAttachListeners[overlay] = it }
+            }
+        } ?: return
+        overlay.addOnAttachStateChangeListener(listener)
+    }
+
+    private fun ensureInternalSettingLayoutRegistration(container: ViewGroup) {
+        val observer = container.viewTreeObserver
+        if (!observer.isAlive) return
+        var previous: PanelLayoutRegistration? = null
+        val registration = synchronized(panelInstanceLock) {
+            internalSettingLayoutRegistrations[container]?.let { current ->
+                if (current.observer.get() === observer) return@synchronized null
+                previous = current
+            }
+            val reference = WeakReference(container)
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                reference.get()?.let(::syncInternalSettingUnderlay)
+            }
+            PanelLayoutRegistration(WeakReference(observer), listener).also {
+                internalSettingLayoutRegistrations[container] = it
+            }
+        } ?: return
+        previous?.let { old ->
+            old.observer.get()?.takeIf { it.isAlive }
+                ?.removeOnGlobalLayoutListener(old.listener)
+        }
+        observer.addOnGlobalLayoutListener(registration.listener)
+    }
+
+    private fun removeInternalSettingLayoutRegistration(container: ViewGroup) {
+        val registration = synchronized(panelInstanceLock) {
+            internalSettingLayoutRegistrations.remove(container)
+        } ?: return
+        registration.observer.get()?.takeIf { it.isAlive }
+            ?.removeOnGlobalLayoutListener(registration.listener)
+    }
+
+    private fun scheduleInternalSettingUnderlaySync(container: ViewGroup) {
+        ensureInternalSettingLayoutRegistration(container)
+        val shouldPost = synchronized(panelInstanceLock) {
+            if (internalSettingSyncPosted[container] == true) {
+                false
+            } else {
+                internalSettingSyncPosted[container] = true
+                true
+            }
+        }
+        if (!shouldPost) return
+        val posted = HookEnvironment.postTracked(container) {
+            synchronized(panelInstanceLock) { internalSettingSyncPosted.remove(container) }
+            syncInternalSettingUnderlay(container)
+            HookEnvironment.postTracked(container, 48L) { syncInternalSettingUnderlay(container) }
+            HookEnvironment.postTracked(container, 144L) { syncInternalSettingUnderlay(container) }
+        }
+        if (!posted) {
+            synchronized(panelInstanceLock) { internalSettingSyncPosted.remove(container) }
+            syncInternalSettingUnderlay(container)
+        }
+    }
+
+    private fun syncInternalSettingUnderlay(container: ViewGroup) {
+        if (!panelWindowVisible || !panelHideEnabled) {
+            restoreInternalSettingUnderlay(container)
+            removeInternalSettingLayoutRegistration(container)
+            return
+        }
+        val hasVisibleOverlay = buildList {
+            repeat(container.childCount) { index -> add(container.getChildAt(index)) }
+        }.any { child ->
+            child.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES &&
+                child.isAttachedToWindow && child.isShown
+        }
+        if (!hasVisibleOverlay) {
+            restoreInternalSettingUnderlay(container)
+            removeInternalSettingLayoutRegistration(container)
+            return
+        }
+        hideInternalSettingUnderlay(container)
+    }
+
+    private fun hideInternalSettingUnderlay(container: ViewGroup) {
+        val underlays = resolveInternalSettingUnderlays(container)
+        val toHide = synchronized(panelInstanceLock) {
+            val originals = internalSettingUnderlayOriginalVisibilities
+                .getOrPut(container) { WeakHashMap() }
+            underlays.filter { underlay ->
+                if (underlay.visibility != View.VISIBLE || !underlay.isShown) return@filter false
+                if (!originals.containsKey(underlay)) originals[underlay] = underlay.visibility
+                true
+            }
+        }
+        toHide.forEach { it.visibility = View.INVISIBLE }
+    }
+
+    private fun resolveInternalSettingUnderlays(container: ViewGroup): List<View> {
+        val structureToken = internalSettingContainerStructureToken(container)
+        synchronized(panelInstanceLock) {
+            val cached = internalSettingUnderlaysByContainer[container]
+                ?.mapNotNull(WeakReference<View>::get)
+                ?.takeIf { underlays ->
+                    internalSettingUnderlayStructureTokens[container] == structureToken &&
+                        underlays.all { isDescendantOf(it, container) }
+                }
+            if (cached != null) return cached
+        }
+        val resolved = LinkedHashSet<View>()
+        repeat(container.childCount) { index ->
+            collectInternalSettingUnderlayRoots(container.getChildAt(index), resolved)
+        }
+        synchronized(panelInstanceLock) {
+            internalSettingUnderlaysByContainer[container] = resolved.map(::WeakReference)
+            internalSettingUnderlayStructureTokens[container] = structureToken
+        }
+        return resolved.toList()
+    }
+
+    /**
+     * The settings surface has changed wrappers across WeType releases: older builds used a
+     * LinearLayout containing S10SettingRecyclerView, while newer variants place the settings
+     * keyboard itself below a FrameLayout/constraint wrapper. Only hide a branch which is wholly
+     * below the known overlay; a common parent that also owns the overlay must remain visible.
+     */
+    private fun collectInternalSettingUnderlayRoots(root: View, resolved: MutableSet<View>) {
+        if (containsInternalSettingOverlay(root)) {
+            (root as? ViewGroup)?.let { group ->
+                repeat(group.childCount) { index ->
+                    collectInternalSettingUnderlayRoots(group.getChildAt(index), resolved)
+                }
+            }
+            return
+        }
+        if (isInternalSettingUnderlayRoot(root)) {
+            resolved += root
+            return
+        }
+        (root as? ViewGroup)?.let { group ->
+            repeat(group.childCount) { index ->
+                collectInternalSettingUnderlayRoots(group.getChildAt(index), resolved)
+            }
+        }
+    }
+
+    private fun containsInternalSettingOverlay(root: View): Boolean {
+        if (root.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES) return true
+        if (root !is ViewGroup) return false
+        repeat(root.childCount) { index ->
+            if (containsInternalSettingOverlay(root.getChildAt(index))) return true
+        }
+        return false
+    }
+
+    private fun isInternalSettingUnderlayRoot(root: View): Boolean {
+        if (root.javaClass.name == WETYPE_SETTINGS_KEYBOARD_CLASS) return true
+        if (containsDescendantClass(root, WETYPE_SETTINGS_KEYBOARD_CLASS)) return true
+        return containsDescendantClass(root, WETYPE_SETTING_RECYCLER_VIEW)
+    }
+
+    private fun internalSettingContainerStructureToken(container: ViewGroup): Int {
+        fun token(view: View, remainingDepth: Int): Int {
+            var value = 17
+            value = 31 * value + System.identityHashCode(view)
+            value = 31 * value + view.javaClass.name.hashCode()
+            value = 31 * value + view.visibility
+            val group = view as? ViewGroup ?: return value
+            value = 31 * value + group.childCount
+            if (remainingDepth <= 0) return value
+            repeat(group.childCount) { index ->
+                value = 31 * value + token(group.getChildAt(index), remainingDepth - 1)
+            }
+            return value
+        }
+        // Settings overlays are shallow in practice. Six levels covers wrapper churn while keeping
+        // the global-layout reconciliation bounded.
+        return token(container, remainingDepth = 6)
+    }
+
+    private fun restoreInternalSettingUnderlay(container: ViewGroup) {
+        val originals = synchronized(panelInstanceLock) {
+            internalSettingUnderlayOriginalVisibilities.remove(container)
+                ?.entries
+                ?.toList()
+                .orEmpty()
+        }
+        originals.forEach { (view, original) ->
+            if (view.visibility == View.INVISIBLE) view.visibility = original
+        }
+    }
+
+    private fun containsDescendantClass(root: View, className: String): Boolean {
+        if (root.javaClass.name == className) return true
+        if (root !is ViewGroup) return false
+        repeat(root.childCount) { index ->
+            if (containsDescendantClass(root.getChildAt(index), className)) return true
+        }
+        return false
+    }
+
+    private fun hasAncestorClass(view: View, className: String): Boolean {
+        var current = view.parent as? View
+        while (current != null) {
+            if (current.javaClass.name == className) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun restoreAllPanelInstanceUnderlays(clearTrackedOverlays: Boolean) {
+        val panelContainers = synchronized(panelInstanceLock) {
+            panelUnderlayOriginalVisibilities.keys.toList()
+        }
+        panelContainers.forEach(::restorePanelUnderlay)
+        val settingContainers = synchronized(panelInstanceLock) {
+            internalSettingUnderlayOriginalVisibilities.keys.toList()
+        }
+        settingContainers.forEach(::restoreInternalSettingUnderlay)
+
+        synchronized(panelInstanceLock) { panelLayoutRegistrations.keys.toList() }
+            .forEach(::removePanelLayoutRegistration)
+        synchronized(panelInstanceLock) { internalSettingLayoutRegistrations.keys.toList() }
+            .forEach(::removeInternalSettingLayoutRegistration)
+
+        if (!clearTrackedOverlays) return
+        val panelListeners = synchronized(panelInstanceLock) {
+            panelAttachListeners.entries.map { it.key to it.value }.also { panelAttachListeners.clear() }
+        }
+        panelListeners.forEach { (view, listener) -> view.removeOnAttachStateChangeListener(listener) }
+        val settingListeners = synchronized(panelInstanceLock) {
+            internalSettingAttachListeners.entries.map { it.key to it.value }
+                .also { internalSettingAttachListeners.clear() }
+        }
+        settingListeners.forEach { (view, listener) -> view.removeOnAttachStateChangeListener(listener) }
+        synchronized(panelInstanceLock) {
+            panelRootsByContainer.clear()
+            panelContainerByRoot.clear()
+            panelUnderlaysByContainer.clear()
+            panelUnderlayStructureTokens.clear()
+            internalSettingContainers.clear()
+            internalSettingContainerByOverlay.clear()
+            internalSettingUnderlaysByContainer.clear()
+            internalSettingUnderlayStructureTokens.clear()
+            panelSyncPosted.clear()
+            internalSettingSyncPosted.clear()
+        }
+        currentPanelWallpaperTarget = null
     }
 
 
@@ -788,9 +1327,7 @@ internal object WeTypeAppearanceHooks {
                 }
             }
             hookConcreteImeServiceWindowLifecycle()
-            hookPanelSurfaceBackgroundSetters()
-            hookViewGroupAddView()
-            hookPanelVisibilityChanges()
+            hookPanelInstanceLifecycle()
             Log.i("Success: Hook WeType window blur")
         }.onFailure {
             Log.i("Failed: Hook WeType window blur")
@@ -799,9 +1336,28 @@ internal object WeTypeAppearanceHooks {
     }
 
     fun onAppearanceRuntimeDisabled() {
-        currentInputMethodService?.let { service ->
+        if (!isMainThread()) {
+            mainHandler.post { onAppearanceRuntimeDisabled() }
+            return
+        }
+        val services = synchronized(weTypeWindowStates) {
+            weTypeWindowStates.entries.map { (service, state) ->
+                state.blurApplyToken++
+                state.floatPopupBackgroundApplyToken++
+                state.windowBackgroundPending = false
+                state.windowVisible = false
+                state.blurEligible = false
+                service
+            }
+        }
+        services.forEach { service ->
             onWindowInactive(service, removeCarrier = true, reason = "appearanceDisabled")
         }
+        currentInputMethodService?.takeIf { service -> service !in services }?.let { service ->
+            onWindowInactive(service, removeCarrier = true, reason = "appearanceDisabled")
+        }
+        synchronized(weTypeWindowStates) { weTypeWindowStates.clear() }
+        currentInputMethodService = null
         wallpaperBitmapCache.clear()
         Log.i("Success: WeType appearance runtime disabled — window caches cleared")
     }
@@ -981,9 +1537,11 @@ internal object WeTypeAppearanceHooks {
                     state.blurEligible = state.windowVisible
                 }
                 "onWindowShown" -> {
+                    panelWindowVisible = true
                     state.windowVisible = true
                     state.blurEligible = true
                     state.computedVisibleImeHeightPx = null
+                    reconcilePanelInstances(inputMethodService)
                 }
                 "updateFullscreenMode" -> {
                     if (!state.windowVisible) return@runCatching
@@ -1000,6 +1558,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleWindowBlur(inputMethodService: Any) {
+        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
         val state = getWindowState(inputMethodService)
         if (!state.windowVisible) return
         val now = SystemClock.uptimeMillis()
@@ -1011,6 +1570,7 @@ internal object WeTypeAppearanceHooks {
                 val token = ++state.blurApplyToken
                 mainHandler.postDelayed(
                     {
+                        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return@postDelayed
                         val latestState = getWindowState(inputMethodService)
                         latestState.windowBackgroundPending = false
                         applyWindowBlurWhenReady(inputMethodService, token, 0)
@@ -1033,6 +1593,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun applyWindowBlurWhenReady(inputMethodService: Any, token: Int, attempt: Int) {
+        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
         if (!isMainThread()) {
             mainHandler.post { applyWindowBlurWhenReady(inputMethodService, token, attempt) }
             return
@@ -1083,6 +1644,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleBackgroundSettle(inputMethodService: Any, token: Int, remaining: Int) {
+        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
         if (remaining <= 0) return
         if (!isMainThread()) {
             mainHandler.post { scheduleBackgroundSettle(inputMethodService, token, remaining) }
@@ -1100,6 +1662,7 @@ internal object WeTypeAppearanceHooks {
 
             decorView.postDelayed({
                 runCatching {
+                    if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return@runCatching
                     val latestState = getWindowState(inputMethodService)
                     if (latestState.blurApplyToken != token) return@runCatching
                     if (!latestState.windowVisible || !latestState.blurEligible) return@runCatching
@@ -1313,6 +1876,7 @@ internal object WeTypeAppearanceHooks {
             if (runCatching { popupWindow.invokeMethodAs<View>("getContentView") }.getOrNull() != null) {
                 state.floatPopupWindow = popupWindow
             }
+            state.floatPopupReconcilePending = true
             return
         }
         if (state.floatPopupWindow === popupWindow) return
@@ -1326,7 +1890,6 @@ internal object WeTypeAppearanceHooks {
         state.floatPopupDecor = decorGroup
         state.floatPopupContent = contentView
         state.floatPopupOriginalBg = originalBg
-        state.floatPopupSetterLogKeys.clear()
         state.floatPopupOpaqueSnapshotLogged = false
         state.inputMethodService = inputMethodService
 
@@ -1369,6 +1932,7 @@ internal object WeTypeAppearanceHooks {
         applyFloatHighlightBackground(highlight, context, cornerRadii)
         carrier.visibility = View.VISIBLE
         highlight.visibility = View.VISIBLE
+        registerFloatPopupInstanceListeners(state, decorGroup)
         setupFloatKeyboardHeightListener(inputMethodService, context, state, contentView, cornerRadii)
         Log.i(
             "Success: Apply WeType float keyboard blur content=${contentView.javaClass.name} " +
@@ -1438,6 +2002,7 @@ internal object WeTypeAppearanceHooks {
         restoreHostBackgrounds: Boolean = true
     ) {
         state.floatPopupBackgroundApplyToken++
+        unregisterFloatPopupInstanceListeners(state)
         state.floatPopupRegisteredViews.forEach { view ->
             state.floatPopupHeightChangeListener?.let { view.removeOnLayoutChangeListener(it) }
         }
@@ -1462,10 +2027,82 @@ internal object WeTypeAppearanceHooks {
         state.floatPopupHighlight = null
         state.floatPopupOriginalBg = null
         state.floatPopupHeightChangeListener = null
-        state.floatPopupSetterLogKeys.clear()
+        state.floatPopupObservedView = null
+        state.floatPopupGlobalLayoutListener = null
+        state.floatPopupPreDrawListener = null
+        state.floatPopupAttachListener = null
+        state.floatPopupReconcilePending = false
         state.floatPopupOpaqueSnapshotLogged = false
-        state.floatPopupLastRefreshUptimeMs = 0L
-        state.floatPopupLastRefreshReason = null
+    }
+
+    private fun registerFloatPopupInstanceListeners(state: WeTypeWindowState, decor: ViewGroup) {
+        unregisterFloatPopupInstanceListeners(state)
+        val observer = runCatching { decor.viewTreeObserver }.getOrNull() ?: return
+        if (!observer.isAlive) return
+        val globalLayout = ViewTreeObserver.OnGlobalLayoutListener {
+            if (!state.windowVisible || state.floatPopupWindow == null) return@OnGlobalLayoutListener
+            state.floatPopupReconcilePending = true
+        }
+        val preDraw = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!state.windowVisible || state.floatPopupWindow == null) return true
+                if (!state.floatPopupReconcilePending) return true
+                state.floatPopupReconcilePending = false
+                runCatching {
+                    val currentDecor = state.floatPopupDecor ?: return@runCatching
+                    val currentContent = state.floatPopupContent ?: return@runCatching
+                    clearFloatKeyboardReferenceTree(currentDecor, state)
+                    if (!isViewInside(currentContent, currentDecor)) {
+                        clearFloatKeyboardReferenceTree(currentContent, state)
+                    }
+                    val height = resolveFloatPopupHeight(currentDecor, currentContent)
+                    updateFloatOverlayLayout(state.floatPopupCarrier, height)
+                    updateFloatOverlayLayout(state.floatPopupHighlight, height)
+                }.onFailure { error ->
+                    Log.i("Failed: Reconcile float keyboard instance")
+                    Log.i(error)
+                }
+                return true
+            }
+        }
+        observer.addOnGlobalLayoutListener(globalLayout)
+        observer.addOnPreDrawListener(preDraw)
+        val attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                if (state.floatPopupWindow != null) state.floatPopupReconcilePending = true
+            }
+
+            override fun onViewDetachedFromWindow(view: View) {
+                if (state.floatPopupObservedView === view) state.floatPopupReconcilePending = false
+            }
+        }
+        decor.addOnAttachStateChangeListener(attachListener)
+        state.floatPopupObservedView = decor
+        state.floatPopupGlobalLayoutListener = globalLayout
+        state.floatPopupPreDrawListener = preDraw
+        state.floatPopupAttachListener = attachListener
+        state.floatPopupReconcilePending = true
+    }
+
+    private fun unregisterFloatPopupInstanceListeners(state: WeTypeWindowState) {
+        val observed = state.floatPopupObservedView
+        val globalLayout = state.floatPopupGlobalLayoutListener
+        val preDraw = state.floatPopupPreDrawListener
+        if (observed != null) {
+            state.floatPopupAttachListener?.let { listener ->
+                runCatching { observed.removeOnAttachStateChangeListener(listener) }
+            }
+            val observer = runCatching { observed.viewTreeObserver }.getOrNull()
+            if (observer != null && observer.isAlive) {
+                globalLayout?.let { listener -> runCatching { observer.removeOnGlobalLayoutListener(listener) } }
+                preDraw?.let { listener -> runCatching { observer.removeOnPreDrawListener(listener) } }
+            }
+        }
+        state.floatPopupObservedView = null
+        state.floatPopupGlobalLayoutListener = null
+        state.floatPopupPreDrawListener = null
+        state.floatPopupAttachListener = null
+        state.floatPopupReconcilePending = false
     }
 
     private fun setupFloatKeyboardHeightListener(
@@ -1519,81 +2156,6 @@ internal object WeTypeAppearanceHooks {
             parent.addOnLayoutChangeListener(listener)
             state.floatPopupRegisteredViews.add(parent)
         }
-    }
-
-    private fun scheduleFloatKeyboardBackgroundRefresh(
-        state: WeTypeWindowState,
-        decor: ViewGroup,
-        content: View,
-        context: Context,
-        cornerRadii: WeTypeCornerRadii,
-        reason: String
-    ) {
-        val now = SystemClock.uptimeMillis()
-        val quickRepeat = now - state.floatPopupLastRefreshUptimeMs in 0..WETYPE_FLOAT_REFRESH_DEDUP_MS
-        ensureFloatPopupWindowTransparent(state)
-        val mustRefresh = reason == "addView" || reason == "setter" || reason == "visibility"
-        if (state.floatPopupDecor === decor &&
-            state.floatPopupContent === content &&
-            quickRepeat &&
-            !mustRefresh &&
-            state.floatPopupLastRefreshReason == reason
-        ) return
-        state.floatPopupLastRefreshUptimeMs = now
-        state.floatPopupLastRefreshReason = reason
-        val token = ++state.floatPopupBackgroundApplyToken
-        val passes = when (reason) {
-            "initial" -> WETYPE_FLOAT_REFRESH_INITIAL_DELAYS_MS
-            "addView" -> WETYPE_FLOAT_REFRESH_ADD_VIEW_DELAYS_MS
-            "visibility", "setter" -> WETYPE_FLOAT_REFRESH_VISIBILITY_DELAYS_MS
-            else -> WETYPE_FLOAT_REFRESH_REATTACH_DELAYS_MS
-        }
-        passes.forEach { delay ->
-            mainHandler.postDelayed({
-                if (state.floatPopupBackgroundApplyToken != token) return@postDelayed
-                if (state.floatPopupWindow == null || state.floatPopupDecor !== decor) return@postDelayed
-                runCatching {
-                    if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
-                        removeFloatKeyboardCarrier(state)
-                        return@runCatching
-                    }
-                    ensureFloatPopupWindowTransparent(state)
-                    clearFloatKeyboardReferenceTree(decor, state)
-                    if (!isViewInside(content, decor)) clearFloatKeyboardReferenceTree(content, state)
-                    val height = resolveFloatPopupHeight(decor, content)
-                    updateFloatOverlayLayout(state.floatPopupCarrier, height)
-                    updateFloatOverlayLayout(state.floatPopupHighlight, height)
-                    state.floatPopupCarrier?.let { applyFloatCarrierBackground(it, decor, context, cornerRadii) }
-                    state.floatPopupHighlight?.let { applyFloatHighlightBackground(it, context, cornerRadii) }
-                }.onFailure {
-                    Log.i("Failed: Refresh float keyboard background after $reason")
-                    Log.i(it)
-                }
-            }, delay)
-        }
-    }
-
-    private fun scheduleFloatKeyboardBackgroundRefreshForView(
-        state: WeTypeWindowState,
-        view: View,
-        reason: String
-    ) {
-        val decor = state.floatPopupDecor ?: return
-        val content = state.floatPopupContent ?: view
-        val context = content.context
-        val cornerRadiusPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            WeTypeSettings.getCornerRadiusXposed(context).toFloat(),
-            context.resources.displayMetrics
-        )
-        scheduleFloatKeyboardBackgroundRefresh(
-            state,
-            decor,
-            content,
-            context,
-            WeTypeCornerRadii.uniform(cornerRadiusPx),
-            reason
-        )
     }
 
     private fun updateFloatOverlayLayout(view: View?, height: Int) {
@@ -1686,12 +2248,6 @@ internal object WeTypeAppearanceHooks {
         }
     }
 
-    private fun logFloatPopupSetterHit(state: WeTypeWindowState, view: View, setter: String, value: Any?) {
-        // Setter diagnostics are intentionally disabled in normal builds. They were useful for
-        // locating the two native float surfaces, but formatting/logging them during keyboard
-        // transitions adds avoidable main-thread work.
-    }
-
     private fun isLargeFloatNativeSurface(view: View, state: WeTypeWindowState): Boolean {
         if (view.javaClass != View::class.java || view.background == null) return false
         val content = state.floatPopupContent ?: return false
@@ -1738,56 +2294,6 @@ internal object WeTypeAppearanceHooks {
             view.background != null
     }
 
-    private fun clearFloatKeyboardTransitionSurfaceTree(
-        view: View,
-        state: WeTypeWindowState,
-        assumeFloatTree: Boolean = false
-    ) {
-        if (isFloatOverlayView(view) || isImagePreviewProtectedTree(view)) return
-        val previousGuard = floatPopupContentSetterGuard.get() == true
-        floatPopupContentSetterGuard.set(true)
-        try {
-            clearFloatKeyboardTransitionSurfaceTreeInternal(view, state, 0, assumeFloatTree)
-        } finally {
-            floatPopupContentSetterGuard.set(previousGuard)
-        }
-    }
-
-    private fun clearFloatKeyboardTransitionSurfaceTreeInternal(
-        view: View,
-        state: WeTypeWindowState,
-        depth: Int,
-        insideFloatTree: Boolean
-    ) {
-        if (depth > 8 || isFloatOverlayView(view) || isImagePreviewProtectedTree(view)) return
-        val className = view.javaClass.name
-        val isFloatTree = insideFloatTree ||
-            className.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX) ||
-            className.startsWith(WETYPE_FLOATVIEW_PACKAGE_PREFIX) ||
-            className in FLOAT_KEYBOARD_VIEW_CLASSES ||
-            isActiveFloatPopupView(view, state)
-
-        if (isFloatTree) {
-            val background = view.background
-            if (background != null && !isTransparentColorDrawable(background)) {
-                state.floatPopupClearedBackgrounds.putIfAbsent(view, background)
-                view.setBackgroundColor(Color.TRANSPARENT)
-            }
-            if (view is ImageView &&
-                view.scaleType == ImageView.ScaleType.FIT_XY &&
-                view.drawable != null
-            ) {
-                state.floatPopupClearedImages.putIfAbsent(view, view.drawable)
-                view.setImageDrawable(null)
-            }
-        }
-
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            clearFloatKeyboardTransitionSurfaceTreeInternal(group.getChildAt(index), state, depth + 1, isFloatTree)
-        }
-    }
-
     private fun isTransparentColorDrawable(drawable: Drawable): Boolean =
         drawable is ColorDrawable && drawable.color == Color.TRANSPARENT
 
@@ -1804,14 +2310,13 @@ internal object WeTypeAppearanceHooks {
         floatPopupContentSetterGuard.set(true)
         try {
             state.floatPopupClearedBackgrounds.forEach { (view, background) ->
-                if (view is ImageView && view.scaleType == ImageView.ScaleType.FIT_XY) {
-                    view.setImageDrawable(background)
-                } else {
+                val current = view.background
+                if (current == null || isTransparentColorDrawable(current)) {
                     view.background = background
                 }
             }
             state.floatPopupClearedImages.forEach { (imageView, drawable) ->
-                imageView.setImageDrawable(drawable)
+                if (imageView.drawable == null) imageView.setImageDrawable(drawable)
             }
         } finally {
             floatPopupContentSetterGuard.set(previousGuard)
@@ -1869,9 +2374,8 @@ internal object WeTypeAppearanceHooks {
             state.blurEligible = false
             state.computedVisibleImeHeightPx = null
             state.blurApplyToken++
-            if (panelHideActive) {
-                restorePanelBackgroundViews(resolveRootView(inputMethodService) ?: panelRootView)
-            }
+            panelWindowVisible = false
+            restoreAllPanelInstanceUnderlays(clearTrackedOverlays = true)
             panelHideEnabled = false
             hideBackgroundCarrier(state)
             removeFloatKeyboardCarrier(state)
@@ -2023,7 +2527,7 @@ internal object WeTypeAppearanceHooks {
             cornerRadii = cornerRadii,
             color = WeTypeSettings.getCurrentBackgroundColorXposed(context),
             colorsHash = runCatching {
-                WeTypeSettings.getCurrentBackgroundColorsXposed(context)?.contentHashCode() ?: 0
+                WeTypeSettings.getCurrentBackgroundColorsXposed(context).contentHashCode()
             }.getOrDefault(0),
             blurRadius = WeTypeSettings.getBlurRadiusXposed(context),
             edgeHighlightEnabled = WeTypeSettings.isEdgeHighlightEnabledXposed(context),
@@ -2581,851 +3085,6 @@ internal object WeTypeAppearanceHooks {
         view.invalidateOutline()
     }
 
-    private fun restoreReferenceUnderlayAlphaLeases() {
-        val leases = referenceUnderlayAlphaLeases.entries.toList()
-        referenceUnderlayAlphaLeases.clear()
-        leases.forEach { (view, lease) ->
-            if (view.alpha == lease.appliedAlpha) {
-                view.alpha = lease.originalAlpha
-                view.invalidate()
-            }
-        }
-    }
-
-    private fun restoreReferenceAlphaLeases() {
-        restoreReferenceUnderlayAlphaLeases()
-    }
-
-    private fun restorePanelSurfaceBackgroundLeases() {
-        val leases = panelSurfaceBackgrounds.entries.toList()
-        panelSurfaceBackgrounds.clear()
-        if (leases.isEmpty()) return
-        val previousGuard = panelSurfaceBackgroundGuard.get() == true
-        panelSurfaceBackgroundGuard.set(true)
-        try {
-            leases.forEach { (view, lease) ->
-                if (view.background === lease.applied) {
-                    view.background = lease.original
-                    view.invalidate()
-                }
-            }
-        } finally {
-            panelSurfaceBackgroundGuard.set(previousGuard)
-        }
-    }
-
-    private fun restorePanelContentLeases() {
-        // Host visibility stays untouched. Only undo alpha mutations created by this module.
-        restoreReferenceAlphaLeases()
-        restorePanelSurfaceBackgroundLeases()
-    }
-
-    private fun restoreExactReferenceBackgroundViews(root: View) {
-        restorePanelContentLeases()
-    }
-
-    private fun restoreReferencePanelState(root: View, reason: String) {
-        panelTransitionGeneration++
-        logPanelTransition("restore:$reason") {
-            "restore reason=$reason trigger=${shortPanelClassName(activePanelClassName)} leases=${referenceUnderlayAlphaLeases.size}"
-        }
-        restoreExactReferenceBackgroundViews(root)
-        reattachTranslatingCandidateTopViews()
-        panelChromeAttachListeners.forEach { (view, listener) ->
-            view.removeOnAttachStateChangeListener(listener)
-        }
-        panelChromeAttachListeners.clear()
-        panelChromePreDrawListeners.forEach { (view, listener) ->
-            runCatching { view.viewTreeObserver.removeOnPreDrawListener(listener) }
-        }
-        panelChromePreDrawListeners.clear()
-        panelRootView = null
-        activePanelClassName = null
-        activePanelViewReference = null
-        activePanelActivatedUptimeMs = 0L
-        lastPanelRefreshViewReference = null
-        lastPanelRefreshUptimeMs = 0L
-        lastPanelRefreshWasReady = false
-        panelHideActive = false
-        restoreActiveTranslationOverlay()
-    }
-
-    private fun preparePanelBeforeVisible(view: View) {
-        panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
-        val className = view.javaClass.name
-        prepareTranslationPanelOwnership(view, className, "preVisible")
-        if (!panelHideEnabled) return
-        if (!isPanelOverlayView(view, className)) return
-
-        takeoverReferencePanelOverlay(view, "preVisible")
-        // Clear opaque host chrome before the first paint so clipboard/emoji open does not
-        // flash the default white/black square. Content cells stay host-owned.
-        clearConfirmedPanelRootBackground(view)
-        clearPanelSurfaceBackgrounds(view)
-        val root = view.rootView ?: panelRootView ?: view
-        panelRootView = root
-        restoreActivePanelContentTree(view)
-        schedulePanelChromePreDrawClear(view)
-        refreshPanelWindowSurface(view)
-    }
-
-    private fun preparePanelBeforeAdded(view: View) {
-        panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
-        val className = view.javaClass.name
-        prepareTranslationPanelOwnership(view, className, "preAdd")
-        if (!panelHideEnabled) return
-        if (isPanelOverlayView(view, className)) {
-            // Some clipboard/emoji panels are created already-visible and never call
-            // setVisibility(VISIBLE). Clear their chrome before ViewGroup.addView attaches
-            // them, then use pre-draw as the last guard before the first frame.
-            preparePanelBeforeVisible(view)
-            return
-        }
-        if (panelHideActive && isPanelSurfaceBackgroundView(view, className)) {
-            clearPanelSurfaceBackgrounds(view)
-        }
-    }
-
-    private fun schedulePanelChromePreDrawClear(view: View) {
-        if (!view.isAttachedToWindow) {
-            if (panelChromeAttachListeners.containsKey(view)) return
-            val attachListener = object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(attached: View) {
-                    panelChromeAttachListeners.remove(attached)
-                    attached.removeOnAttachStateChangeListener(this)
-                    if (panelHideEnabled && isPanelOverlayView(attached, attached.javaClass.name)) {
-                        clearConfirmedPanelRootBackground(attached)
-                        clearPanelSurfaceBackgrounds(attached)
-                        restoreActivePanelContentTree(attached)
-                        schedulePanelChromePreDrawClear(attached)
-                    }
-                }
-
-                override fun onViewDetachedFromWindow(detached: View) {
-                    panelChromeAttachListeners.remove(detached)
-                    detached.removeOnAttachStateChangeListener(this)
-                }
-            }
-            panelChromeAttachListeners[view] = attachListener
-            view.addOnAttachStateChangeListener(attachListener)
-            return
-        }
-        if (panelChromePreDrawListeners.containsKey(view)) return
-        val observer = runCatching { view.viewTreeObserver }.getOrNull() ?: return
-        if (!observer.isAlive) return
-        val listener = object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                panelChromePreDrawListeners.remove(view)
-                runCatching { view.viewTreeObserver.removeOnPreDrawListener(this) }
-                if (panelHideEnabled && isPanelOverlayView(view, view.javaClass.name)) {
-                    clearConfirmedPanelRootBackground(view)
-                    clearPanelSurfaceBackgrounds(view)
-                    restoreActivePanelContentTree(view)
-                    if (isCurrentActivePanel(view) && isVisiblePanelOverlay(view)) {
-                        hidePanelBackgroundViewsNowAndLater(view)
-                    }
-                }
-                return true
-            }
-        }
-        panelChromePreDrawListeners[view] = listener
-        observer.addOnPreDrawListener(listener)
-    }
-
-    private fun hookPanelSurfaceBackgroundSetters() {
-        runCatching {
-            View::class.java.getMethod("setBackground", Drawable::class.java)
-                .hookBefore { param ->
-                    if (!clearFloatPopupDrawableBackground(param)) {
-                        clearPanelSurfaceDrawableBackground(param)
-                    }
-                }
-        }
-        runCatching {
-            View::class.java.getMethod("setBackgroundDrawable", Drawable::class.java)
-                .hookBefore { param ->
-                    if (!clearFloatPopupDrawableBackground(param)) {
-                        clearPanelSurfaceDrawableBackground(param)
-                    }
-                }
-        }
-        runCatching {
-            View::class.java.getMethod("setBackgroundColor", Int::class.javaPrimitiveType)
-                .hookBefore { param ->
-                    if (!clearFloatPopupColorBackground(param)) {
-                        clearPanelSurfaceColorBackground(param)
-                    }
-                }
-        }
-        runCatching {
-            ImageView::class.java.getMethod("setImageDrawable", Drawable::class.java)
-                .hookBefore { param -> clearFloatPopupImageDrawable(param) }
-        }
-    }
-
-    private fun clearFloatPopupDrawableBackground(param: HookParam): Boolean {
-        if (floatPopupContentSetterGuard.get() == true) return false
-        val view = param.thisObject as? View ?: return false
-        val state = findActiveFloatStateForView(view) ?: return false
-        if (isFloatOverlayView(view)) return false
-        val className = view.javaClass.name
-        if (view is ViewGroup || className in FLOAT_KEYBOARD_VIEW_CLASSES) {
-            param.args[0] = Color.TRANSPARENT.toDrawable()
-        } else {
-            param.args[0] = null
-        }
-        state.floatPopupClearedBackgrounds.putIfAbsent(view, view.background)
-        logFloatPopupSetterHit(state, view, "background", param.args.getOrNull(0))
-        return true
-    }
-
-    private fun clearFloatPopupColorBackground(param: HookParam): Boolean {
-        if (floatPopupContentSetterGuard.get() == true) return false
-        val view = param.thisObject as? View ?: return false
-        val state = findActiveFloatStateForView(view) ?: return false
-        if (isFloatOverlayView(view)) return false
-        state.floatPopupClearedBackgrounds.putIfAbsent(view, view.background)
-        logFloatPopupSetterHit(state, view, "backgroundColor", param.args.getOrNull(0))
-        param.args[0] = Color.TRANSPARENT
-        return true
-    }
-
-    private fun clearFloatPopupImageDrawable(param: HookParam) {
-        if (floatPopupContentSetterGuard.get() == true) return
-        val imageView = param.thisObject as? ImageView ?: return
-        if (imageView.scaleType != ImageView.ScaleType.FIT_XY) return
-        val state = findActiveFloatStateForView(imageView) ?: return
-        state.floatPopupClearedImages.putIfAbsent(imageView, imageView.drawable)
-        logFloatPopupSetterHit(state, imageView, "imageDrawable", param.args.getOrNull(0))
-        param.args[0] = null
-    }
-
-    private fun handleFloatPopupViewAdded(parent: ViewGroup, child: View) {
-        if (isFloatOverlayView(child)) return
-        val state = synchronized(weTypeWindowStates) {
-            weTypeWindowStates.values.firstOrNull { candidate ->
-                isActiveFloatPopupView(parent, candidate) ||
-                    isActiveFloatPopupView(child, candidate)
-            }
-        } ?: return
-        clearFloatKeyboardTransitionSurfaceTree(parent, state)
-        clearFloatKeyboardTransitionSurfaceTree(
-            child,
-            state,
-            assumeFloatTree = isActiveFloatPopupView(parent, state)
-        )
-        clearFloatKeyboardReferenceTree(parent, state)
-        clearFloatKeyboardReferenceTree(child, state)
-        val decor = state.floatPopupDecor ?: parent
-        val content = state.floatPopupContent ?: child
-        val context = content.context
-        val cornerRadiusPx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            WeTypeSettings.getCornerRadiusXposed(context).toFloat(),
-            context.resources.displayMetrics
-        )
-        scheduleFloatKeyboardBackgroundRefresh(
-            state,
-            decor,
-            content,
-            context,
-            WeTypeCornerRadii.uniform(cornerRadiusPx),
-            "addView"
-        )
-    }
-
-    private fun prepareFloatPopupViewBeforeAdded(parent: ViewGroup, child: View) {
-        if (isFloatOverlayView(child)) return
-        val state = synchronized(weTypeWindowStates) {
-            weTypeWindowStates.values.firstOrNull { candidate ->
-                isActiveFloatPopupView(parent, candidate) ||
-                    isActiveFloatPopupView(child, candidate)
-            }
-        } ?: return
-        // Clear before attachment so a page transition cannot expose the host's opaque
-        // background for one frame between addView and the after-hook.
-        ensureFloatPopupWindowTransparent(state)
-        clearFloatKeyboardTransitionSurfaceTree(parent, state)
-        clearFloatKeyboardTransitionSurfaceTree(
-            child,
-            state,
-            assumeFloatTree = isActiveFloatPopupView(parent, state)
-        )
-        clearFloatKeyboardReferenceTree(parent, state)
-        clearFloatKeyboardReferenceTree(child, state)
-    }
-
-    private fun refreshFloatPopupViewVisibility(view: View) {
-        val state = findActiveFloatStateForView(view) ?: return
-        clearFloatKeyboardReferenceTree(view, state)
-        scheduleFloatKeyboardBackgroundRefreshForView(state, view, "visibility")
-    }
-
-    private fun findActiveFloatStateForView(view: View): WeTypeWindowState? =
-        synchronized(weTypeWindowStates) {
-            weTypeWindowStates.values.firstOrNull { state ->
-                state.floatPopupWindow != null && state.floatPopupClearedBackgrounds.containsKey(view)
-            }
-        }
-
-    private fun isActiveFloatPopupView(view: View, state: WeTypeWindowState): Boolean {
-        if (state.floatPopupWindow == null) return false
-        if (state.floatPopupClearedBackgrounds.containsKey(view)) return true
-        if (view is ImageView && state.floatPopupClearedImages.containsKey(view)) return true
-        if (state.floatPopupDecor === view || state.floatPopupContent === view) return true
-        if (isInsideActiveFloatPopupTree(view, state)) return true
-        if (sharesActiveFloatPopupWindow(view, state)) return true
-        val parent = view.parent as? View
-        if (parent != null && sharesActiveFloatPopupWindow(parent, state)) return true
-        return false
-    }
-
-    private fun isInsideActiveFloatPopupTree(view: View, state: WeTypeWindowState): Boolean {
-        val decor = state.floatPopupDecor
-        val content = state.floatPopupContent
-        if (decor != null && (view === decor || isViewInside(view, decor))) return true
-        if (content != null && (view === content || isViewInside(view, content))) return true
-        val className = view.javaClass.name
-        return className.startsWith(WETYPE_FLOAT_PACKAGE_PREFIX) ||
-            className.startsWith(WETYPE_FLOATVIEW_PACKAGE_PREFIX) ||
-            className in FLOAT_KEYBOARD_VIEW_CLASSES ||
-            isLargeFloatNativeSurface(view, state)
-    }
-
-    private fun sharesActiveFloatPopupWindow(view: View, state: WeTypeWindowState): Boolean {
-        val decor = state.floatPopupDecor
-        val content = state.floatPopupContent
-        val viewRoot = view.rootView
-        if (decor != null) {
-            if (viewRoot != null && viewRoot === decor.rootView) return true
-            if (view.windowToken != null && view.windowToken === decor.windowToken) return true
-        }
-        if (content != null) {
-            if (viewRoot != null && viewRoot === content.rootView) return true
-            if (view.windowToken != null && view.windowToken === content.windowToken) return true
-        }
-        return false
-    }
-
-    private fun clearPanelSurfaceDrawableBackground(param: HookParam) {
-        if (panelSurfaceBackgroundGuard.get() == true || !panelHideEnabled || !panelHideActive) return
-        val view = param.thisObject as? View ?: return
-        if (!isPanelSurfaceBackgroundView(view, view.javaClass.name)) return
-        val requested = param.args.getOrNull(0) as? Drawable
-        val previous = panelSurfaceBackgrounds[view]
-        if (previous != null) {
-            if (requested !== previous.applied && !(requested is ColorDrawable && requested.color == Color.TRANSPARENT)) {
-                previous.original = requested
-            }
-            param.args[0] = previous.applied
-            return
-        }
-        val applied = Color.TRANSPARENT.toDrawable()
-        panelSurfaceBackgrounds[view] = PanelBackgroundLease(requested, applied)
-        param.args[0] = applied
-    }
-
-    private fun clearPanelSurfaceColorBackground(param: HookParam) {
-        if (panelSurfaceBackgroundGuard.get() == true || !panelHideEnabled || !panelHideActive) return
-        val view = param.thisObject as? View ?: return
-        if (!isPanelSurfaceBackgroundView(view, view.javaClass.name)) return
-        val previous = panelSurfaceBackgrounds[view]
-        if (previous != null) {
-            if (view.background !== previous.applied) previous.original = view.background
-            param.args[0] = Color.TRANSPARENT
-            view.post { applyPanelBackgroundLease(view) }
-            return
-        }
-        val applied = Color.TRANSPARENT.toDrawable()
-        panelSurfaceBackgrounds[view] = PanelBackgroundLease(view.background, applied)
-        param.args[0] = Color.TRANSPARENT
-        view.post { applyPanelBackgroundLease(view) }
-    }
-
-    private fun hookViewGroupAddView() {
-        if (panelAddViewHookInstalled) return
-        runCatching {
-            val addView = ViewGroup::class.java.getMethod(
-                "addView",
-                View::class.java,
-                Int::class.javaPrimitiveType!!,
-                ViewGroup.LayoutParams::class.java
-            )
-            addView.hookBefore { param ->
-                val parent = param.thisObject as? ViewGroup ?: return@hookBefore
-                val view = param.args.getOrNull(0) as? View ?: return@hookBefore
-                preparePanelBeforeAdded(view)
-                prepareFloatPopupViewBeforeAdded(parent, view)
-            }
-            addView.hookAfter { param ->
-                val parent = param.thisObject as? ViewGroup ?: return@hookAfter
-                val view = param.args.getOrNull(0) as? View ?: return@hookAfter
-                handlePanelViewAdded(view)
-                handleFloatPopupViewAdded(parent, view)
-            }
-            panelAddViewHookInstalled = true
-            Log.i("Success: Hook WeType panel addView")
-        }.onFailure {
-            Log.i("Failed: Hook WeType panel addView")
-            Log.i(it)
-        }
-    }
-
-    private fun hookPanelVisibilityChanges() {
-        if (panelVisibilityHookInstalled) return
-        runCatching {
-            val setVisibility = View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType)
-            setVisibility.hookAfter { param ->
-                val view = param.thisObject as? View ?: return@hookAfter
-                val visibility = param.args.getOrNull(0) as? Int ?: return@hookAfter
-                if (visibility == View.VISIBLE) {
-                    handlePanelVisibilityChanged(view)
-                    refreshFloatPopupViewVisibility(view)
-                } else {
-                    handlePanelVisibilityHidden(view)
-                }
-            }
-            panelVisibilityHookInstalled = true
-            Log.i("Success: Hook WeType panel visibility changes")
-        }.onFailure {
-            Log.i("Failed: Hook WeType panel visibility changes")
-            Log.i(it)
-        }
-    }
-
-    private fun handlePanelViewAdded(view: View) {
-        panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
-        val className = view.javaClass.name
-        repairStaleModuleCarrierForLandscapeNumeric(view, className, "added")
-        prepareTranslationPanelOwnership(view, className, "added")
-        if (isWeTypeKeyboardContainer(view, className)) {
-            if (panelHideActive) {
-                scheduleKeyboardReturnRestore(view, "keyboardAdded")
-            } else {
-                view.post {
-                    restoreReferenceAlphaLeases()
-                    reattachTranslatingCandidateTopViews()
-                }
-            }
-            return
-        }
-        if (className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) {
-            if (!panelHideEnabled) return
-            takeoverReferencePanelOverlay(view, "added")
-            hidePanelBackgroundViewsNowAndLater(view)
-            return
-        }
-    }
-
-    private fun handlePanelVisibilityChanged(view: View) {
-        panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
-        val className = view.javaClass.name
-        repairStaleModuleCarrierForLandscapeNumeric(view, className, "visible")
-        prepareTranslationPanelOwnership(view, className, "visible")
-        if (isWeTypeKeyboardContainer(view, className) && view.visibility == View.VISIBLE) {
-            scheduleKeyboardReturnRestore(view, "keyboardVisible")
-            return
-        }
-        if (panelHideEnabled &&
-            className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES &&
-            view.visibility == View.VISIBLE
-        ) {
-            takeoverReferencePanelOverlay(view, "visible")
-            hidePanelBackgroundViewsNowAndLater(view)
-            return
-        }
-        if (panelHideEnabled &&
-            panelHideActive &&
-            className in WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES &&
-            view.visibility == View.VISIBLE
-        ) {
-            // Candidate/handwriting views can become visible while the active panel is
-            // still settling. Their visibility is not a keyboard-return signal.
-            return
-        }
-    }
-
-    private fun handlePanelVisibilityHidden(view: View) {
-        val className = view.javaClass.name
-        if (isTranslationPanelView(view, className)) {
-            releaseTranslationOverlayLease(view)
-            return
-        }
-        if (!panelHideActive) return
-        if (className !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) return
-        if (activePanelViewReference?.get() !== view) return
-        val generation = panelTransitionGeneration
-        view.post {
-            if (panelTransitionGeneration == generation && activePanelViewReference?.get() === view) {
-                restorePanelBackgroundViews(view)
-            }
-        }
-    }
-
-    private fun scheduleKeyboardReturnRestore(view: View, reason: String) {
-        val root = view.rootView ?: panelRootView ?: view
-        val generation = panelTransitionGeneration
-        fun restoreOnce(stage: String) {
-            if (panelTransitionGeneration != generation) return
-            if (panelHideActive) {
-                restorePanelBackgroundViews(root)
-            } else {
-                restoreReferenceAlphaLeases()
-                restorePanelSurfaceBackgroundLeases()
-                reattachTranslatingCandidateTopViews()
-                restoreActiveTranslationOverlay()
-            }
-            diagPanel("$reason restore stage=$stage root=${panelViewState(root)}")
-        }
-        WETYPE_PANEL_KEYBOARD_RETURN_RESTORE_DELAYS_MS.forEach { delay ->
-            if (delay == 0L) {
-                view.post { restoreOnce("post") }
-            } else {
-                view.postDelayed({ restoreOnce("${delay}ms") }, delay)
-            }
-        }
-    }
-
-    private fun prepareTranslationPanelOwnership(view: View, className: String, reason: String) {
-        if (isTranslationPanelView(view, className)) {
-            // Translation is an upward host overlay, not a mutually-exclusive base keyboard panel.
-            // Track it separately so clipboard/common-phrase/emoji base-panel leases never clear
-            // its input, translated text, scroll, or visibility state.
-            translationOverlayLease = TranslationOverlayLeasePolicy.activate(
-                previous = translationOverlayLease,
-                generation = ++translationOverlayGeneration,
-                overlayId = className,
-                stateToken = translationStateToken(view)
-            )
-            translationOverlayViewReference = WeakReference(view)
-            diagPanel("translation overlayLease reason=$reason panel=${panelViewState(view)}")
-        }
-    }
-
-    private fun releaseTranslationOverlayLease(view: View) {
-        if (translationOverlayViewReference?.get() === view) {
-            translationOverlayViewReference = null
-            translationOverlayLease = null
-        }
-    }
-
-    private fun translationStateToken(view: View): String =
-        "${view.javaClass.name}@${System.identityHashCode(view)}"
-
-    private fun restoreActiveTranslationOverlay() {
-        // Translation content is host-owned; panel code holds no lease on it.
-    }
-
-    private fun rememberActivePanelOverlay(view: View) {
-        if (activePanelViewReference?.get() !== view || activePanelClassName != view.javaClass.name) {
-            activePanelActivatedUptimeMs = SystemClock.uptimeMillis()
-        }
-        panelHideActive = true
-        panelRootView = view.rootView
-        activePanelClassName = view.javaClass.name
-        activePanelViewReference = WeakReference(view)
-    }
-
-    private fun takeoverReferencePanelOverlay(view: View, reason: String) {
-        val previous = activePanelViewReference?.get()
-        if (panelHideActive && previous !== view) {
-            restoreReferenceAlphaLeases()
-            restorePanelSurfaceBackgroundLeases()
-            reattachTranslatingCandidateTopViews()
-            activePanelClassName = null
-            activePanelViewReference = null
-            panelHideActive = false
-            panelTransitionGeneration++
-            diagPanel("handoff reason=$reason new=${panelViewState(view)}")
-        }
-        rememberActivePanelOverlay(view)
-    }
-
-    private fun isCurrentActivePanel(view: View?): Boolean {
-        view ?: return false
-        return panelHideActive && activePanelViewReference?.get() === view
-    }
-
-    private fun shouldSkipDuplicatePanelRefresh(view: View): Boolean {
-        val now = SystemClock.uptimeMillis()
-        val ready = isPanelOverlayReadyForRefresh(view)
-        val lastView = lastPanelRefreshViewReference?.get()
-        val skip = lastView === view &&
-            activePanelClassName == view.javaClass.name &&
-            now - lastPanelRefreshUptimeMs in 0..WETYPE_PANEL_REFRESH_DEDUP_MS &&
-            !(ready && !lastPanelRefreshWasReady)
-        lastPanelRefreshViewReference = WeakReference(view)
-        lastPanelRefreshUptimeMs = now
-        lastPanelRefreshWasReady = ready || (skip && lastPanelRefreshWasReady)
-        return skip
-    }
-
-    private fun isPanelOverlayReadyForRefresh(view: View): Boolean {
-        return view.visibility == View.VISIBLE &&
-            view.isShown &&
-            view.width > 0 &&
-            view.height > 0
-    }
-
-    private fun refreshPanelWindowSurface(source: View) {
-        val inputMethodService = currentInputMethodService ?: return
-        runCatching {
-            val exactRoot = exactChromePanelRoot(source)
-            if (exactRoot != null) {
-                clearPanelBackgroundWithLease(exactRoot)
-                applyWindowCorner(inputMethodService)
-                source.post {
-                    clearPanelBackgroundWithLease(exactRoot)
-                    applyWindowCorner(inputMethodService)
-                }
-                return@runCatching
-            }
-            applyWindowCorner(inputMethodService)
-            scheduleWindowBlur(inputMethodService)
-            source.post {
-                applyWindowCorner(inputMethodService)
-                scheduleWindowBlur(inputMethodService)
-            }
-        }
-    }
-
-    private fun repairStaleModuleCarrierForLandscapeNumeric(view: View, className: String, reason: String) {
-        if (className !in WETYPE_LANDSCAPE_NUMERIC_ROOTS || view.visibility != View.VISIBLE) return
-        if (view.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) return
-        val service = currentInputMethodService ?: return
-        val carrier = getWindowState(service).backgroundCarrier ?: return
-        val stale = carrier.clipToOutline || carrier.outlineProvider != ViewOutlineProvider.BACKGROUND
-        if (!stale) return
-        carrier.background = null
-        getWindowState(service).windowBackgroundSignature = null
-        carrier.clipToOutline = false
-        carrier.outlineProvider = ViewOutlineProvider.BACKGROUND
-        carrier.invalidateOutline()
-        if (numericOwnerDiagCount < WETYPE_NUMERIC_OWNER_DIAG_LIMIT) {
-            numericOwnerDiagCount++
-            Log.i("Diagnostic: Numeric carrier reset reason=$reason root=${shortPanelClassName(className)}")
-        }
-        view.post { scheduleWindowBlur(service) }
-    }
-
-    private fun hidePanelBackgroundViewsNowAndLater(source: View) {
-        fun hideIfCurrent(expectedPanel: View) {
-            if (isCurrentActivePanel(expectedPanel)) {
-                hidePanelBackgroundViews(expectedPanel)
-            }
-        }
-        diagPanel("hideSchedule source=${panelViewState(source)}")
-        hideIfCurrent(source)
-        source.post { hideIfCurrent(source) }
-        WETYPE_PANEL_HIDE_SETTLE_DELAYS_MS.forEach { delay ->
-            source.postDelayed({ hideIfCurrent(source) }, delay)
-        }
-    }
-
-    private fun hidePanelBackgroundViews(source: View) {
-        if (!panelHideEnabled || !isCurrentActivePanel(source)) return
-        if (source.visibility != View.VISIBLE) return
-        val root = source.rootView ?: panelRootView ?: source
-        val triggerClassName = activePanelClassName ?: source.javaClass.name
-        if (triggerClassName !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES) return
-        panelRootView = root
-        val before = referenceUnderlayAlphaLeases.size
-        collectReferencePanelAlphaTargets(root).forEach { view ->
-            if (view.javaClass.name == WETYPE_IME_CANDIDATE_VIEW_CLASS) {
-                detachTranslatingCandidateTopView(view)
-            }
-            val lease = referenceUnderlayAlphaLeases.getOrPut(view) {
-                PanelAlphaLease(view.alpha, 0f)
-            }
-            if (view.alpha != lease.appliedAlpha) {
-                view.alpha = lease.appliedAlpha
-                view.invalidate()
-            }
-        }
-        if (referenceUnderlayAlphaLeases.size != before) {
-            logPanelTransition("hide:referenceTargets:$triggerClassName") {
-                "hide referenceTargets trigger=${shortPanelClassName(triggerClassName)} " +
-                    "targets=${referenceUnderlayAlphaLeases.size}"
-            }
-        }
-    }
-
-    private fun collectReferencePanelAlphaTargets(root: View): List<View> {
-        val result = ArrayList<View>()
-        collectReferencePanelAlphaTargets(root, result)
-        return result
-    }
-
-    private fun collectReferencePanelAlphaTargets(view: View, result: MutableList<View>) {
-        val className = view.javaClass.name
-        if (className in WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES) {
-            val skipForSettingPanel = activePanelClassName in WETYPE_SETTING_PANEL_CLASSES &&
-                className in WETYPE_CANDIDATE_VIEW_CLASSES
-            if (!skipForSettingPanel) {
-                result.add(view)
-            }
-        }
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            collectReferencePanelAlphaTargets(group.getChildAt(index), result)
-        }
-    }
-
-    private fun restoreActivePanelContentTree(view: View) {
-        view.invalidate()
-        (view as? ViewGroup)?.invalidate()
-    }
-
-    private fun findTranslatingCandidateTopView(parent: ViewGroup): View? {
-        for (index in 0 until parent.childCount) {
-            val child = parent.getChildAt(index)
-            if (child.javaClass.simpleName == WETYPE_TRANSLATING_VIEW_SIMPLE_NAME) return child
-            if (child is ViewGroup) {
-                findTranslatingCandidateTopView(child)?.let { return it }
-            }
-        }
-        return null
-    }
-
-    private fun detachTranslatingCandidateTopView(candidateView: View) {
-        if (candidateView !is ViewGroup) return
-        val translatingView = findTranslatingCandidateTopView(candidateView) ?: return
-        if (reparentedTranslatingViews.any { it.translatingView === translatingView }) return
-        if (translatingView.parent == candidateView.parent) return
-        val originalParent = translatingView.parent as? ViewGroup ?: return
-        val originalIndex = originalParent.indexOfChild(translatingView)
-        val originalLayoutParams = translatingView.layoutParams
-        val grandParent = candidateView.parent as? ViewGroup ?: return
-        originalParent.removeView(translatingView)
-        val insertIndex = (grandParent.indexOfChild(candidateView) + 1).coerceIn(0, grandParent.childCount)
-        grandParent.addView(
-            translatingView,
-            insertIndex,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        reparentedTranslatingViews.add(
-            ReparentedTranslatingView(
-                translatingView = translatingView,
-                originalParent = originalParent,
-                originalIndex = originalIndex,
-                originalLayoutParams = originalLayoutParams
-            )
-        )
-    }
-
-    private fun reattachTranslatingCandidateTopViews() {
-        val entries = reparentedTranslatingViews.toList()
-        reparentedTranslatingViews.clear()
-        entries.forEach { info ->
-            runCatching {
-                val currentParent = info.translatingView.parent as? ViewGroup ?: return@runCatching
-                currentParent.removeView(info.translatingView)
-                val index = info.originalIndex.coerceIn(0, info.originalParent.childCount)
-                info.originalParent.addView(info.translatingView, index, info.originalLayoutParams)
-            }
-        }
-    }
-
-    private fun restorePanelBackgroundViews(rootCandidate: View?) {
-        val root = rootCandidate?.rootView ?: panelRootView ?: rootCandidate ?: return
-        restoreReferencePanelState(root, "restorePanelBackgroundViews")
-        panelChromeAttachListeners.forEach { (view, listener) ->
-            view.removeOnAttachStateChangeListener(listener)
-        }
-        panelChromeAttachListeners.clear()
-        panelChromePreDrawListeners.forEach { (view, listener) ->
-            runCatching { view.viewTreeObserver.removeOnPreDrawListener(listener) }
-        }
-        panelChromePreDrawListeners.clear()
-        currentInputMethodService?.let { scheduleWindowBlur(it) }
-    }
-
-    private fun clearConfirmedPanelRootBackground(view: View) {
-        if (!isPanelSurfaceBackgroundView(view, view.javaClass.name)) return
-        applyPanelBackgroundLease(view)
-    }
-
-    private fun clearPanelSurfaceBackgrounds(view: View) {
-        // Traversal discovers owners only; it never changes alpha, visibility, content, click,
-        // touch or state layers. Unknown classes/ids fail closed in the exact-owner predicate.
-        clearPanelSurfaceBackgrounds(view, 0, intArrayOf(0))
-    }
-
-    private fun clearPanelSurfaceBackgrounds(view: View, depth: Int, visited: IntArray) {
-        if (depth > WETYPE_PANEL_SURFACE_CLEAR_MAX_DEPTH) return
-        if (visited[0]++ >= WETYPE_PANEL_SURFACE_CLEAR_MAX_NODES) return
-        if (isPanelSurfaceBackgroundView(view, view.javaClass.name)) {
-            applyPanelBackgroundLease(view)
-        }
-        val group = view as? ViewGroup ?: return
-        for (index in 0 until group.childCount) {
-            if (visited[0] >= WETYPE_PANEL_SURFACE_CLEAR_MAX_NODES) return
-            clearPanelSurfaceBackgrounds(group.getChildAt(index), depth + 1, visited)
-        }
-    }
-
-    private fun exactChromePanelRoot(trigger: View): View? {
-        var current: View? = trigger
-        var depth = 0
-        while (current != null && depth++ < 8) {
-            if (current.javaClass.name in WETYPE_EXACT_CHROME_PANEL_ROOTS) return current
-            current = current.parent as? View
-        }
-        return null
-    }
-
-    private fun clearPanelBackgroundWithLease(view: View) {
-        if (isInsideProtectedPanelTree(view)) return
-        val current = view.background ?: return
-        val existing = panelSurfaceBackgrounds[view]
-        if (existing != null) {
-            if (current !== existing.applied) return
-            return
-        }
-        val applied = Color.TRANSPARENT.toDrawable()
-        panelSurfaceBackgrounds[view] = PanelBackgroundLease(current, applied)
-        val previousSettingGuard = settingKeyboardOpaqueBackgroundGuard.get() == true
-        settingKeyboardOpaqueBackgroundGuard.set(true)
-        panelSurfaceBackgroundGuard.set(true)
-        try {
-            view.background = applied
-            view.invalidate()
-        } finally {
-            panelSurfaceBackgroundGuard.set(false)
-            settingKeyboardOpaqueBackgroundGuard.set(previousSettingGuard)
-        }
-    }
-
-    private fun applyPanelBackgroundLease(view: View) {
-        val current = view.background ?: return
-        val previous = panelSurfaceBackgrounds[view]
-        if (previous != null) {
-            if (current === previous.applied) return
-            if (!(current is ColorDrawable && current.color == Color.TRANSPARENT)) {
-                previous.original = current
-            }
-            panelSurfaceBackgroundGuard.set(true)
-            try {
-                view.background = previous.applied
-            } finally {
-                panelSurfaceBackgroundGuard.set(false)
-            }
-            return
-        }
-        if (current is ColorDrawable && current.color == Color.TRANSPARENT) return
-        val applied = Color.TRANSPARENT.toDrawable()
-        panelSurfaceBackgrounds[view] = PanelBackgroundLease(current, applied)
-        panelSurfaceBackgroundGuard.set(true)
-        try {
-            view.background = applied
-        } finally {
-            panelSurfaceBackgroundGuard.set(false)
-        }
-    }
-
     private fun resourceEntryName(view: View): String? = runCatching {
         if (view.id != View.NO_ID) view.resources.getResourceEntryName(view.id) else null
     }.getOrNull()
@@ -3450,56 +3109,11 @@ internal object WeTypeAppearanceHooks {
         }
         return false
     }
-
-    private fun isInsideProtectedPanelTree(view: View): Boolean {
-        var current: View? = view
-        while (current != null) {
-            if (isProtectedPanelContentClass(current.javaClass.name)) return true
-            current = current.parent as? View
-        }
-        return false
-    }
-
-    private fun isWeTypeKeyboardContainer(view: View, className: String): Boolean {
-        if (!className.startsWith("com.tencent.wetype.plugin.hld")) return false
-        if (view !is ViewGroup) return false
-        if (!className.contains("Keyboard")) return false
-        if (isPanelOverlayView(view, className)) return false
-        return PanelLayerIsolationPolicy.classify(className) == PanelLayerIsolationPolicy.PanelKind.Unknown
-    }
-
-    private fun isPanelOverlayView(view: View, className: String): Boolean {
-        return className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES
-    }
-
-    private fun isTranslationPanelView(view: View, className: String): Boolean =
-        view is ViewGroup && className.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX)
-
-    private fun isPanelSurfaceBackgroundView(view: View, className: String): Boolean {
-        if (className in WETYPE_PANEL_OVERLAY_CLASSES ||
-            className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES
-        ) {
-            return true
-        }
-        if (isSettingKeyboardOpaqueBackgroundView(view, className)) return true
-        val activePanel = activePanelViewReference?.get() ?: return false
-        val insideActivePanel = view === activePanel || isViewInside(view, activePanel)
-        val decision = PanelLayerIsolationPolicy.panelBackgroundSurfaceDecision(
-            activePanelKind = PanelLayerIsolationPolicy.classify(activePanelClassName),
-            className = className,
-            resourceEntryName = resourceEntryName(view),
-            insideActivePanel = insideActivePanel
-        )
-        return decision == PanelLayerIsolationPolicy.PanelSurfaceDecision.Clear
-    }
-
-    private fun isEmojiPanelActive(): Boolean {
-        val className = activePanelClassName ?: return false
-        return isEmojiPanelClass(className)
-    }
-
     private fun resolveActiveWallpaperTarget(): String {
-        val className = activePanelClassName ?: return "main"
+        return currentPanelWallpaperTarget ?: "main"
+    }
+
+    private fun panelWallpaperTarget(className: String): String {
         return when {
             isEmojiPanelClass(className) -> "emoji"
             className.contains("ImagePreview", ignoreCase = true) ||
@@ -3510,58 +3124,11 @@ internal object WeTypeAppearanceHooks {
         }
     }
 
-    private fun isSettingPanelClass(className: String?): Boolean {
-        className ?: return false
-        return className in WETYPE_SETTING_PANEL_CLASSES
-    }
-
-    private fun isProtectedPanelContentClass(className: String?): Boolean =
-        isSettingPanelClass(className) ||
-            className?.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX) == true
-
-    internal fun stabilizeSettingKeyboardOpaqueBackground(view: View, reason: String = "setter") {
-        if (settingKeyboardOpaqueBackgroundGuard.get() == true) return
-        val className = view.javaClass.name
-        if (!isSettingKeyboardOpaqueBackgroundView(view, className)) return
-        diagSettingOpaque(
-            methodName = "stabilizeSettingKeyboardOpaqueBackground",
-            view = view,
-            keyword = "panel-hooks-own-visibility",
-            reason = reason,
-            stage = "skip"
-        )
-    }
-
-    private fun isSettingKeyboardOpaqueBackgroundView(view: View, className: String): Boolean {
-        if (className !in WETYPE_SETTING_PANEL_SURFACE_BACKGROUND_CLASSES) return false
-        return view is ViewGroup || className == WETYPE_SETTING_KEYBOARD_TYPE_VIEW
-    }
-
-    private fun isVisiblePanelOverlay(view: View): Boolean {
-        val className = view.javaClass.name
-        return isPanelOverlayView(view, className) &&
-            view.visibility == View.VISIBLE &&
-            view.isShown &&
-            view.alpha > 0.01f &&
-            view.width > 0 &&
-            view.height > 0
-    }
-
     private fun isEmojiPanelClass(className: String): Boolean {
         return className in WETYPE_EMOJI_PANEL_CLASSES ||
             className.startsWith("com.tencent.wetype.plugin.hld.emoji.") ||
             className.contains("Emoji")
     }
-
-    private fun isClipboardOrEmojiChromeClass(className: String?): Boolean {
-        val kind = PanelLayerIsolationPolicy.classify(className)
-        return kind == PanelLayerIsolationPolicy.PanelKind.Clipboard ||
-            kind == PanelLayerIsolationPolicy.PanelKind.Emoji
-    }
-
-    private fun isTranslationPanelClass(className: String?): Boolean =
-        className?.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX) == true
-
     private fun resolveRootView(inputMethodService: Any): View? {
         return runCatching {
             val softInputWindow = inputMethodService.invokeMethodAs<Any>("getWindow") ?: return@runCatching null
@@ -3570,59 +3137,4 @@ internal object WeTypeAppearanceHooks {
         }.getOrNull()
     }
 
-    private fun shouldLogPanelView(className: String): Boolean {
-        return isSettingPanelClass(className) ||
-            isTranslationPanelClass(className) ||
-            className in WETYPE_PANEL_OVERLAY_CLASSES ||
-            className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES
-    }
-
-    private fun panelViewState(view: View): String {
-        return "${shortPanelClassName(view.javaClass.name)} vis=${view.visibility} shown=${view.isShown} size=${view.width}x${view.height} alpha=${view.alpha}"
-    }
-
-    private fun shortPanelClassName(className: String?): String {
-        className ?: return "null"
-        return className.substringAfterLast('.')
-    }
-
-    private fun diagPanel(message: String) {
-        // High-frequency panel diagnostics were useful while locating the hidden surfaces, but
-        // logging every add/visibility callback stalls keyboard inflation on the main thread.
-    }
-
-    private fun diagSettingOpaque(
-        methodName: String,
-        view: View,
-        keyword: String,
-        reason: String,
-        stage: String = "hit"
-    ) {
-        val className = view.javaClass.name
-        val key = "$methodName|$className|$keyword|$reason|$stage"
-        val now = SystemClock.uptimeMillis()
-        val previous = settingOpaqueDiagLastUptimeMs[key] ?: Long.MIN_VALUE
-        if (previous != Long.MIN_VALUE && now - previous < WETYPE_SETTING_OPAQUE_DIAG_DEDUP_MS) return
-        settingOpaqueDiagLastUptimeMs[key] = now
-        val background = view.background
-        val backgroundDesc = when (background) {
-            null -> "bg=null"
-            is ColorDrawable -> "bg=ColorDrawable#${Integer.toHexString(background.color)}"
-            else -> "bg=${background.javaClass.simpleName}"
-        }
-        Log.i(
-            "$WETYPE_PANEL_DIAG_TAG: method=$methodName keyword=$keyword reason=$reason stage=$stage " +
-                "className=$className shortClass=${shortPanelClassName(className)} entry=${resourceEntryName(view)} " +
-                "state=${panelViewState(view)} $backgroundDesc " +
-                "panelHideEnabled=$panelHideEnabled panelHideActive=$panelHideActive"
-        )
-    }
-
-    private fun logPanelTransition(key: String, message: () -> String) {
-        val now = SystemClock.uptimeMillis()
-        val previous = panelTransitionLogUptimeMs[key] ?: Long.MIN_VALUE
-        if (previous != Long.MIN_VALUE && now - previous < 750L) return
-        panelTransitionLogUptimeMs[key] = now
-        Log.i("PanelTransition: ${message()}")
-    }
 }

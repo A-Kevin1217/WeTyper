@@ -2,6 +2,9 @@ package com.kevcore.wetyper
 
 /** One narrow owner for separators which intentionally share the configured key-border ARGB. */
 internal object KeyBorderSeparatorPolicy {
+    const val T9_SYMBOL_DIVIDER_ATTR = "ime_color_09"
+    const val T9_SYMBOL_DIVIDER_DRAWER_TYPE = "handwriteType"
+
     enum class ExpandedRole { SelectedPinyinSeparator, FirstStrokeSeparator }
 
     data class ExpandedCandidate(
@@ -62,6 +65,18 @@ internal object KeyBorderSeparatorPolicy {
         if (matches.size != 7 || slots.toSet().size != 7) return null
         return matches
     }
+
+    fun isScopedT9SymbolDividerAttr(fieldName: String?): Boolean =
+        fieldName == T9_SYMBOL_DIVIDER_ATTR
+
+    fun isScopedT9SymbolDividerDrawerType(drawerType: String?): Boolean =
+        drawerType == T9_SYMBOL_DIVIDER_DRAWER_TYPE
+
+    fun isT9SymbolDividerKeyboardClass(className: String?): Boolean = className in setOf(
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S7StrokeT9Keyboard",
+        "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S8DoublePinT9Keyboard"
+    )
 
     private fun firstStrokeSlot(idName: String?): Int? = when (idName) {
         "stroke_expand_divider", "a9q" -> 0

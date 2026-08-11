@@ -13,7 +13,7 @@ import org.junit.Test
 
 // Source: WeTypeClipboardHistoryBridgeContractTest.kt
 class WeTypeClipboardHistoryBridgeContractTest {
-    private val bridge = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardHistoryBridge.kt").readText()
+    private val bridge = File("src/main/java/com/kevcore/wetyper/WetyperClipboardHistoryBridge.kt").readText()
     private val manifest = File("src/main/AndroidManifest.xml").readText()
     private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     @Test fun bridgeUsesExplicitAuthenticatedCorrelatedCapabilityTransport() {

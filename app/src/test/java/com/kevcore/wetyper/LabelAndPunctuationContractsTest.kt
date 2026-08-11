@@ -68,7 +68,7 @@ class EmojiKeyIdentityPolicyTest {
         assertFalse(EmojiKeyIdentityPolicy.isEmoji("ime_key_number_switch", "num", "QwertyKeyboard"))
     }
     @Test fun resourceHookGuardsEmojiBeforeNumericDrawerReplacement() {
-        val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         assertTrue(source.contains("EmojiKeyIdentityPolicy.isEmoji(resourceName, id, button.javaClass.name)"))
         assertTrue(source.contains("NumberSwitchIdentityPolicy.isReliableNumberSwitch("))
         val emojiGuard = source.indexOf("EmojiKeyIdentityPolicy.isEmoji(resourceName, id, button.javaClass.name)")
@@ -203,7 +203,7 @@ class QwertyUpSymbolScopePolicyTest {
         assertFalse(text.contains("value="))
     }
     @Test fun popupDrawHookNeverBlanksHostCanvasTextAfterCustomTextDrawn() {
-        val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         val keyLabelHooks = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
         assertTrue(resourceHooks.contains("context.state.fullTextDrawn"))
         assertFalse(resourceHooks.contains("replaceCanvasTextArgs(method, param.args, textIndex, \"\")"))
@@ -287,7 +287,7 @@ class UpDownLabelIsolationContractTest {
     private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
     private val actionSettings = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
     private val labels = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
-    private val resources = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resources = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun downLabelHasOverrideAndHiddenKeys() {
         assertTrue(actionConfig.contains("KEY_UP_LABEL_OVERRIDE_PREFIX"))
         assertTrue(actionConfig.contains("KEY_DOWN_LABEL_OVERRIDE_PREFIX"))

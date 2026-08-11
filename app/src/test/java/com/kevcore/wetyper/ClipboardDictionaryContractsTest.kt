@@ -14,7 +14,7 @@ import org.junit.Test
 // Source: ClipboardDictionaryFunctionalContractTest.kt
 class ClipboardDictionaryFunctionalContractTest {
     private val tools = File("src/main/java/com/kevcore/wetyper/ClipboardAndDictionaryTools.kt").readText()
-    private val bridge = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardHistoryBridge.kt").readText()
+    private val bridge = File("src/main/java/com/kevcore/wetyper/WetyperClipboardHistoryBridge.kt").readText()
     private val build = File("../build.gradle").readText() + "\n" + File("build.gradle").readText()
     private val manifest = File("src/main/AndroidManifest.xml").readText()
     @Test fun externalDependenciesAndCurrentVersionAreDeclared() {

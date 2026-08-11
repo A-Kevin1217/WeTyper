@@ -16,7 +16,7 @@ import org.junit.Test
 
 // Source: V200PanelIsolationAcceptanceContractTest.kt
 class V200PanelIsolationAcceptanceContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
     @Test fun activationMatchesOldDebugReferenceClasses() {
@@ -56,7 +56,7 @@ class V200PanelIsolationAcceptanceContractTest {
 
 // Source: V200PanelLayerIsolationContractTest.kt
 class V200PanelLayerIsolationContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
     @Test fun activeOverlayKeepsContentWhileReferenceBackgroundViewsAreHiddenDirectly() {
@@ -103,7 +103,7 @@ class V200PanelLayerIsolationContractTest {
 
 // Source: V200PanelVisibilityLeaseContractTest.kt
 class V200PanelVisibilityLeaseContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
     @Test fun activePanelStateUsesIdentityTrackingWithoutGenerationLease() {
@@ -410,9 +410,9 @@ class V221BottomBarAndSearchPolishContractTest {
 class V221KeyShadowColorsContractTest {
     private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-    private val groups = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeAppearanceColorGroups.kt").readText()
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
-    private val weTypeSettings = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
+    private val groups = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperAppearanceColorGroups.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+    private val weTypeSettings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
     @Test fun canonicalColorInputAlwaysFormatsArgbAndSixDigitInputPreservesCurrentAlpha() {
         assertEquals("#FFFFFFFF", AppearanceColorInputPolicy.format(0xFFFFFFFF.toInt()))
         assertEquals("#00336699", AppearanceColorInputPolicy.format(0x00336699))
@@ -564,7 +564,7 @@ class V221KeyboardPreviewLanguageToggleContractTest {
 
 // Source: V221LongPressSymbolDirectionContractTest.kt
 class V221LongPressSymbolDirectionContractTest {
-    private val resources = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resources = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val policy = File("src/main/java/com/kevcore/wetyper/LongPressSymbolReplacementPolicy.kt").readText()
     @Test fun customLongPressRuntimeDoesNotHookOrMutateHostPopupDirectionState() {
         assertTrue(resources.contains("ModernActionSettings.longPressSymbols"))
@@ -882,8 +882,8 @@ class V221NpRuntimeFixesContractTest {
     @Test fun moduleResourceCachesInvalidateOnStampChangeAndNoThirtySecondBlackoutRemains() {
         val mainHook = java.io.File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
         val reload = java.io.File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
-        val resourceHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
-        val windowHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+        val resourceHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+        val windowHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
         assertTrue(mainHook.contains("fun invalidateModuleResources()"))
         assertTrue(mainHook.contains("moduleResourceStamp"))
         assertTrue(reload.contains("setModuleResourceInvalidator"))
@@ -1073,12 +1073,21 @@ class V221SettingsRendererThemeContractTest {
         assertEquals(SettingsThemeRendererPolicy.Renderer.Material3, material.renderer)
         assertEquals(SettingsThemeRendererPolicy.Renderer.MiuiX, miui.renderer)
         assertTrue(material.cardCornerDp > miui.cardCornerDp)
+        assertNotEquals(material.softCardCornerDp, miui.softCardCornerDp)
+        assertNotEquals(material.emphasisCardCornerDp, miui.emphasisCardCornerDp)
+        assertNotEquals(material.secondaryOverlayCornerDp, miui.secondaryOverlayCornerDp)
+        assertNotEquals(material.controlCornerDp, miui.controlCornerDp)
+        assertNotEquals(material.smallControlCornerDp, miui.smallControlCornerDp)
         assertTrue(material.horizontalPaddingDp > miui.horizontalPaddingDp)
         assertTrue(material.verticalPaddingDp > miui.verticalPaddingDp)
+        assertNotEquals(material.dialogHorizontalPaddingDp, miui.dialogHorizontalPaddingDp)
+        assertNotEquals(material.dialogVerticalPaddingDp, miui.dialogVerticalPaddingDp)
+        assertNotEquals(material.sectionSpacingDp, miui.sectionSpacingDp)
         assertTrue(material.segmentedHeightDp > miui.segmentedHeightDp)
         assertNotEquals(material.bottomBarCornerDp, miui.bottomBarCornerDp)
         assertNotEquals(material.bottomIndicatorCornerDp, miui.bottomIndicatorCornerDp)
         assertNotEquals(material.bottomBarOutlineAlpha, miui.bottomBarOutlineAlpha)
+        assertNotEquals(material.cardShadowDp, miui.cardShadowDp)
         assertNotEquals(material.sectionSpringDampingRatio, miui.sectionSpringDampingRatio)
         assertNotEquals(material.sectionSpringStiffness, miui.sectionSpringStiffness)
         assertTrue(miui.bottomReboundFastStiffness > material.bottomReboundFastStiffness)
@@ -1087,13 +1096,26 @@ class V221SettingsRendererThemeContractTest {
         listOf(
             "SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)",
             "tokens.bottomBarCornerDp",
-            "SettingsSceneShapeTokens.card(",
-            "token.controlCornerDp.dp",
+            "SettingsSceneShapeTokens.card(engine",
+            "SettingsSceneShapeTokens.secondaryOverlay(engine)",
+            "fun control(engine",
+            "val engine = LocalSettingsUiEngine.current",
+            "shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)",
+            "rendererToken.dialogHorizontalPaddingDp.dp",
+            "rendererToken.dialogVerticalPaddingDp.dp",
+            "token.sectionSpacingDp.dp",
             "horizontal = token.horizontalPaddingDp.dp",
             "vertical = token.verticalPaddingDp.dp",
             "heightDp = token.segmentedHeightDp",
             "SettingsSceneShapeTokens.control("
         ).forEach { token -> assertTrue("missing renderer policy usage $token", settings.contains(token)) }
+        listOf(
+            "SETTINGS_SECONDARY_DIALOG_SHAPE",
+            "SettingsSceneShapeTokens.Control",
+            "SettingsSceneShapeTokens.ControlSmall",
+            "SettingsSceneShapeTokens.SecondaryOverlay",
+            "SettingsSceneShapeTokens.EmphasisCard",
+        ).forEach { legacy -> assertFalse("legacy fixed shape remains $legacy", settings.contains(legacy)) }
         // Destination content is switched immediately without constructing per-card animations.
         assertFalse(settings.contains("val pageContentModifier = Modifier"))
         assertFalse(settings.contains("settingsPageCardFlyIn"))
@@ -1140,7 +1162,7 @@ class V221SilentBackgroundAndReloadContractTest {
     }
     @Test fun silentBackgroundRuntimeUsesAuthoritativeHookPreferences() {
         val actionSettings = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
-        val windowHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+        val windowHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(actionSettings.contains("fun isSilentBackgroundEnabled(): Boolean = ActionConfig.getBooleanForHook("))
         assertTrue(windowHooks.contains("if (!ModernActionSettings.isSilentBackgroundEnabled()) return false"))
@@ -1357,9 +1379,13 @@ class V221SwipeLabelEditorContractTest {
         }
         assertTrue(allSwipe.all { it.page == 0 })
     }
-    @Test fun legacyGlobalOffsetKeysStillSavedForCompatibility() {
-        assertTrue(settings.contains("ActionConfig.KEY_SWIPE_LABEL_OFFSET_X"))
-        assertTrue(settings.contains("ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y"))
+    @Test fun legacyGlobalOffsetKeysAreNoLongerWrittenDuringNormalSave() {
+        val saveBlock = settings.substringAfter("fun performSettingsSave(restartIme: Boolean = false)")
+            .substringBefore("broadcast(ActionConfig.ACTION_RELOAD)")
+        assertFalse(saveBlock.contains(".putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X"))
+        assertFalse(saveBlock.contains(".putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y"))
+        assertTrue(settings.contains(".remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)"))
+        assertTrue(settings.contains(".remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)"))
     }
 }
 
@@ -2316,7 +2342,7 @@ class V249PerformanceAndOpaqueSurfaceContractTest {
     private val labels = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
     private val overlay = File("src/main/java/com/kevcore/wetyper/ModernMoveSelectOverlay.kt").readText()
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun liveKeyboardDoesNotInstallGlobalCanvasTextHooksForTypingPerformance() {
         assertTrue(labels.contains("Do not install global Canvas text hooks on the live keyboard"))
         assertTrue(labels.contains("SymbolOpticalCenterPolicy.shouldAdjust"))
@@ -2375,7 +2401,7 @@ class V249PerformanceAndOpaqueSurfaceContractTest {
         assertTrue(start >= 0 && end > start)
         val hook = resourceHooks.substring(start, end)
         assertTrue(hook.contains("currentWeTypeCandidateTextColor()"))
-        assertTrue(hook.contains("WeTypeSettings.getCandidateTextColorXposed(isSystemDarkMode())"))
+        assertTrue(hook.contains("WeTypeSettings.getCandidateTextColorXposed(context, firstCandidate)"))
         assertFalse(hook.contains("WeTypeSettings.getAppearanceColorXposed(\"theme_color\")"))
     }
 }
@@ -2581,7 +2607,7 @@ class V259ClipboardColdOpenContractTest {
 class V260RuntimeDefaultsClipboardAndCapsuleContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
-    private val clipboardHooks = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardLimitHooks.kt").readText()
+    private val clipboardHooks = File("src/main/java/com/kevcore/wetyper/WetyperClipboardLimitHooks.kt").readText()
     private val defaultsBridge = File("src/main/java/com/kevcore/wetyper/HostRuntimeDefaultsBridge.kt").readText()
     private val reloadHooks = File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
     @Test fun packagedDefaultsAreReadFromHookedHostAndNeverFallBackToFactoryDefaults() {
@@ -2649,7 +2675,7 @@ class V260RuntimeDefaultsClipboardAndCapsuleContractTest {
 
 // Source: V262ClipboardEmptyRegressionContractTest.kt
 class V262ClipboardEmptyRegressionContractTest {
-    private val hooks = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardLimitHooks.kt").readText()
+    private val hooks = File("src/main/java/com/kevcore/wetyper/WetyperClipboardLimitHooks.kt").readText()
     private val executor = File("src/main/java/com/kmodules/wxswipe/ActionExecutor.java").readText()
     private val hostClipboardManagerFile = File("../.tmp/reference-apk/jadx/sources/com/tencent/wetype/plugin/hld/clipboard/B.java")
     private val hostClipboardEntityFile = File("../.tmp/reference-apk/jadx/sources/com/tencent/wetype/plugin/hld/clipboard/C.java")
@@ -2757,7 +2783,7 @@ class V262ModernPanelBehaviorContractTest {
 
 // Source: V262SettingsBackButtonAlphaContractTest.kt
 class V262SettingsBackButtonAlphaContractTest {
-    private val hooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun settingsBackButtonUsesToolbarIconBackgroundOpacityConfig() {
         assertTrue(hooks.contains("WETYPE_SETTINGS_BACK_BUTTON_CLASS = \"com.tencent.wetype.plugin.hld.keyboard.A\""))
         assertTrue(hooks.contains("hookSettingsBackButtonBackgroundAlpha()"))
@@ -3587,7 +3613,7 @@ class V267CustomSoundRuntimeContractTest {
 // Source: V267DynamicColorSettingsIntegrationContractTest.kt
 class V267DynamicColorSettingsIntegrationContractTest {
     private val settings = File("../app/src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-    private val wetypeSettings = File("../app/src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
+    private val wetypeSettings = File("../app/src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
     @Test fun mainColorRowsExposeSharedDynamicExpressionInput() {
         assertTrue(settings.contains("private fun DynamicColorCompactInputForColorKey"))
         assertTrue(settings.contains("private fun DynamicColorExpressionInputForColorKey"))
@@ -3815,7 +3841,7 @@ class V267ImeActionKeyRolePolicyTest {
 
 // Source: V267ImeActionKeyRuntimeContractTest.kt
 class V267ImeActionKeyRuntimeContractTest {
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     private val policy = File("src/main/java/com/kevcore/wetyper/ImeActionKeyRolePolicy.kt").readText()
     private val runtime = File("src/main/java/com/kevcore/wetyper/ImeActionKeyColorRuntime.kt").readText()
@@ -3919,12 +3945,49 @@ class V267RedundantSwitchDedupContractTest {
         assertTrue(settings.contains("再次点击当前类型可恢复默认 Logo"))
         assertTrue(settings.contains("LogoModePolicy.fromLegacy"))
         assertTrue(settings.contains("BottomBarModePolicy.fromLegacy"))
+        assertTrue(settings.contains("fun applyLogoModeSelection(targetMode: Int)"))
+        assertTrue(settings.contains("putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, customLogoEnabled && customLogoAvailable)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)"))
         assertEquals(BottomBarMode.MIUI, BottomBarModePolicy.fromLegacy(miuiEnabled = true, oppoEnabled = true))
+        assertEquals(
+            LogoMode.FORCE_P,
+            LogoModePolicy.fromLegacy(
+                logoEnabled = true,
+                hidden = false,
+                forceP = true,
+                customEnabled = false,
+                customPath = "/tmp/previous-logo.png"
+            )
+        )
+        assertEquals(
+            LogoMode.HIDDEN,
+            LogoModePolicy.fromLegacy(
+                logoEnabled = false,
+                hidden = false,
+                forceP = false,
+                customEnabled = true,
+                customPath = "/tmp/logo.png"
+            )
+        )
+        val customLogo = File.createTempFile("wetyper-logo", ".png")
+        try {
+            assertEquals(
+                LogoMode.CUSTOM,
+                LogoModePolicy.fromLegacy(
+                    logoEnabled = true,
+                    hidden = false,
+                    forceP = false,
+                    customEnabled = true,
+                    customPath = customLogo.absolutePath
+                )
+            )
+        } finally {
+            customLogo.delete()
+        }
     }
     @Test fun independentSwitchesAndLayoutContractsRemain() {
         assertTrue(settings.contains("title = \"剪贴板自动返回\""))
@@ -3943,7 +4006,7 @@ class V267RedundantSwitchDedupContractTest {
 
 // Source: V267S33ImagePreviewPanelContractTest.kt
 class V267S33ImagePreviewPanelContractTest {
-    private val windowHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val windowHooks = java.io.File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private val panelPolicy = java.io.File("src/main/java/com/kevcore/wetyper/PanelLayerIsolationPolicy.kt").readText()
     private val modernPanel = java.io.File("src/main/java/com/kevcore/wetyper/ModernPanelHooks.kt").readText()
     @Test fun s33IsIdentifiedByExactVerifiedClassesNotBroadImagePreviewKeywords() {
@@ -4204,7 +4267,7 @@ class V267SettingsSearchFuzzyContractTest {
 class V267SwipeLabelPressedIsolationContractTest {
     private val swipeHooks = File("src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt").readText()
     private val keyLabelHooks = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun rootTransientCleanupDoesNotMutatePressedStateOrInvalidateKeyboardTree() {
         val cleanup = swipeHooks.substring(
             swipeHooks.indexOf("private fun clearTransientGestureUi"),
@@ -4286,14 +4349,14 @@ class V267SwipeLabelPressedIsolationContractTest {
             keyLabelHooks.indexOf("private fun drawLabelInRect"),
             keyLabelHooks.indexOf("private fun observeGeometryChanges")
         )
-        val selfDrawKeyColorAccess = resourceHooks.substring(
-            resourceHooks.indexOf("private fun hookKeyColorValueAccess"),
-            resourceHooks.indexOf("private fun applyColorToTypedValue")
-        )
+        val selfDrawKeyColorAccess = resourceHooks.substringAfter("fun hookSelfDrawKeyColors()")
+            .substringBefore("/** Verified single-int border funnel")
         assertTrue("Down labels must assign paint color on each draw, not retain host drawable state", drawDownLabel.contains("paint.color = labelColor(view, up = false)"))
         assertFalse(drawDownLabel.contains("Drawable"))
         assertFalse(drawDownLabel.contains("ColorStateList"))
-        assertTrue("Key color replacements returned to host are non-stateful value lists", selfDrawKeyColorAccess.contains("ColorStateList.valueOf(it)"))
+        assertTrue("Key colors are copied into a TypedValue rather than sharing stateful objects", selfDrawKeyColorAccess.contains("applyColorToTypedValue(outValue, replacement)"))
+        assertFalse(selfDrawKeyColorAccess.contains("ColorStateList"))
+        assertFalse(resourceHooks.contains("hookKeyColorValueAccess"))
         assertFalse("Swipe labels must not call setState on shared host drawable/color objects", keyLabelHooks.contains(".setState("))
     }
 }
@@ -4353,7 +4416,7 @@ class V267VoiceFontNumberKeyIsolationPolicyTest {
         assertTrue(VoiceFontIsolationPolicy.fontMutationScope(VoiceFontIsolationPolicy.FontMode.Custom, VoiceFontIsolationPolicy.KeyboardLayout.Numeric, "S4_key_1", true, false).failClosed)
     }
     @Test fun runtimeImplementationDoesNotScanTextViewsForNumberSwitchTypeface() {
-        val source = java.io.File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val source = java.io.File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         val numberSwitchBlock = source.substringAfter("private fun hookNumberSwitchKeyTextDrawer()").substringBefore("private fun hookSelfDrawKeyboardTextTypeface")
         assertTrue(numberSwitchBlock.contains("applyTypefaceToSelfDrawPaints(button, currentFontTypeface())"))
         assertFalse(numberSwitchBlock.contains("applyTypefaceRecursively(button"))
@@ -4381,9 +4444,9 @@ class V267VoiceFontNumberKeyIsolationPolicyTest {
 class V268AppearanceExplicitFalseAndSafeLinksContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val modern = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
-    private val wetypeSettings = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
-    private val resources = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
-    private val windows = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val wetypeSettings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
+    private val resources = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+    private val windows = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private val reload = File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
     @Test fun explicitAppearanceFalseIsAuthoritativeAcrossAppAndHostSnapshots() {
         val readAppearance = settings.substringAfter("private fun readAppearanceEnabled(").substringBefore("private fun parseColorInt(")
@@ -4436,7 +4499,7 @@ class V268AppearanceExplicitFalseAndSafeLinksContractTest {
 // Source: V269ExpandedCandidateColorsContractTest.kt
 class V269ExpandedCandidateColorsContractTest {
     private val hook = File("../app/src/main/java/com/kevcore/wetyper/ModernExpandedCandidateHooks.kt").readText()
-    private val wetypeSettings = File("../app/src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
+    private val wetypeSettings = File("../app/src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
     @Test fun expandedDedicatedSurfacesRecoverAfterLateAttachAndHostBackgroundOverwrite() {
         assertTrue(hook.contains("hookExpandedChildAttachAndOverwriteRecovery()"))
         assertTrue(hook.contains("ViewGroup::class.java.getMethod(\"addView\""))
@@ -4508,7 +4571,7 @@ class V269ExpandedCandidateColorsContractTest {
 class V270ExpandedRootTransparentDefaultContractTest {
     private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-    private val hostSettings = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
+    private val hostSettings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
     @Test fun appAndHostDefaultsAreFullyTransparent() {
         assertTrue(actionConfig.contains("DEFAULT_UI_EXPANDED_ROOT_BG_COLOR_LIGHT = 0x00000000"))
         assertTrue(actionConfig.contains("DEFAULT_UI_EXPANDED_ROOT_BG_COLOR_DARK = 0x00000000"))
@@ -4564,7 +4627,7 @@ class V270FontLayoutCoverageContractTest {
         }
     }
     @Test fun runtimeUsesCoveragePolicyAndNoGlobalCanvasFontHook() {
-        val hooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         assertTrue(hooks.contains("FontLayoutCoveragePolicy.numberSwitchJsonAssetPrefixes"))
         assertTrue(hooks.contains("FontLayoutCoveragePolicy.selfDrawTextDrawerSimpleNames"))
         assertTrue(hooks.contains("hookSelfDrawKeyboardTextTypeface(getReplacementTypeface)"))
@@ -4573,7 +4636,7 @@ class V270FontLayoutCoverageContractTest {
         assertFalse(numberSwitchBlock.contains("TextView"))
     }
     @Test fun hotReloadRebindsPaintsOnEveryDrawerDrawAndClearsCaches() {
-        val hooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         val drawerBlock = hooks.substringAfter("private fun hookSelfDrawKeyboardTextTypeface(getReplacementTypeface").substringBefore("private fun hookFirstCandidateTextTypeface")
         assertTrue(drawerBlock.contains("method.hookBefore"))
         assertTrue(drawerBlock.contains("applyTypefaceToDrawerPaints(it, replacement)"))
@@ -4584,7 +4647,7 @@ class V270FontLayoutCoverageContractTest {
         assertTrue(labels.contains("WeTypeResourceHooks.currentFontTypeface()"))
     }
     @Test fun structuredDiagnosticsAreRateLimitedBySets() {
-        val hooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+        val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
         assertTrue(hooks.contains("numberSwitchJsonAssetDiagnosticLogged.add(matched)"))
         assertTrue(hooks.contains("selfDrawTypefaceDrawMethodDiagnosticLogged.add(simpleName)"))
         assertTrue(hooks.contains("event=font_number_switch_json_asset_covered"))
@@ -4831,7 +4894,7 @@ class V271ColorExpressionAndSliderContractTest {
     private val settings = File("../app/src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val actionConfig = File("../app/src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
     private val runtime = File("../app/src/main/java/com/kevcore/wetyper/ImeActionKeyColorRuntime.kt").readText()
-    private val hooks = File("../app/src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val hooks = File("../app/src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun keyShadowAndPressedRowsExposeFixedDynamicAndAlphaSlider() {
         val block = settings.substringAfter("private fun KeyShadowColorsPrefRow(")
             .substringBefore("@Composable\nprivate fun ShadowColorChip")
@@ -4931,7 +4994,7 @@ class V273CollapseInteractionRegressionContractTest {
 // Source: V273PastePanelRegressionContractTest.kt
 class V273PastePanelRegressionContractTest {
     private val actionExecutor = File("src/main/java/com/kmodules/wxswipe/ActionExecutor.java").readText()
-    private val windowHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val windowHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     @Test fun panelAutoReturnNeverFallsBackToChineseT9WithoutRememberedKeyboard() {
         val returnBlock = actionExecutor.substringAfter("private static boolean returnToMainKeyboard(InputMethodService service, String[] rememberedNeedles)")
             .substringBefore("private static void rememberPanelReturnKeyboard")
@@ -5078,17 +5141,27 @@ class V274DeviceKeyboardCorrectivePolicyTest {
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_press"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_bg"))
         assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_grey_bg"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.SendFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_bg"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.FunctionShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_grey_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.Divider, HostKeyThemeAttrPolicy.classify("ime_color_divider"))
+        assertNull(HostKeyThemeAttrPolicy.classify("ime_color_09"))
         assertTrue(HostKeyThemeAttrPolicy.isRequired352Role("ime_color_divider"))
+        assertTrue(KeyBorderSeparatorPolicy.isScopedT9SymbolDividerAttr("ime_color_09"))
+        assertTrue(KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType("handwriteType"))
+        assertTrue(KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S8DoublePinT9Keyboard"
+        ))
     }
     @Test fun compatibleAliasesWorkButUnknownVersionsFailClosed() {
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalPressed, HostKeyThemeAttrPolicy.classify("ime_key_white_pressed_mask_color"))
         assertEquals(HostKeyThemeAttrPolicy.Role.Border, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_border"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalShadow, HostKeyThemeAttrPolicy.classify("ime_key_white_shadow_color"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_press"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionPressed, HostKeyThemeAttrPolicy.classify("ime_key_enter_pressed_mask_color"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_key_enter_color"))
         assertNull(HostKeyThemeAttrPolicy.classify("ime_color_10"))
         assertNull(HostKeyThemeAttrPolicy.classify("random_pressed_color"))
     }
@@ -5300,11 +5373,12 @@ class V275SettingsSearchCorpusCoverageTest {
             Triple("壁纸不透明度", 2, "appearance-background"),
             Triple("剪贴板壁纸", 2, "appearance-background"),
             Triple("表情面板壁纸", 2, "appearance-background"),
+            Triple("首选词文本颜色", 2, "appearance-candidate"),
             Triple("拼音栏上边距", 2, "appearance-candidate"),
             Triple("展开根背景", 2, "appearance-expanded-candidate"),
             Triple("首笔画栏选中态背景", 2, "appearance-expanded-candidate"),
             Triple("气泡背景", 2, "appearance-popup"),
-            Triple("工具栏图标色", 2, "appearance-toolbar-icon"),
+            Triple("工具栏图标背景", 2, "appearance-toolbar-icon"),
             Triple("工具栏背景不透明度", 2, "appearance-key-toolbar"),
             Triple("按键边框", 2, "appearance-color-border"),
             Triple("选择字体文件", 2, "appearance-logo-font"),
@@ -5327,7 +5401,7 @@ class V275SettingsSearchCorpusCoverageTest {
             "候选栏" to "appearance-candidate",
             "展开候选界面" to "appearance-expanded-candidate",
             "按键气泡颜色" to "appearance-popup",
-            "工具栏图标颜色" to "appearance-toolbar-icon",
+            "工具栏图标背景" to "appearance-toolbar-icon",
             "底栏优化" to "appearance-bottom-bar",
             "按键与工具栏" to "appearance-key-toolbar",
             "键盘色彩与按键边框" to "appearance-color-border",
@@ -5529,7 +5603,7 @@ class V279BottomBarMotionAndSecondaryMaterialContractTest {
 class V296VoiceUiSwipeLabelStateContractTest {
     private val voiceHooks = File("src/main/java/com/kevcore/wetyper/ModernVoiceUiHooks.kt").readText()
     private val labelHooks = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
 
     @Test fun voiceStateChangesReleaseSwipeLabelsAndInvalidateKeyboard() {
         assertTrue(voiceHooks.contains("managerActiveMethods = arrayOf(\"c2\", \"f2\", \"j2\", \"b2\")"))
@@ -5579,5 +5653,44 @@ class V296VoiceUiSwipeLabelStateContractTest {
         assertTrue(canvasHook.contains("if ((numberSwitchDrawDepth.get() ?: 0) <= 0) return@hookBefore"))
         assertTrue(canvasHook.contains("paint.alpha = 0"))
         assertTrue(canvasHook.contains("paint.alpha = param.getObjectExtra(\"wetyper_number_switch_alpha\") as? Int ?: paint.alpha"))
+    }
+}
+
+// Source: V297ConfigReloadLatencyContractTest.kt
+class V297ConfigReloadLatencyContractTest {
+    private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+    private val bridge = File("src/main/java/com/kevcore/wetyper/ActionConfigHooks.java").readText()
+
+    @Test fun hookConfigVersionPollingIsNotTimeThrottled() {
+        val poll = actionConfig.substring(
+            actionConfig.indexOf("static boolean pollConfigVersionForHook()"),
+            actionConfig.indexOf("static boolean hasModuleConfigForHook", actionConfig.indexOf("static boolean pollConfigVersionForHook()"))
+        )
+        assertFalse(poll.contains("System.currentTimeMillis()"))
+        assertFalse(poll.contains("5000L"))
+        assertTrue(poll.contains("version != lastSeenVersion"))
+    }
+
+    @Test fun publicReloadBridgeDelegatesToSingleActionConfigReloadPath() {
+        assertTrue(bridge.contains("ActionConfig.forceReloadForHook(context);"))
+        assertFalse(bridge.contains("ActionConfig.lastVersionCheckMs = 0L;"))
+        assertFalse(bridge.contains("ActionConfig.lastSeenVersion = Long.MIN_VALUE;"))
+    }
+}
+
+// Source: V298CandidateTextScopeContractTest.kt
+class V298CandidateTextScopeContractTest {
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+
+    @Test fun candidateTextBindingRequiresExactHostItemTextId() {
+        assertTrue(resourceHooks.contains("candidateTextOwners(itemRoot, descriptor)"))
+        val owners = resourceHooks.substring(
+            resourceHooks.indexOf("private fun candidateTextOwners("),
+            resourceHooks.indexOf("private fun resourceEntryName", resourceHooks.indexOf("private fun candidateTextOwners("))
+        )
+        assertTrue(owners.contains("descriptor.childLookupMethod.invoke(itemRoot, textId)"))
+        assertTrue(owners.contains("isCandidateItemText(it, descriptor)"))
+        assertFalse(owners.contains("declaredFields"))
+        assertFalse(owners.contains("ViewGroup"))
     }
 }

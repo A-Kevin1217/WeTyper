@@ -321,7 +321,7 @@ class TabletNumericGapArtifactRegressionContractTest {
     private val sourceRoot = File("src/main/java")
     private val main = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     private val windowHooks = File(
-        "src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt"
     ).readText()
     private val source = sourceRoot.walkTopDown()
         .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }

@@ -105,8 +105,10 @@ private const val WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY = 0x4D49554C
 private const val WETYPE_HOME_MODULE_ENTRY_TEXT_COLUMN_TAG_KEY = 0x4D49554D
 private const val WETYPE_HOME_MODULE_ENTRY_TITLE_TAG_KEY = 0x4D49554E
 private const val WETYPE_HOME_MODULE_ENTRY_SUBTITLE_TAG_KEY = 0x4D49554F
-private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 27
-private const val WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS = 320L
+private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 31
+private const val WETYPE_HOME_MODULE_ENTRY_RIGHT_INSET_DP = 16f
+private const val WETYPE_HOME_MODULE_ENTRY_MAX_CONTENT_WIDTH_DP = 720f
+private const val WETYPE_HOME_MODULE_ENTRY_TABLET_CONTENT_WIDTH_DP = 560f
 private const val OPPO_BOTTOM_BAR_ICON_TAG_KEY = 0x4F505049
 private const val OPPO_BOTTOM_BAR_SCAN_DELAY_MS = 100L
 private const val WETYPE_FONT_ASSET = "fonts/WE-Regular.ttf"
@@ -130,14 +132,8 @@ private val WETYPE_DRAWABLE_REPLACEMENTS = mapOf(
 )
 
 class MainHook {
-    private val miuiImeList = setOf(
-        "com.iflytek.inputmethod.miui",
-        "com.sohu.inputmethod.sogou.xiaomi",
-        "com.baidu.input_mi",
-        "com.miui.catcherpatch",
-        "com.xiaomi.type"
-    )
     private val installedHookTokens = ConcurrentHashMap.newKeySet<String>()
+    private val ignoredRuntimeTargets = ConcurrentHashMap.newKeySet<String>()
     private val monitoredImeInputFrames = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
     private val originalImeContentBottomPaddings = WeakHashMap<View, Int>()
     private val originalFullscreenAreaHeights = WeakHashMap<ViewGroup, IntArray>()
@@ -182,9 +178,12 @@ class MainHook {
         var lastCollapseProgress: Float = 0f,
         var lastRightEdgeSource: String = "none",
         var hasLastFrame: Boolean = false,
-        var lastAnchorScanUptimeMs: Long = 0L,
+        var lastAnchorRootWidthPx: Int = 0,
+        var lastAnchorRootHeightPx: Int = 0,
         var featureCardReference: WeakReference<View>? = null,
-        var lastFeatureRightEdgePx: Int = 0
+        var lastFeatureRightEdgePx: Int = 0,
+        var lastFeatureRootWidthPx: Int = 0,
+        var verifiedContentColumnRightPx: Int = 0
     )
 
     private data class HomeModuleAnchorFrame(
@@ -201,6 +200,11 @@ class MainHook {
         val subtitleColor: Int
     )
 
+    private data class HomeModuleCardRightCandidate(
+        val right: Int,
+        val score: Int
+    )
+
     fun initModern(moduleApkPath: String?) {
         if (!moduleApkPath.isNullOrBlank()) {
             modulePath = moduleApkPath
@@ -209,8 +213,38 @@ class MainHook {
         ModernConfigReloadHooks.setModuleResourceInvalidator(::invalidateModuleResources)
     }
 
+    fun prepareForHotReload() {
+        WeTypeResourceHooks.prepareForHotReload()
+        installedHookTokens.clear()
+        ignoredRuntimeTargets.clear()
+        RuntimeTargetClassifier.clearCache()
+        activatedWeTypeFeatureHooksInstalled = false
+        ModernConfigReloadHooks.setFeatureHooksInstalled(false)
+        invalidateModuleResources()
+        clearTransientRuntimeState()
+    }
+
     fun rememberEmbeddedModuleCandidate(apkPath: String?) {
         ModuleRuntime.updateModuleApkPathFromEmbeddedCandidate(apkPath)
+    }
+
+    private fun clearTransientRuntimeState() {
+        monitoredImeInputFrames.clear()
+        originalImeContentBottomPaddings.clear()
+        originalFullscreenAreaHeights.clear()
+        adjustedImeContentViews.clear()
+        miuiBottomFrameViews.clear()
+        navBarColor = null
+        bottomViewSourceColor = null
+        customTypeface = null
+        customTypefacePath = null
+        hostTypeface = null
+        hostTypefaceIdentity = null
+        hostContext = null
+        homeModuleActivityReference = null
+        homeModuleScrollOffsetDpByActivity.clear()
+        homeModuleScrollOffsetPxByActivity.clear()
+        lastHomeModuleScrollDiagnosticUptimeMs = 0L
     }
 
     fun handleModernPackage(
@@ -220,21 +254,34 @@ class MainHook {
         classLoader: ClassLoader
     ) {
         HookEnvironment.init(classLoader, TAG)
-        if (packageName == MIUI_PHRASE_PACKAGE) {
+        val target = RuntimeTargetClassifier.classify(
+            packageName,
+            processName,
+            appInfo,
+            classLoader
+        )
+        if (target.isPhraseHost) {
             startPackageValidationHook(appInfo?.sourceDir, classLoader)
+            return
+        }
+        if (!target.isSupported) {
+            val token = "$packageName:$processName"
+            if (ignoredRuntimeTargets.add(token)) {
+                Log.i("Skip unsupported runtime target package=$packageName process=$processName reason=${target.reason}")
+            }
             return
         }
         bindModernPreferences()
         val miuiBottomEnabled = MiuiBottomBarPolicy.shouldInstall(
             miuiEnabled = ModernActionSettings.isMiuiBottomEnabled()
         )
-        if (packageName == "android") {
+        if (target.isSystemServer) {
             if (miuiBottomEnabled && ModernActionSettings.isMiuiUnlockSupportEnabled()) {
                 startPermissionHook()
             }
             return
         }
-        startHook(packageName, processName, appInfo, classLoader, miuiBottomEnabled)
+        startHook(packageName, processName, appInfo, classLoader, miuiBottomEnabled, target)
     }
 
     private fun bindModernPreferences() {
@@ -267,16 +314,16 @@ class MainHook {
         processName: String,
         appInfo: ApplicationInfo?,
         classLoader: ClassLoader,
-        miuiBottomEnabled: Boolean
+        miuiBottomEnabled: Boolean,
+        target: RuntimeTargetClassifier.Target
     ) {
-        val isWeType = packageName == WETYPE_PACKAGE
-        if (isWeType) {
+        if (target.isWeTypeHost) {
             installWeTypeHooks(packageName, processName, appInfo)
         }
-        if (!miuiBottomEnabled) return
+        if (!miuiBottomEnabled || !target.isMiuiImeHost) return
 
         Log.i("miuiime is supported and enabled")
-        val isNonCustomize = packageName !in miuiImeList
+        val isNonCustomize = target.requiresGenericMiuiCompatibility
         installBaseImeHooks(
             unlockSupport = true,
             disableXiaoAi = true,
@@ -290,7 +337,7 @@ class MainHook {
         Log.i("Success: Install activation-independent MIUI/HyperOS IME unlock hooks")
         if (!ModernActionSettings.isModuleActivated()) return
 
-        if (isNonCustomize && !isWeType) {
+        if (isNonCustomize && !target.isWeTypeHost) {
             val injectorClass = loadClassOrNull("android.inputmethodservice.InputMethodServiceInjector")
                 ?: loadClassOrNull("android.inputmethodservice.InputMethodServiceStubImpl")
             injectorClass?.let { setPhraseBgColor(it, false) }
@@ -368,7 +415,10 @@ class MainHook {
         hookWeTypeSelfDrawKeyColors()
         hookWeTypeKeyboardKeyCorner()
         hookWeTypeFloatingKeyPopupCorner()
+        hookWeTypeCandidateSpecialTextColor()
+        hookWeTypeCandidateBackgroundAlpha()
         hookWeTypeCandidateBackgroundLeftMargin()
+        hookWeTypeCandidateBackgroundCorner()
         hookWeTypeCandidatePinyinLeftMargin()
         hookWeTypeWindowBlur()
         hookWeTypeWindowCorner()
@@ -401,8 +451,7 @@ class MainHook {
                 hookBefore { param -> param.args[0] = Color.TRANSPARENT }
                 hookAfter { param ->
                     val window = param.thisObject as? Window ?: return@hookAfter
-                    val darkMode = Resources.getSystem().configuration.uiMode and
-                        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                    val darkMode = isHostDarkMode(window.context)
                     val appearance = if (darkMode) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                     window.insetsController?.setSystemBarsAppearance(
                         appearance,
@@ -445,14 +494,18 @@ class MainHook {
                 )
             }.hookAfter { param ->
                 val added = param.args.getOrNull(0) as? View ?: return@hookAfter
-                added.postDelayed({ scanOppoBottomBarIcons(added, iconProvider, failureLogger) }, OPPO_BOTTOM_BAR_SCAN_DELAY_MS)
+                HookEnvironment.postTracked(added, OPPO_BOTTOM_BAR_SCAN_DELAY_MS) {
+                    scanOppoBottomBarIcons(added, iconProvider, failureLogger)
+                }
             }
             findMethod("android.view.View", classLoader) {
                 name == "setVisibility" && parameterTypes.sameAs(Int::class.javaPrimitiveType!!)
             }.hookAfter { param ->
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (view.visibility == View.VISIBLE) {
-                    view.post { scanOppoBottomBarIcons(view, iconProvider, failureLogger) }
+                    HookEnvironment.postTracked(view) {
+                        scanOppoBottomBarIcons(view, iconProvider, failureLogger)
+                    }
                 }
             }
             findMethod(
@@ -463,7 +516,9 @@ class MainHook {
             }.hookAfter { param ->
                 val service = param.thisObject as? InputMethodService ?: return@hookAfter
                 val root = service.window?.window?.decorView ?: return@hookAfter
-                root.postDelayed({ scanOppoBottomBarIcons(root, iconProvider, failureLogger) }, OPPO_BOTTOM_BAR_SCAN_DELAY_MS)
+                HookEnvironment.postTracked(root, OPPO_BOTTOM_BAR_SCAN_DELAY_MS) {
+                    scanOppoBottomBarIcons(root, iconProvider, failureLogger)
+                }
             }
             listOf("onWindowHidden", "hideWindow", "onDestroy").forEach { methodName ->
                 runCatching {
@@ -473,7 +528,9 @@ class MainHook {
                     ) { name == methodName && parameterTypes.isEmpty() }.hookAfter { param ->
                         val service = param.thisObject as? InputMethodService ?: return@hookAfter
                         val root = service.window?.window?.decorView ?: return@hookAfter
-                        root.post { scanOppoBottomBarIcons(root, iconProvider, failureLogger) }
+                        HookEnvironment.postTracked(root) {
+                            scanOppoBottomBarIcons(root, iconProvider, failureLogger)
+                        }
                     }
                 }.onFailure { failureLogger("optional lifecycle hook $methodName unavailable", it) }
             }
@@ -633,8 +690,8 @@ class MainHook {
         if (isNonCustomize) {
             hookSIsImeSupport(bottomManagerClass)
             hookIsXiaoAiEnable(bottomManagerClass)
-            hookMiuiBottomInsetCompatibility(bottomManagerClass)
         }
+        hookMiuiBottomInsetCompatibility(bottomManagerClass)
         hookSupportImeList(bottomManagerClass)
     }
 
@@ -692,7 +749,7 @@ class MainHook {
                 reconcileMiuiBottomFrame(inputFrame)
             }
         }
-        inputFrame.post { reconcileMiuiBottomFrame(inputFrame) }
+        HookEnvironment.postTracked(inputFrame) { reconcileMiuiBottomFrame(inputFrame) }
     }
 
     private fun reconcileCurrentImeFrame(clazz: Class<*>) {
@@ -701,7 +758,7 @@ class MainHook {
         }.getOrNull()
         val inputFrames = currentInputFrame?.let(::listOf) ?: miuiBottomFrameViews.keys.toList()
         inputFrames.forEach { inputFrame ->
-            inputFrame.post { reconcileMiuiBottomFrame(inputFrame) }
+            HookEnvironment.postTracked(inputFrame) { reconcileMiuiBottomFrame(inputFrame) }
             inputFrame.postDelayed({ reconcileMiuiBottomFrame(inputFrame) }, 100L)
         }
     }
@@ -937,6 +994,15 @@ class MainHook {
         rememberHostApkPath(runCatching { appContext.applicationInfo.sourceDir }.getOrNull())
     }
 
+    private fun isHostDarkMode(context: Context? = null): Boolean {
+        val resources = context?.resources
+            ?: hostContext?.resources
+            ?: currentApplicationContext()?.resources
+            ?: Resources.getSystem()
+        return resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun rememberHostApkPath(path: String?) {
         if (path.isNullOrBlank() || hostApkPath == path) return
         hostApkPath = path
@@ -974,8 +1040,26 @@ class MainHook {
                     WeTypeSettings.isSystemFontEnabledXposed() -> Typeface.DEFAULT
                     else -> getOriginalHostTypefaceOrNull()
                 }
-            }
+            },
+            getReplacementTypefaceStateKey = ::weTypeFontTypefaceStateKey
         )
+    }
+
+    private fun weTypeFontTypefaceStateKey(): String {
+        val customEnabled = WeTypeSettings.isCustomFontEnabledXposed()
+        val systemEnabled = WeTypeSettings.isSystemFontEnabledXposed()
+        return when {
+            customEnabled -> buildString {
+                append("custom:")
+                append(WeTypeSettings.getCustomFontPathXposed())
+                append('|')
+                append(WeTypeSettings.getCustomFontNameXposed())
+                append("|systemFallback=")
+                append(systemEnabled)
+            }
+            systemEnabled -> "system"
+            else -> "host"
+        }
     }
 
     private fun hookWeTypeXmlDrawables() {
@@ -1268,11 +1352,11 @@ class MainHook {
         homeModuleActivityReference = WeakReference(activity)
         val decorView = activity.window?.decorView ?: return
         longArrayOf(0L, 80L, 180L, 360L, 720L, 1_200L, 2_400L, 4_800L).forEach { delayMs ->
-            decorView.postDelayed({
+            HookEnvironment.postTracked(decorView, delayMs) {
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     syncWeTypeHomeModuleEntry(activity)
                 }
-            }, delayMs)
+            }
         }
     }
 
@@ -1390,7 +1474,7 @@ class MainHook {
         runCatching {
             val content = activity.findViewById<FrameLayout>(android.R.id.content) ?: return
             if (content.width <= 0 || content.height <= 0) {
-                content.post { syncWeTypeHomeModuleEntry(activity) }
+                HookEnvironment.postTracked(content) { syncWeTypeHomeModuleEntry(activity) }
                 return
             }
             var existingEntry = findHomeModuleEntryView(content)
@@ -1480,27 +1564,27 @@ class MainHook {
         val offsetPx = resolveWeTypeHomeCurrentOffsetPx(activity)
         val collapseProgress = (offsetPx / dp(activity, 176f).toFloat()).coerceIn(0f, 1f)
         val headerAnchor = tracker.headerAnchorReference?.get()
+        val rootSizeChanged = tracker.lastAnchorRootWidthPx != content.width ||
+            tracker.lastAnchorRootHeightPx != content.height
+        val returnedToTop = offsetPx <= dp(activity, 2f) && tracker.lastOffsetPx > dp(activity, 12f)
         if (!isHomeModuleEntryAnchorAttached(content, headerAnchor) ||
             !isHomeModuleEntryAnchorAttached(content, tracker.titleViewReference?.get()) ||
-            !isHomeModuleEntryAnchorAttached(content, tracker.featureCardReference?.get())
+            rootSizeChanged || returnedToTop
         ) {
-            refreshHomeModuleEntryAnchors(
-                content,
-                tracker,
-                force = true
-            )
-        } else if (offsetPx > 0) {
             refreshHomeModuleEntryAnchors(content, tracker)
         }
         val anchorFrame = resolveWeTypeHomeAnchorFrame(content, tracker)
         val featureFrame = resolveWeTypeHomeFeatureFrame(content, entry, tracker)
         if (featureFrame != null) {
             tracker.lastFeatureRightEdgePx = featureFrame.right
+            tracker.lastFeatureRootWidthPx = content.width
+            tracker.verifiedContentColumnRightPx = featureFrame.right
         }
         val (targetRight, rightEdgeSource) = resolveWeTypeHomeEntryRightEdge(
             activity,
             content,
             entry,
+            tracker,
             featureFrame
         )
         val minLeft = dp(activity, 16f)
@@ -1574,13 +1658,8 @@ class MainHook {
 
     private fun refreshHomeModuleEntryAnchors(
         content: FrameLayout,
-        tracker: HomeModuleEntryTracker,
-        force: Boolean = false
+        tracker: HomeModuleEntryTracker
     ) {
-        val now = SystemClock.uptimeMillis()
-        if (!force && now - tracker.lastAnchorScanUptimeMs < WETYPE_HOME_MODULE_ENTRY_ANCHOR_RETRY_MS) return
-        tracker.lastAnchorScanUptimeMs = now
-
         val title = findWeTypeHomeBrandTitleView(content)
         val header = (
             findWeTypeHomeHeaderAnchor(content, title)
@@ -1592,9 +1671,17 @@ class MainHook {
         val feature = findWeTypeHomeFeatureCard(content, null)
         if (feature != null && isWeTypeHomeCardRightReference(content, feature)) {
             tracker.featureCardReference = WeakReference(feature)
-        } else if (force) {
-            tracker.featureCardReference = null
+            val featureRect = Rect()
+            val contentRect = Rect()
+            if (feature.getGlobalVisibleRect(featureRect) && content.getGlobalVisibleRect(contentRect)) {
+                featureRect.offset(-contentRect.left, -contentRect.top)
+                tracker.lastFeatureRightEdgePx = featureRect.right
+                tracker.lastFeatureRootWidthPx = content.width
+                tracker.verifiedContentColumnRightPx = featureRect.right
+            }
         }
+        tracker.lastAnchorRootWidthPx = content.width
+        tracker.lastAnchorRootHeightPx = content.height
     }
 
     private fun resolveWeTypeHomeAnchorFrame(
@@ -1625,7 +1712,11 @@ class MainHook {
         tracker: HomeModuleEntryTracker
     ): Rect? {
         val feature = tracker.featureCardReference?.get()
-            ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && it !== entry }
+            ?.takeIf {
+                isHomeModuleEntryAnchorAttached(content, it) &&
+                    it !== entry &&
+                    isWeTypeHomeCardRightReference(content, it)
+            }
             ?: return null
         val featureRect = Rect()
         val contentRect = Rect()
@@ -1652,7 +1743,8 @@ class MainHook {
         val collapse = collapseProgress.coerceIn(0f, 1f)
         val anchorRect = anchorFrame?.rect
         val fallbackTop = lerpInt(dp(activity, 74f), dp(activity, 22f), collapse)
-        val safeTop = anchorRect?.top ?: fallbackTop
+        val safeTop = (anchorRect?.top ?: fallbackTop) +
+            lerpInt(dp(activity, 1f), dp(activity, 8f), collapse)
         val featureTopLimit = featureFrame?.top?.minus(dp(activity, 8f))
         return if (featureTopLimit != null && safeTop + entryHeight > featureTopLimit) {
             (featureTopLimit - entryHeight).coerceAtLeast(dp(activity, 16f))
@@ -1668,10 +1760,7 @@ class MainHook {
         collapseProgress: Float
     ): Int? {
         val anchorRect = anchorFrame?.rect ?: return null
-        val collapse = collapseProgress.coerceIn(0f, 1f)
-        val featureTopLimit = featureFrame?.top?.minus(dp(activity, 8f)) ?: Int.MAX_VALUE
-        val safeBottom = minOf(featureTopLimit, anchorRect.bottom)
-        val safeHeight = (safeBottom - anchorRect.top).coerceAtLeast(0)
+        val safeHeight = anchorRect.height().coerceAtLeast(0)
         return safeHeight.takeIf { it > 0 }
     }
 
@@ -1898,21 +1987,21 @@ class MainHook {
         val collapse = collapseProgress.coerceIn(0f, 1f)
         applyHomeModuleEntryAppearance(activity, entry)
         val width = widthOverride ?: lerpInt(dp(activity, 220f), dp(activity, 172f), collapse)
-        val expandedHeight = (anchorHeight ?: lerpInt(dp(activity, 56f), dp(activity, 38f), collapse))
-            .coerceIn(lerpInt(dp(activity, 52f), dp(activity, 34f), collapse), lerpInt(dp(activity, 58f), dp(activity, 40f), collapse))
+        val expandedHeight = (anchorHeight ?: lerpInt(dp(activity, 60f), dp(activity, 34f), collapse))
+            .coerceIn(lerpInt(dp(activity, 56f), dp(activity, 30f), collapse), lerpInt(dp(activity, 68f), dp(activity, 36f), collapse))
         val height = heightOverride ?: expandedHeight
         entry.minimumWidth = width
         entry.minimumHeight = height
         entry.setPadding(
             lerpInt(dp(activity, 14f), dp(activity, 10f), collapse),
-            lerpInt(dp(activity, 6f), dp(activity, 4f), collapse),
+            lerpInt(dp(activity, 6f), dp(activity, 3f), collapse),
             lerpInt(dp(activity, 16f), dp(activity, 12f), collapse),
-            lerpInt(dp(activity, 6f), dp(activity, 4f), collapse)
+            lerpInt(dp(activity, 6f), dp(activity, 3f), collapse)
         )
         (entry.background as? GradientDrawable)?.cornerRadius = lerpInt(dp(activity, 14f), dp(activity, 12f), collapse).toFloat()
 
         (findHomeModuleEntrySubView(entry, WETYPE_HOME_MODULE_ENTRY_ICON_TAG_KEY) as? TextView)?.let { icon ->
-            val iconSize = lerpInt(dp(activity, 32f), dp(activity, 24f), collapse)
+            val iconSize = lerpInt(dp(activity, 32f), dp(activity, 22f), collapse)
             val iconParams = (icon.layoutParams as? LinearLayout.LayoutParams)
                 ?: LinearLayout.LayoutParams(iconSize, iconSize)
             iconParams.width = iconSize
@@ -1964,9 +2053,12 @@ class MainHook {
         val measuredWidth = estimateHomeModuleEntryWidth(activity, entry, collapse)
         val width = measuredWidth.coerceIn(minWidth, maxWidth)
         val measuredHeight = estimateHomeModuleEntryHeight(activity, entry, collapse)
+        val minimumHeight = lerpInt(dp(activity, 56f), dp(activity, 30f), collapse)
+        val maximumHeight = lerpInt(dp(activity, 68f), dp(activity, 36f), collapse)
         val height = anchorHeight
             ?.takeIf { it > 0 }
-            ?: measuredHeight.coerceIn(lerpInt(dp(activity, 52f), dp(activity, 34f), collapse), lerpInt(dp(activity, 58f), dp(activity, 40f), collapse))
+            ?.coerceIn(minimumHeight, maximumHeight)
+            ?: measuredHeight.coerceIn(minimumHeight, maximumHeight)
         return width to height
     }
 
@@ -2031,10 +2123,16 @@ class MainHook {
         val relativeLeft = rect.left - rootRect.left
         val relativeRight = rect.right - rootRect.left
         val minInset = dp(root.context, 8f)
+        val fallbackRight = resolveWeTypeHomeFallbackContentRight(root.context, root)
         if (relativeLeft < minInset) return false
         if (relativeRight > root.width - minInset) return false
+        if (relativeRight > fallbackRight + dp(root.context, 8f)) return false
         if (rect.width() > root.width - minInset * 2) return false
-        if (rect.width() < (root.width * 0.48f).toInt()) return false
+        val minReferenceWidth = minOf(
+            dp(root.context, 280f),
+            (root.width * 0.28f).toInt().coerceAtLeast(dp(root.context, 160f))
+        )
+        if (rect.width() < minReferenceWidth) return false
         return true
     }
 
@@ -2042,38 +2140,156 @@ class MainHook {
         activity: Activity,
         content: ViewGroup,
         entry: View,
+        tracker: HomeModuleEntryTracker,
         featureFrame: Rect? = null
     ): Pair<Int, String> {
-        featureFrame?.let { frame ->
-            val right = frame.right.coerceIn(dp(activity, 16f), content.width - dp(activity, 8f))
-            if (right > 0) return right to "feature-card-right"
-        }
-        val tracker = entry.getTag(WETYPE_HOME_MODULE_ENTRY_TRACKER_TAG_KEY) as? HomeModuleEntryTracker
-        val feature = tracker?.featureCardReference?.get()
-            ?.takeIf { isHomeModuleEntryAnchorAttached(content, it) && it !== entry }
-        if (feature != null && isWeTypeHomeCardRightReference(content, feature)) {
-            val featureRect = Rect()
-            val contentRect = Rect()
-            if (feature.getGlobalVisibleRect(featureRect) && content.getGlobalVisibleRect(contentRect)) {
-                val right = (featureRect.right - contentRect.left)
-                    .coerceIn(dp(activity, 16f), content.width - dp(activity, 8f))
-                return right to "feature-card-right"
+        val fallbackRight = resolveWeTypeHomeFallbackContentRight(activity, content)
+        val maxTrustedRight = fallbackRight + dp(activity, 8f)
+        val referenceFrame = featureFrame ?: tracker.featureCardReference?.get()
+            ?.takeIf { feature ->
+                isHomeModuleEntryAnchorAttached(content, feature) &&
+                    feature !== entry &&
+                    isWeTypeHomeCardRightReference(content, feature)
             }
-        }
-        tracker?.lastFeatureRightEdgePx
-            ?.takeIf { it > 0 }
-            ?.let { cachedRight ->
-                return cachedRight.coerceIn(
-                    dp(activity, 16f),
-                    content.width - dp(activity, 8f)
-                ) to "feature-card-right-cached"
+            ?.let { feature ->
+                val featureRect = Rect()
+                val contentRect = Rect()
+                if (!feature.getGlobalVisibleRect(featureRect) || !content.getGlobalVisibleRect(contentRect)) {
+                    null
+                } else {
+                    featureRect.offset(-contentRect.left, -contentRect.top)
+                    featureRect
+                }
             }
-        return resolveWeTypeHomeFallbackContentRight(activity, content) to "fixed-inset-right"
+        val measuredRight = referenceFrame
+            ?.right
+            ?.takeIf { it in dp(activity, 16f)..minOf(content.width - dp(activity, 8f), maxTrustedRight) }
+        if (measuredRight != null) {
+            return measuredRight to "feature-card-right"
+        }
+
+        val cachedRight = when {
+            tracker.lastFeatureRightEdgePx > 0 && tracker.lastFeatureRootWidthPx == content.width -> {
+                tracker.lastFeatureRightEdgePx
+            }
+            else -> null
+        }?.takeIf { it in dp(activity, 16f)..minOf(content.width - dp(activity, 8f), maxTrustedRight) }
+        if (cachedRight != null) {
+            return cachedRight to "feature-card-right-cached"
+        }
+        val verifiedColumnRight = tracker.verifiedContentColumnRightPx
+            .takeIf { right ->
+                tracker.lastFeatureRootWidthPx == content.width &&
+                    right in dp(activity, 16f)..minOf(content.width - dp(activity, 8f), maxTrustedRight)
+            }
+        if (verifiedColumnRight != null) {
+            return verifiedColumnRight to "verified-content-column-right"
+        }
+
+        val adaptiveRight = resolveWeTypeHomeAdaptiveCardRight(activity, content, entry)
+            ?.takeIf { it in dp(activity, 16f)..minOf(content.width - dp(activity, 8f), maxTrustedRight) }
+        if (adaptiveRight != null) {
+            tracker.verifiedContentColumnRightPx = adaptiveRight
+            tracker.lastFeatureRootWidthPx = content.width
+            return adaptiveRight to "adaptive-card-right"
+        }
+
+        return fallbackRight to "fixed-content-column-right"
     }
 
-    private fun resolveWeTypeHomeFallbackContentRight(activity: Activity, content: ViewGroup): Int {
-        val minInset = dp(activity, 16f)
-        return (content.width - minInset).coerceAtLeast(minInset)
+    private fun resolveWeTypeHomeAdaptiveCardRight(
+        activity: Activity,
+        content: ViewGroup,
+        entry: View
+    ): Int? {
+        val rootRect = Rect()
+        if (!content.getGlobalVisibleRect(rootRect)) return null
+        val candidates = ArrayList<HomeModuleCardRightCandidate>()
+        fun visit(view: View, depth: Int) {
+            if (depth > 18 || view === entry || isHomeModuleEntryTagged(view)) return
+            val score = scoreWeTypeHomeAdaptiveCardRightCandidate(view, content, rootRect)
+            if (score > Int.MIN_VALUE) {
+                val rect = Rect()
+                if (view.getGlobalVisibleRect(rect)) {
+                    candidates += HomeModuleCardRightCandidate(rect.right - rootRect.left, score)
+                }
+            }
+            if (view is ViewGroup) {
+                repeat(view.childCount) { index -> visit(view.getChildAt(index), depth + 1) }
+            }
+        }
+        visit(content, 0)
+        if (candidates.isEmpty()) return null
+
+        val bucketSize = dp(activity, 4f).coerceAtLeast(1)
+        val bucketScores = HashMap<Int, Int>()
+        val bucketRights = HashMap<Int, Int>()
+        candidates.forEach { candidate ->
+            val bucket = (candidate.right + bucketSize / 2) / bucketSize
+            bucketScores[bucket] = (bucketScores[bucket] ?: 0) + candidate.score
+            bucketRights[bucket] = maxOf(bucketRights[bucket] ?: 0, candidate.right)
+        }
+        val bestBucket = bucketScores.maxByOrNull { it.value }?.key ?: return null
+        return bucketRights[bestBucket]
+    }
+
+    private fun scoreWeTypeHomeAdaptiveCardRightCandidate(
+        view: View,
+        root: ViewGroup,
+        rootRect: Rect
+    ): Int {
+        if (isWeTypeHomeFeatureContainerExcluded(view, root)) return Int.MIN_VALUE
+        val rect = Rect()
+        if (!view.getGlobalVisibleRect(rect)) return Int.MIN_VALUE
+        val relativeTop = rect.top - rootRect.top
+        val relativeLeft = rect.left - rootRect.left
+        val relativeRight = rect.right - rootRect.left
+        val width = rect.width()
+        val height = rect.height()
+        val minInset = dp(root.context, 8f)
+        val fallbackRight = resolveWeTypeHomeFallbackContentRight(root.context, root)
+        if (relativeLeft < minInset || relativeRight > root.width - minInset) return Int.MIN_VALUE
+        if (relativeRight > fallbackRight + dp(root.context, 8f)) return Int.MIN_VALUE
+        if (relativeTop < dp(root.context, 116f) || relativeTop > root.height - dp(root.context, 24f)) return Int.MIN_VALUE
+        if (width < dp(root.context, 160f)) return Int.MIN_VALUE
+        if (width > minOf(dp(root.context, 760f), (root.width * 0.9f).toInt())) return Int.MIN_VALUE
+        if (height !in dp(root.context, 44f)..dp(root.context, 420f)) return Int.MIN_VALUE
+
+        val texts = collectViewText(view, 4).joinToString("").replace(" ", "")
+        if (texts.contains("微信输入法") || texts.contains("模块设置")) return Int.MIN_VALUE
+
+        var score = 0
+        if (view.background != null) score += 14
+        if (view is ViewGroup && view.childCount in 1..16) score += 10
+        if (view.javaClass.name.contains("React")) score += 8
+        if (view.isClickable || view.isFocusable || view.isLongClickable) score += 8
+        if (relativeTop in dp(root.context, 140f)..dp(root.context, 560f)) score += 12
+        if (width >= (root.width * 0.42f).toInt()) score += 10
+        if (width >= dp(root.context, 280f)) score += 8
+        if (height in dp(root.context, 56f)..dp(root.context, 180f)) score += 8
+        if (scoreWeTypeHomeFeatureTextSignal(view) > 0) score += 20
+        val centeredRight = resolveWeTypeHomeFallbackContentRight(root.context, root)
+        score += (24 - (kotlin.math.abs(relativeRight - centeredRight) / dp(root.context, 8f)).coerceAtLeast(0))
+            .coerceAtLeast(0)
+        return score.takeIf { it >= 24 } ?: Int.MIN_VALUE
+    }
+
+    private fun resolveWeTypeHomeFallbackContentRight(activity: Activity, content: ViewGroup): Int =
+        resolveWeTypeHomeFallbackContentRight(activity as Context, content)
+
+    private fun resolveWeTypeHomeFallbackContentRight(context: Context, content: ViewGroup): Int {
+        val minimumInset = dp(context, WETYPE_HOME_MODULE_ENTRY_RIGHT_INSET_DP)
+        val isWide = content.width >= dp(context, 720f)
+        val safeInset = if (isWide) dp(context, 72f) else minimumInset
+        val availableWidth = (content.width - safeInset * 2).coerceAtLeast(0)
+        val maxColumnWidth = dp(
+            context,
+            if (isWide) WETYPE_HOME_MODULE_ENTRY_TABLET_CONTENT_WIDTH_DP else WETYPE_HOME_MODULE_ENTRY_MAX_CONTENT_WIDTH_DP
+        )
+        val contentColumnWidth = minOf(availableWidth, maxColumnWidth)
+        val centeredColumnRight = (content.width + contentColumnWidth) / 2
+        val hardRightLimit = content.width - if (isWide) dp(context, 72f) else dp(context, 8f)
+        return centeredColumnRight.coerceIn(minimumInset, hardRightLimit.coerceAtLeast(minimumInset))
     }
 
     private fun resolveWeTypeHomeCurrentOffsetPx(activity: Activity): Int {
@@ -2197,7 +2413,7 @@ class MainHook {
     }
 
     private fun scoreWeTypeHomeFeatureCardCandidate(view: View, root: ViewGroup, rootRect: Rect): Int {
-        if (view === root || view.width <= 0 || view.height <= 0 || !view.isShown) return Int.MIN_VALUE
+        if (isWeTypeHomeFeatureContainerExcluded(view, root)) return Int.MIN_VALUE
         val rect = Rect()
         if (!view.getGlobalVisibleRect(rect)) return Int.MIN_VALUE
         val relativeTop = rect.top - rootRect.top
@@ -2205,9 +2421,9 @@ class MainHook {
         val rootWidth = root.width.coerceAtLeast(view.width)
         if (relativeTop < -dp(root.context, 420f) || relativeTop > root.height) return Int.MIN_VALUE
         if (relativeLeft < 0 || relativeLeft > root.width * 0.42f) return Int.MIN_VALUE
-        if (view.width < (rootWidth * 0.42f).toInt() && view.width < dp(root.context, 360f)) return Int.MIN_VALUE
-        if (view.width > (rootWidth * 0.98f).toInt()) return Int.MIN_VALUE
-        if (view.height !in dp(root.context, 96f)..dp(root.context, 460f)) return Int.MIN_VALUE
+        if (view.width < (rootWidth * 0.36f).toInt() && view.width < dp(root.context, 300f)) return Int.MIN_VALUE
+        if (view.width > (rootWidth * 0.995f).toInt() && view.height < dp(root.context, 120f)) return Int.MIN_VALUE
+        if (view.height !in dp(root.context, 72f)..dp(root.context, 560f)) return Int.MIN_VALUE
 
         var score = 0
         if (view.background != null) score += 8
@@ -2248,6 +2464,7 @@ class MainHook {
     }
 
     private fun scoreWeTypeHomeTransferCardCandidate(view: View, root: ViewGroup): Int {
+        if (isWeTypeHomeFeatureContainerExcluded(view, root)) return Int.MIN_VALUE
         val width = view.width
         val height = view.height
         if (width <= 0 || height <= 0) return Int.MIN_VALUE
@@ -2279,10 +2496,23 @@ class MainHook {
         val className = view.javaClass.name
         if (className.contains("TextView")) score -= 18
         if (className.contains("ReactViewGroup")) score += 8
-        if (className.contains("RecyclerView")) score += 4
-        if (className.contains("ScrollView")) score += 1
         if (view.layoutParams is ViewGroup.MarginLayoutParams) score += 2
         return score
+    }
+
+    private fun isWeTypeHomeFeatureContainerExcluded(view: View, root: ViewGroup): Boolean {
+        if (view === root || isHomeModuleEntryTagged(view)) return true
+        if (view.width <= 0 || view.height <= 0 || !view.isShown) return true
+        val className = view.javaClass.name.lowercase()
+        if (
+            className.contains("scrollview") ||
+            className.contains("recyclerview") ||
+            className.contains("viewpager") ||
+            className.contains("overlay")
+        ) return true
+        if (view.width >= (root.width * 0.94f).toInt()) return true
+        if (view.height >= (root.height * 0.82f).toInt()) return true
+        return false
     }
 
     private fun scoreWeTypeHomeTransferTextSignal(view: View): Int {
@@ -2333,7 +2563,7 @@ class MainHook {
     private fun resolveHomeModuleEntryColors(activity: Activity): HomeModuleEntryColors {
         val nightMode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val darkMode = nightMode == Configuration.UI_MODE_NIGHT_YES
-        val brandColor = WeTypeSettings.getAppearanceColorXposed("theme_color")
+        val brandColor = WeTypeSettings.getAppearanceColorXposed("theme_color", activity.resources)
         val baseSurface = if (darkMode) 0xFF1B1B1F.toInt() else 0xFFFFFBFE.toInt()
         val surfaceVariant = if (darkMode) 0xFF2E3138.toInt() else 0xFFE7E8EF.toInt()
         val outlineVariant = if (darkMode) 0xFF3F434B.toInt() else 0xFFD9DCE3.toInt()
@@ -2989,9 +3219,7 @@ class MainHook {
     }
 
     private fun resolveTransparentBottomViewContentColor(): Int {
-        val isDarkMode =
-            Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                Configuration.UI_MODE_NIGHT_YES
+        val isDarkMode = isHostDarkMode()
         return if (isDarkMode) TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT else TRANSPARENT_BOTTOM_VIEW_LIGHT_CONTENT
     }
 

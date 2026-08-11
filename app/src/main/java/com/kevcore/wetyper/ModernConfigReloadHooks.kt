@@ -9,7 +9,9 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.xposed.wetypehook.ModuleRuntime
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
+import com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks
 import com.xposed.wetypehook.xposed.Log
 import java.io.File
 
@@ -72,6 +74,9 @@ object ModernConfigReloadHooks {
     private var loadedModuleStamp: String = "unavailable"
 
     @Volatile
+    private var loadedModulePackageStamp: String = "unavailable"
+
+    @Volatile
     private var processName: String = "unknown"
 
     @Volatile
@@ -88,8 +93,10 @@ object ModernConfigReloadHooks {
     fun bindProcess(context: Context, moduleApkPath: String?, currentProcessName: String) {
         val credentialContext = context.applicationContext ?: context
         val appContext = ActionConfig.deviceProtectedAppContext(credentialContext)
-        loadedModulePath = moduleApkPath
-        loadedModuleStamp = moduleStamp(moduleApkPath)
+        val resolvedModulePath = ModuleRuntime.resolveModuleApkPath() ?: moduleApkPath
+        loadedModulePath = resolvedModulePath
+        loadedModuleStamp = moduleStamp(resolvedModulePath)
+        loadedModulePackageStamp = modulePackageStamp(credentialContext)
         processName = currentProcessName
         PersistentDebugLogger.configure(
             appContext,
@@ -210,6 +217,10 @@ object ModernConfigReloadHooks {
 
         val appearanceBefore = ModernActionSettings.isAppearanceEnabled()
         val activatedBefore = ModernActionSettings.isModuleActivated()
+        val configSaved = ActionConfig.applyConfigExtras(preferenceContext, intent)
+        val personalizationSaved = ActionConfig.applyPersonalizationExtras(preferenceContext, intent)
+        ActionConfig.forceReloadForHook(preferenceContext)
+        WeTypeSettings.reloadXposedPreferences()
         ModernActionSettings.refreshFromConfigIntent(intent)
         PersistentDebugLogger.configure(
             targetContext,
@@ -222,35 +233,44 @@ object ModernConfigReloadHooks {
                 ActionConfig.DEFAULT_DEBUG_LOG_MAX_MB
             )
         )
-        val configSaved = ActionConfig.applyConfigExtras(preferenceContext, intent)
-        val personalizationSaved = ActionConfig.applyPersonalizationExtras(preferenceContext, intent)
-        ActionConfig.forceReloadForHook()
-        WeTypeSettings.reloadXposedPreferences()
-        ModernExpandedCandidateHooks.onThemeConfigReload()
         ModernFeedbackRuntime.onConfigReload()
-        com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks.refreshFontTypeface()
-        ModernKeyLabelHooks.onFontConfigReload()
         val appearanceAfter = ModernActionSettings.isAppearanceEnabled()
         val activatedAfter = ModernActionSettings.isModuleActivated()
-        if (!activatedAfter) {
-            PersistentDebugLogger.stop()
-            ModernFeedbackRuntime.release()
-            ModernSwipeHooks.onModuleDisabled()
-            ModernPanelHooks.bindImeService(null)
-            ModernExpandedCandidateHooks.onThemeConfigReload()
+        if (activatedAfter) {
+            WeTypeResourceHooks.refreshFontTypeface()
             ModernKeyLabelHooks.onFontConfigReload()
-            com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks.onAppearanceRuntimeDisabled()
-            com.xposed.wetypehook.wetype.hook.WeTypeAppearanceHooks.onAppearanceRuntimeDisabled()
-            val restored = AppearanceMutationGate.restoreAllHostOriginals()
-            Log.i("Success: Module disabled — runtime gates closed, appearance caches cleared and host originals restored count=$restored")
-        } else if (!appearanceAfter) {
+        }
+        if (appearanceAfter) {
+            WeTypeResourceHooks.onAppearanceRuntimeReloaded()
+            reloadHandler.post {
+                if (!ModernActionSettings.isAppearanceEnabled()) return@post
+                WeTypeResourceHooks.refreshImeActionKeyColors(
+                    registeredService?.window?.window?.decorView
+                )
+            }
+            ModernExpandedCandidateHooks.onThemeConfigReload()
+        } else {
             com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks.onAppearanceRuntimeDisabled()
             com.xposed.wetypehook.wetype.hook.WeTypeAppearanceHooks.onAppearanceRuntimeDisabled()
             val restored = AppearanceMutationGate.restoreAllHostOriginals()
             Log.i("Success: Appearance disabled — caches cleared and restored host originals count=$restored")
         }
-        val currentModuleStamp = moduleStamp(loadedModulePath)
-        val moduleChanged = currentModuleStamp != loadedModuleStamp
+        if (!activatedAfter) {
+            PersistentDebugLogger.stop()
+            ModernFeedbackRuntime.release()
+            ModernSwipeHooks.onModuleDisabled()
+            ModernPanelHooks.bindImeService(null)
+        }
+        val currentModulePath = ModuleRuntime.resolveModuleApkPath() ?: loadedModulePath
+        val currentModuleStamp = moduleStamp(currentModulePath)
+        val currentModulePackageStamp =
+            intent.getStringExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP)
+                ?.takeIf { it.isNotBlank() }
+                ?: modulePackageStamp(preferenceContext)
+        val moduleChanged =
+            currentModulePath != loadedModulePath ||
+                currentModuleStamp != loadedModuleStamp ||
+                currentModulePackageStamp != loadedModulePackageStamp
         val explicitRestart = action == ACTION_RESTART_IME
         val externalRestartOwner = intent.getBooleanExtra(ActionConfig.EXTRA_EXTERNAL_RESTART_OWNER, false)
         if (moduleChanged || explicitRestart || !activatedAfter) {
@@ -264,8 +284,11 @@ object ModernConfigReloadHooks {
                 "panel=${ModernActionSettings.panelBehaviorDiagnostic()} " +
                 "appearance=$appearanceBefore->$appearanceAfter " +
                 "activated=$activatedBefore->$activatedAfter hooks=$featureHooksInstalled " +
+                "moduleLoadedPath=${loadedModulePath ?: "unavailable"} " +
+                "moduleCurrentPath=${currentModulePath ?: "unavailable"} " +
                 "moduleLoaded=$loadedModuleStamp moduleCurrent=$currentModuleStamp " +
-                "moduleChanged=$moduleChanged"
+                "moduleLoadedPackage=$loadedModulePackageStamp " +
+                "moduleCurrentPackage=$currentModulePackageStamp moduleChanged=$moduleChanged"
         )
 
         val restartReason = when {
@@ -345,6 +368,19 @@ object ModernConfigReloadHooks {
         return if (file.isFile) "${file.length()}:${file.lastModified()}" else "missing"
     }
 
+    private fun modulePackageStamp(context: Context): String {
+        return runCatching {
+            val info = context.packageManager.getPackageInfo(ActionConfig.MODULE_PACKAGE, 0)
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "$versionCode:${info.lastUpdateTime}:${info.applicationInfo?.sourceDir.orEmpty()}"
+        }.getOrDefault("unavailable")
+    }
+
     private fun elapsedSinceRequest(requestElapsed: Long): Long =
         if (requestElapsed <= 0L) -1L
         else (android.os.SystemClock.elapsedRealtime() - requestElapsed).coerceAtLeast(0L)
@@ -383,8 +419,8 @@ object ModernConfigReloadHooks {
         pendingReadyRequiresNewProcess = preferences.getBoolean(RELOAD_STATE_REQUIRES_NEW_PROCESS, false)
     }
 
-    internal const val AUTOSAVE_COALESCE_MS = 180L
-    internal const val EXPLICIT_RESTART_COALESCE_MS = 40L
+    internal const val AUTOSAVE_COALESCE_MS = 16L
+    internal const val EXPLICIT_RESTART_COALESCE_MS = 16L
     internal const val PROCESS_RESTART_DELAY_MS = 80L
     internal const val RELOAD_STATE_PREFS = "wetyper_reload_runtime"
     internal const val RELOAD_STATE_REQUEST_ID = "request_id"

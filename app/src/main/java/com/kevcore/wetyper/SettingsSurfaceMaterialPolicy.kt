@@ -335,7 +335,7 @@ internal object SettingsSurfaceMaterialPolicy {
         val baseRadius = when (variant) {
             Variant.PageBackground -> 1
             Variant.PrimarySurface -> theme.cardCornerDp
-            Variant.SecondaryOverlay -> minOf(theme.softCardCornerDp, 22)
+            Variant.SecondaryOverlay -> theme.secondaryOverlayCornerDp
             Variant.ControlSelection -> minOf(theme.controlCornerDp, radiusByHeight)
             Variant.OperationFeedback -> minOf(theme.controlCornerDp, radiusByHeight)
         }.coerceAtLeast(1)

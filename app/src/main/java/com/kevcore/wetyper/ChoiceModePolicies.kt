@@ -15,8 +15,14 @@ internal object FontModePolicy {
 internal enum class LogoMode { DEFAULT, HIDDEN, FORCE_P, CUSTOM }
 
 internal object LogoModePolicy {
-    fun fromLegacy(hidden: Boolean, forceP: Boolean, customEnabled: Boolean, customPath: String?): LogoMode = when {
-        hidden -> LogoMode.HIDDEN
+    fun fromLegacy(
+        logoEnabled: Boolean,
+        hidden: Boolean,
+        forceP: Boolean,
+        customEnabled: Boolean,
+        customPath: String?
+    ): LogoMode = when {
+        !logoEnabled || hidden -> LogoMode.HIDDEN
         customEnabled && !customPath.isNullOrBlank() && File(customPath).isFile -> LogoMode.CUSTOM
         forceP -> LogoMode.FORCE_P
         else -> LogoMode.DEFAULT

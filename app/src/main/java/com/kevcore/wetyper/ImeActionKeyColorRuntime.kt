@@ -29,6 +29,14 @@ object ImeActionKeyColorRuntime {
 
     fun resetForTest() { currentEditorInfo = null }
 
+    fun applyConfiguredFillAlpha(color: Int): Int {
+        val alpha = ActionConfig.getIntForHook(
+            ActionConfig.KEY_UI_KEY_BG_ALPHA,
+            WeTypeSettings.resolveKeyFillAlphaXposed()
+        ).coerceIn(0, 255)
+        return (color and 0x00FFFFFF) or (alpha shl 24)
+    }
+
     fun colors(resources: Resources, role: ImeActionKeyRolePolicy.Role = currentRole()): Colors {
         val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES
@@ -109,10 +117,6 @@ object ImeActionKeyColorRuntime {
 
     private fun fillColorPref(key: String, defaultValue: Int, resources: Resources?): Int {
         val resolved = colorPref(key, defaultValue, resources)
-        val alpha = ActionConfig.getIntForHook(
-            ActionConfig.KEY_UI_KEY_BG_ALPHA,
-            WeTypeSettings.resolveKeyFillAlphaXposed()
-        ).coerceIn(0, 255)
-        return (resolved and 0x00FFFFFF) or (alpha shl 24)
+        return applyConfiguredFillAlpha(resolved)
     }
 }

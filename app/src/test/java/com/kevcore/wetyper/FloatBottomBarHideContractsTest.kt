@@ -6,7 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FloatBottomBarHideContractsTest {
-    private val windowHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val windowHooks = File(
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt"
+    ).readText()
 
     private fun block(start: String, end: String): String {
         val startIndex = windowHooks.indexOf(start)
@@ -16,55 +18,27 @@ class FloatBottomBarHideContractsTest {
         return windowHooks.substring(startIndex, endIndex)
     }
 
-    @Test fun floatBottomBarHideCollapsesHeightWithoutForcingHostGeometry() {
-        assertTrue(windowHooks.contains("private data class FloatHiddenBottomViewState"))
-        assertTrue(windowHooks.contains("private data class CollapsedBottomBarLayoutSnapshot"))
-
-        val collapse = block(
-            "private fun collapseOrdinaryBottomBarForFloat",
-            "private fun snapshotBottomBarLayout"
-        )
-        assertTrue(collapse.contains("background = view.background"))
-        assertTrue(collapse.contains("layout = view.layoutParams?.let(::snapshotBottomBarLayout)"))
-        assertTrue(collapse.contains("view.visibility = View.GONE"))
-        assertTrue(collapse.contains("view.background = null"))
-        assertTrue(collapse.contains("collapseBottomBarLayoutForFloat(view)"))
-        assertTrue(collapse.contains("view.requestLayout()"))
-
-        val layout = block(
-            "private fun collapseBottomBarLayoutForFloat",
-            "private fun restoreOrdinaryBottomBarAfterFloat"
-        )
-        assertTrue(layout.contains("layoutParams.height = 0"))
-        assertTrue(layout.contains("margins.topMargin = 0"))
-        assertTrue(layout.contains("margins.bottomMargin = 0"))
-        assertFalse(layout.contains("layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT"))
-        assertFalse(layout.contains("margins.leftMargin = 0"))
+    @Test fun floatPopupDoesNotOwnOrdinaryBottomBarGeometryOrVisibility() {
+        assertFalse(windowHooks.contains("WETYPE_FLOAT_BOTTOM_HIDE_DELAYS_MS"))
+        assertFalse(windowHooks.contains("FloatHiddenBottomViewState"))
+        assertFalse(windowHooks.contains("CollapsedBottomBarLayoutSnapshot"))
+        assertFalse(windowHooks.contains("floatPopupHiddenBottomViews"))
+        assertFalse(windowHooks.contains("collapseOrdinaryBottomBarForFloat"))
+        assertFalse(windowHooks.contains("hideOrdinaryBottomBarForFloat"))
+        assertFalse(windowHooks.contains("restoreOrdinaryBottomBarAfterFloat"))
     }
 
-    @Test fun floatBottomBarHideIsReappliedAndRestorable() {
-        val delayedHide = block(
-            "private fun hideOrdinaryBottomBarForFloatNowAndLater",
-            "private fun hideOrdinaryBottomBarForFloat"
+    @Test fun floatPopupInstanceReconciliationOnlyUpdatesOwnedSurfaces() {
+        val reconcile = block(
+            "private fun registerFloatPopupInstanceListeners",
+            "private fun unregisterFloatPopupInstanceListeners"
         )
-        assertTrue(delayedHide.contains("WETYPE_FLOAT_BOTTOM_HIDE_DELAYS_MS.forEach"))
-        assertTrue(delayedHide.contains("mainHandler.postDelayed"))
-        assertTrue(delayedHide.contains("hideOrdinaryBottomBarForFloat(inputMethodService, state)"))
-
-        val restore = block(
-            "private fun restoreOrdinaryBottomBarAfterFloat",
-            "private fun ensureFloatPopupWindowTransparent"
-        )
-        assertFalse(restore.contains("restoreCollapsedBottomBarLayout"))
-        assertTrue(restore.contains("restoreBottomBarLayoutAfterFloat(view, snapshot.layout)"))
-        assertTrue(restore.contains("if (layoutParams.height != 0) return"))
-        assertTrue(restore.contains("layoutParams.height = restoredBottomBarHeight(snapshot.height)"))
-        assertTrue(restore.contains("height > 0 -> height"))
-        assertFalse(restore.contains("layoutParams.width ="))
-        assertFalse(restore.contains("leftMargin"))
-        assertFalse(restore.contains("rightMargin"))
-        assertTrue(restore.contains("view.background = snapshot.background"))
-        assertTrue(restore.contains("view.visibility = snapshot.visibility"))
-        assertTrue(restore.contains("state.floatPopupHiddenBottomViews.clear()"))
+        assertTrue(reconcile.contains("clearFloatKeyboardReferenceTree(currentDecor, state)"))
+        assertTrue(reconcile.contains("updateFloatOverlayLayout(state.floatPopupCarrier, height)"))
+        assertTrue(reconcile.contains("updateFloatOverlayLayout(state.floatPopupHighlight, height)"))
+        assertFalse(reconcile.contains("visibility = View.GONE"))
+        assertFalse(reconcile.contains("layoutParams.height = 0"))
+        assertFalse(reconcile.contains("topMargin = 0"))
+        assertFalse(reconcile.contains("bottomMargin = 0"))
     }
 }

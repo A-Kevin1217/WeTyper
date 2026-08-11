@@ -7,7 +7,7 @@ import org.junit.Test
 
 class NpEmbeddedSettingsContractsTest {
     private val embeddedSettings = File(
-        "src/main/java/com/xposed/wetypehook/WeTypeEmbeddedSettings.kt"
+        "src/main/java/com/xposed/wetypehook/WetyperEmbeddedSettings.kt"
     ).readText()
     private val mainHook = File(
         "src/main/java/com/xposed/wetypehook/MainHook.kt"
@@ -25,7 +25,7 @@ class NpEmbeddedSettingsContractsTest {
         "src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt"
     ).readText()
     private val weTypeSettings = File(
-        "src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt"
     ).readText()
 
     private fun block(start: String, end: String): String {
@@ -78,9 +78,8 @@ class NpEmbeddedSettingsContractsTest {
         val sync = mainHook.substringAfter("private fun syncWeTypeHomeModuleEntry(activity: Activity)")
             .substringBefore("private fun findHomeModuleEntryView")
         assertTrue(sync.contains("createWeTypeHomeModuleEntry(activity)"))
-        assertTrue(sync.contains("findWeTypeHomeTopBar(content)"))
-        assertTrue(sync.contains("attachWeTypeHomeModuleEntryToHeaderLayer(activity, content, it, entry)"))
-        assertTrue(sync.contains("entry.visibility = View.VISIBLE"))
+        assertTrue(sync.contains("installHomeModuleEntryTracker(activity, content, entry)"))
+        assertTrue(sync.contains("updateHomeModuleEntryOverlayPosition(activity, content, entry)"))
         assertTrue(sync.contains("Diagnostic: WeType home self-drawn module entry attached"))
         assertTrue(sync.contains("entry.bringToFront()"))
 
@@ -88,23 +87,25 @@ class NpEmbeddedSettingsContractsTest {
             .substringBefore("private fun openWeTypeSettingsFromHome")
         assertTrue(card.contains("text = \"模块设置\""))
         assertTrue(card.contains("setOnClickListener { openWeTypeSettingsFromHome(activity) }"))
-        assertTrue(card.contains("cornerRadius = dp(activity, 14f).toFloat()"))
-        assertTrue(card.contains("Gravity.CENTER"))
+        assertTrue(card.contains("cornerRadius = dp(activity, 12f).toFloat()"))
+        assertTrue(card.contains("Gravity.CENTER_VERTICAL"))
     }
 
-    @Test fun npHomeEntryPromotesOverlayIntoReactHeaderLayer() {
+    @Test fun npHomeEntryTracksCurrentHeaderAnchorInsideFixedOverlay() {
         val tracker = mainHook.substringAfter("private fun installHomeModuleEntryTracker(")
             .substringBefore("private fun removeHomeModuleEntryTracker")
         val update = mainHook.substringAfter("private fun updateHomeModuleEntryOverlayPosition(")
-            .substringBefore("private fun findWeTypeHomeContentRightEdge")
-        val parent = mainHook.substringAfter("private fun findWeTypeHomeHeaderLayerParent(")
-            .substringBefore("private fun isWeTypeHomeHeaderLayerParentCandidate")
+            .substringBefore("private fun refreshHomeModuleEntryAnchors")
+        val anchors = mainHook.substringAfter("private fun refreshHomeModuleEntryAnchors(")
+            .substringBefore("private fun resolveWeTypeHomeAnchorFrame")
         assertTrue(tracker.contains("updateHomeModuleEntryOverlayPosition(activity, root, entry)"))
-        assertTrue(update.contains("findWeTypeHomeTopBar(content)"))
-        assertTrue(update.contains("entryParent !== targetParent"))
-        assertTrue(update.contains("attachWeTypeHomeModuleEntryToHeaderLayer(activity, content, headerAnchor, entry)"))
-        assertTrue(parent.contains("header.javaClass.name.contains(\"React\")"))
-        assertTrue(parent.contains("return header"))
+        assertTrue(update.contains("if (entry.parent !== content) return"))
+        assertTrue(update.contains("resolveWeTypeHomeAnchorFrame(content, tracker)"))
+        assertTrue(update.contains("entry.translationX = 0f"))
+        assertTrue(update.contains("entry.translationY = 0f"))
+        assertTrue(anchors.contains("findWeTypeHomeHeaderAnchor(content, title)"))
+        assertTrue(anchors.contains("tracker.headerAnchorReference = WeakReference(header)"))
+        assertTrue(mainHook.contains("private fun findWeTypeHomeHeaderAnchor("))
         assertTrue(mainHook.contains("private fun describeHomeView(view: View?): String"))
     }
 

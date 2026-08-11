@@ -249,6 +249,42 @@ class PanelIsolationAcceptancePolicyTest {
         }
     }
 }
+
+class PanelInstanceHideRuntimeContractTest {
+    private val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
+
+    @Test fun ordinaryPanelHideUsesCoalescedInstanceSyncWithReferenceSettleChecks() {
+        val schedule = hooks.substringAfter("private fun schedulePanelUnderlaySync(container: ViewGroup)")
+            .substringBefore("private fun syncPanelUnderlay(container: ViewGroup)")
+        assertTrue(schedule.contains("syncPanelUnderlay(container)"))
+        assertTrue(schedule.contains("48L) { syncPanelUnderlay(container)"))
+        assertTrue(schedule.contains("144L) { syncPanelUnderlay(container)"))
+
+        val internalSchedule = hooks.substringAfter("private fun scheduleInternalSettingUnderlaySync(container: ViewGroup)")
+            .substringBefore("private fun syncInternalSettingUnderlay(container: ViewGroup)")
+        assertTrue(internalSchedule.contains("syncInternalSettingUnderlay(container)"))
+        assertTrue(internalSchedule.contains("48L) { syncInternalSettingUnderlay(container)"))
+        assertTrue(internalSchedule.contains("144L) { syncInternalSettingUnderlay(container)"))
+    }
+
+    @Test fun internalSettingOverlayReconcileUsesSingleImmediatePost() {
+        val schedule = hooks.substringAfter("private fun scheduleInternalSettingOverlayReconcile(overlay: View)")
+            .substringBefore("private fun reconcileInternalSettingPanelInstance(view: View?)")
+        assertTrue(schedule.contains("HookEnvironment.postTracked(overlay, reconcile)"))
+        assertTrue(schedule.contains("reconcile()"))
+        assertFalse(schedule.contains("48L"))
+        assertFalse(schedule.contains("144L"))
+    }
+
+    @Test fun activePanelRootIsRestoredOnlyFromModuleOwnedOriginals() {
+        val hide = hooks.substringAfter("private fun hidePanelUnderlays(container: ViewGroup, visibleRoots: Set<View>)")
+            .substringBefore("private fun resolvePanelUnderlays(container: ViewGroup)")
+        assertTrue(hide.contains("val rootsToRestore = mutableListOf<Pair<View, Int>>()"))
+        assertTrue(hide.contains("originals.remove(root)?.let { original ->"))
+        assertTrue(hide.contains("rootsToRestore += root to original"))
+        assertTrue(hide.contains("if (!originals.containsKey(underlay))"))
+    }
+}
 // Source: PanelLayerIsolationPolicyTest.kt
 class PanelLayerIsolationPolicyTest {
     @Test fun knownPanelsMayHideOnlyConfirmedUnderlay() {
@@ -277,160 +313,106 @@ class PanelLayerIsolationPolicyTest {
 class PanelOwnerCorrectiveContractTest {
     private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private fun block(start: String, end: String) = source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
-    @Test fun referenceTriggersMatchOldDebugPackage() {
-        val triggers = block("private val WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES", "private val WETYPE_PANEL_OVERLAY_CLASSES")
-        listOf("WETYPE_CLIPBOARD_PANEL_CLASS", "ImeEmojiShowBoardView", "WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS",
-            "S34ClipboardBombKeyboard", "S11EmojiKeyboard", "S10SettingCustomToolbarView",
-            "S10SettingKeyboardTypeView")
-            .forEach { assertTrue(triggers.contains(it)) }
-        assertTrue(source.contains("WETYPE_CLIPBOARD_PANEL_CLASS =\n    \"com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard\""))
-        assertTrue(source.contains("WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS =\n    \"com.tencent.wetype.plugin.hld.keyboard.S29ClipboardCleanRecordKeyboard\""))
-        assertFalse(triggers.contains("S33ImagePreviewKeyboard"))
-        assertFalse(triggers.contains(".contains("))
-    }
-    @Test fun exactReferenceUnderlaysUseWholeViewCompareAndSetAlphaLeases() {
-        val apply = block("private fun hidePanelBackgroundViews", "private fun collectReferencePanelAlphaTargets(root: View)")
-        assertTrue(apply.contains("triggerClassName !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES"))
-        assertTrue(apply.contains("collectReferencePanelAlphaTargets(root)"))
-        assertTrue(apply.contains("PanelAlphaLease(view.alpha, 0f)"))
-        assertTrue(apply.contains("view.alpha = lease.appliedAlpha"))
-        val restore = block("private fun restoreReferenceUnderlayAlphaLeases", "private fun restoreReferenceAlphaLeases")
-        assertTrue(restore.contains("view.alpha == lease.appliedAlpha"))
-        assertTrue(restore.contains("view.alpha = lease.originalAlpha"))
-    }
-    @Test fun settingContentAndKeyboardTypeSelectionUseSiblingOnlyAlphaLeases() {
-        assertFalse(source.contains("settingPanelAlphaLeases"))
-        assertFalse(source.contains("hideNonActiveSettingPanelTrees"))
-        assertFalse(source.contains("leaseSettingPanelAlpha"))
-        val added = block("private fun handlePanelViewAdded", "private fun handlePanelVisibilityChanged")
-        assertTrue(added.contains("className in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES"))
-        assertTrue(added.contains("takeoverReferencePanelOverlay(view, \"added\")"))
-        assertTrue(added.contains("hidePanelBackgroundViewsNowAndLater(view)"))
-        val visible = block("private fun handlePanelVisibilityChanged", "private fun handlePanelVisibilityHidden")
-        assertTrue(visible.contains("takeoverReferencePanelOverlay(view, \"visible\")"))
-        assertTrue(visible.contains("hidePanelBackgroundViewsNowAndLater(view)"))
-        assertTrue(visible.contains("className in WETYPE_REFERENCE_PANEL_ALPHA_TARGET_CLASSES"))
-        assertTrue(visible.contains("restorePanelBackgroundViews(view)"))
-        val collect = block("private fun collectReferencePanelAlphaTargets(view: View", "private fun restoreActivePanelContentTree")
-        assertTrue(collect.contains("activePanelClassName in WETYPE_SETTING_PANEL_CLASSES"))
-        assertTrue(collect.contains("className in WETYPE_CANDIDATE_VIEW_CLASSES"))
-        assertTrue(collect.contains("if (!skipForSettingPanel)"))
-    }
-    @Test fun clipboardAndEmojiChromeNeverLeaseReferenceUnderlays() {
-        assertFalse(source.contains("shouldLeaseReferenceUnderlays"))
-        val hide = block("private fun hidePanelBackgroundViews", "private fun collectReferencePanelAlphaTargets(root: View)")
-        assertTrue(hide.contains("triggerClassName !in WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES"))
-        assertTrue(hide.contains("collectReferencePanelAlphaTargets(root)"))
-        assertFalse(source.contains("WETYPE_PANEL_BACKGROUND_CLASSES"))
-        val transientCarrier = block(
-            "private fun keepBackgroundCarrierDuringTransientLayout",
-            "private fun removeBackgroundCarrier"
+    @Test fun ordinaryPanelsUseInstanceScopedLifecycleAndVisibleRootOwnership() {
+        assertTrue(source.contains("private fun hookPanelInstanceLifecycle()"))
+        assertTrue(source.contains("hookPanelInstanceLifecycle()"))
+        assertTrue(source.contains("panelRootsByContainer"))
+        assertTrue(source.contains("panelContainerByRoot"))
+        assertTrue(source.contains("panelAttachListeners"))
+        assertTrue(source.contains("panelLayoutRegistrations"))
+        assertTrue(source.contains("ensurePanelAttachListener(panelRoot)"))
+        assertTrue(source.contains("ensurePanelLayoutRegistration(container)"))
+        assertTrue(source.contains("panelUnderlaysByContainer"))
+        assertTrue(source.contains("panelUnderlayStructureTokens"))
+        assertTrue(source.contains("resolvePanelUnderlays(container)"))
+        assertTrue(source.contains("root.isAttachedToWindow && root.isShown"))
+        assertFalse(source.contains("private fun hookViewGroupAddView"))
+        assertFalse(source.contains("private fun hookPanelVisibilityChanges"))
+        assertFalse(source.contains("private fun handlePanelViewAdded"))
+        assertFalse(source.contains("private fun handlePanelVisibilityChanged"))
+        val panelSchedule = block("private fun schedulePanelUnderlaySync", "private fun syncPanelUnderlay")
+        val settingSchedule = block(
+            "private fun scheduleInternalSettingUnderlaySync",
+            "private fun syncInternalSettingUnderlay"
         )
-        assertTrue(transientCarrier.contains("carrier.visibility = View.VISIBLE"))
-        assertTrue(transientCarrier.contains("carrier.visibility = View.INVISIBLE"))
+        assertFalse(panelSchedule.contains("postDelayed"))
+        assertFalse(settingSchedule.contains("postDelayed"))
+        assertTrue(panelSchedule.contains("HookEnvironment.postTracked(container, 48L)"))
+        assertTrue(panelSchedule.contains("HookEnvironment.postTracked(container, 144L)"))
+        assertTrue(settingSchedule.contains("HookEnvironment.postTracked(container, 48L)"))
+        assertTrue(settingSchedule.contains("HookEnvironment.postTracked(container, 144L)"))
     }
-    @Test fun s29MayHideOnlySameRootS15AndRestoresExactOwnedAlpha() {
-        val triggers = block("private val WETYPE_REFERENCE_PANEL_TRIGGER_CLASSES", "private val WETYPE_PANEL_OVERLAY_CLASSES")
-        assertTrue(triggers.contains("WETYPE_CLIPBOARD_CLEAR_PANEL_CLASS"))
-        assertFalse(source.contains("hideClipboardContentBelowClearPanel"))
-        assertFalse(source.contains("clipboardOverlayAlphaLeases"))
-        val restore = block("private fun restoreReferenceUnderlayAlphaLeases", "private fun restoreReferenceAlphaLeases")
-        assertTrue(restore.contains("view.alpha == lease.appliedAlpha"))
-        assertTrue(restore.contains("view.alpha = lease.originalAlpha"))
-    }
-    @Test fun lifecycleAndOrdinaryKeyboardReleaseOnlyOwnedLeases() {
-        val start = block("private fun onWindowStage", "private fun scheduleWindowBlur")
-        assertTrue(start.contains("onStartInputView"))
+    @Test fun lifecycleBoundaryRestoresOnlyOwnedPanelState() {
         val inactive = block("private fun onWindowInactive", "private fun resolveCornerRadii")
-        assertTrue(inactive.contains("if (panelHideActive)"))
-        assertTrue(inactive.contains("restorePanelBackgroundViews(resolveRootView(inputMethodService) ?: panelRootView)"))
-        val added = block("private fun handlePanelViewAdded", "private fun handlePanelVisibilityChanged")
-        assertTrue(added.contains("scheduleKeyboardReturnRestore(view, \"keyboardAdded\")"))
-        assertTrue(added.contains("hidePanelBackgroundViewsNowAndLater(view)"))
-        val visible = block("private fun handlePanelVisibilityChanged", "private fun handlePanelVisibilityHidden")
-        assertTrue(visible.contains("takeoverReferencePanelOverlay(view, \"visible\")"))
-        assertTrue(visible.contains("hidePanelBackgroundViewsNowAndLater(view)"))
-        val settle = block("private fun hidePanelBackgroundViewsNowAndLater", "private fun collectReferencePanelAlphaTargets(root: View)")
-        assertTrue(source.contains("WETYPE_PANEL_HIDE_SETTLE_DELAYS_MS = longArrayOf(16L, 48L, 112L, 220L)"))
-        assertTrue(settle.contains("source.post { hideIfCurrent(source) }"))
-        assertTrue(settle.contains("source.postDelayed({ hideIfCurrent(source) }, delay)"))
-        val hidden = block("private fun handlePanelVisibilityHidden", "private fun scheduleKeyboardReturnRestore")
-        assertTrue(hidden.contains("activePanelViewReference?.get() !== view"))
-        assertTrue(hidden.contains("view.post { restorePanelBackgroundViews(view) }"))
-        assertTrue(source.contains("onWindowStage(inputMethodService, \"onStartInputView\")"))
-        listOf("onWindowHidden", "hideWindow", "onDestroy")
-            .forEach { assertTrue(source.contains("reason = \"$it\"")) }
+        assertTrue(inactive.contains("panelWindowVisible = false"))
+        assertTrue(inactive.contains("restoreAllPanelInstanceUnderlays(clearTrackedOverlays = true)"))
+        assertTrue(source.contains("private fun restoreAllPanelInstanceUnderlays(clearTrackedOverlays: Boolean)"))
+        val restore = block("private fun restorePanelUnderlay", "private fun isTrackedKeyboardRoot")
+        assertTrue(restore.contains("if (view.visibility == View.INVISIBLE) view.visibility = original"))
+        val settingRestore = block("private fun restoreInternalSettingUnderlay", "private fun containsDescendantClass")
+        assertTrue(settingRestore.contains("if (view.visibility == View.INVISIBLE) view.visibility = original"))
     }
-    @Test fun clipboardAndEmojiColorBackgroundWritesAreClearedInsideExactChromeRoot() {
-        val color = block("private fun clearPanelSurfaceColorBackground", "private fun hookViewGroupAddView")
-        assertTrue(color.contains("isPanelSurfaceBackgroundView(view, view.javaClass.name)"))
-        assertTrue(color.contains("param.args[0] = Color.TRANSPARENT"))
-        assertTrue(color.contains("view.post { applyPanelBackgroundLease(view) }"))
+    @Test fun internalSettingsUnderlaySupportsModernWrappersWithoutHidingOverlayBranches() {
+        val resolver = block(
+            "private fun resolveInternalSettingUnderlays",
+            "private fun restoreInternalSettingUnderlay"
+        )
+        assertTrue(resolver.contains("internalSettingContainerStructureToken(container)"))
+        assertTrue(resolver.contains("collectInternalSettingUnderlayRoots"))
+        assertTrue(resolver.contains("containsInternalSettingOverlay(root)"))
+        assertTrue(resolver.contains("WETYPE_SETTINGS_KEYBOARD_CLASS"))
+        assertTrue(resolver.contains("WETYPE_SETTING_RECYCLER_VIEW"))
+        assertFalse(resolver.contains("child is LinearLayout"))
+    }
+    @Test fun transparentPanelBackgroundDoesNotUseGlobalViewBackgroundSetters() {
         val windowBlur = block("fun hookWindowBlur", "fun onAppearanceRuntimeDisabled")
-        assertTrue(windowBlur.contains("hookPanelSurfaceBackgroundSetters()"))
-        assertTrue(windowBlur.contains("hookViewGroupAddView()"))
-        assertTrue(windowBlur.indexOf("hookPanelSurfaceBackgroundSetters()") < windowBlur.indexOf("hookPanelVisibilityChanges()"))
-        assertTrue(windowBlur.indexOf("hookViewGroupAddView()") < windowBlur.indexOf("hookPanelVisibilityChanges()"))
-        val owner = block("private fun isPanelSurfaceBackgroundView", "private fun isEmojiPanelActive")
-        assertTrue(owner.contains("className in WETYPE_PANEL_OVERLAY_CLASSES"))
-        assertTrue(owner.contains("className in WETYPE_PANEL_SURFACE_BACKGROUND_CLASSES"))
-        assertTrue(owner.contains("PanelLayerIsolationPolicy.panelBackgroundSurfaceDecision"))
-        assertFalse(owner.contains("com.tencent.wetype.plugin.hld.view.ImeRadius"))
-        assertFalse(owner.contains("className.startsWith(\"com.tencent.wetype.plugin.hld.emoji.\")"))
-        assertFalse(owner.contains("className.startsWith(\"com.tencent.wetype.plugin.hld.sticker.\")"))
-        assertFalse(owner.contains("className.contains(\".emoji.\")"))
-        assertFalse(owner.contains("activePanelClassName in WETYPE_EXACT_CHROME_PANEL_ROOTS"))
+        assertTrue(windowBlur.contains("hookPanelInstanceLifecycle()"))
+        assertFalse(windowBlur.contains("hookPanelSurfaceBackgroundSetters()"))
+        assertFalse(source.contains("private fun hookPanelSurfaceBackgroundSetters()"))
+        assertFalse(source.contains("private fun clearPanelSurfaceDrawableBackground"))
+        assertFalse(source.contains("private fun clearPanelSurfaceColorBackground"))
     }
-    @Test fun floatPanelBackgroundRefreshIsDedupedAndSettledOnce() {
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_DEDUP_MS = 96L"))
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_SETTLE_DELAY_MS = 64L"))
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_INITIAL_DELAYS_MS = longArrayOf(0L, 48L, 112L, 220L, 360L)"))
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_REATTACH_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L, 360L)"))
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_ADD_VIEW_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)"))
-        assertTrue(source.contains("WETYPE_FLOAT_REFRESH_VISIBILITY_DELAYS_MS = longArrayOf(0L, 16L, 48L, 112L, 220L)"))
-        assertTrue(source.contains("floatPopupLastRefreshUptimeMs"))
-        assertTrue(source.contains("floatPopupLastRefreshReason"))
-        assertTrue(source.contains("longArrayOf(32L, 96L)"))
-        assertFalse(source.contains("longArrayOf(16L, 64L, 160L)"))
-        assertFalse(source.contains("longArrayOf(0L, 80L, 220L)"))
-
-        val refresh = block("private fun scheduleFloatKeyboardBackgroundRefresh", "private fun clearFloatKeyboardReferenceTree")
-        assertTrue(refresh.contains("SystemClock.uptimeMillis()"))
-        assertTrue(refresh.contains("quickRepeat"))
-        assertTrue(refresh.contains("val mustRefresh = reason == \"addView\" || reason == \"setter\" || reason == \"visibility\""))
-        assertTrue(refresh.contains("!mustRefresh"))
-        assertTrue(refresh.contains("ensureFloatPopupWindowTransparent(state)"))
-        assertTrue(refresh.contains("if (!isViewInside(content, decor)) clearFloatKeyboardReferenceTree(content, state)"))
-        assertTrue(refresh.contains("state.floatPopupLastRefreshReason == reason"))
-        assertTrue(refresh.contains("\"initial\" -> WETYPE_FLOAT_REFRESH_INITIAL_DELAYS_MS"))
-        assertTrue(refresh.contains("\"addView\" -> WETYPE_FLOAT_REFRESH_ADD_VIEW_DELAYS_MS"))
-        assertTrue(refresh.contains("\"visibility\", \"setter\" -> WETYPE_FLOAT_REFRESH_VISIBILITY_DELAYS_MS"))
-        assertTrue(refresh.contains("else -> WETYPE_FLOAT_REFRESH_REATTACH_DELAYS_MS"))
+    @Test fun transparentPanelBackgroundClearsInsideConfirmedPanelInstances() {
+        val reconcile = block("private fun reconcilePanelInstance", "private fun registerPanelRoot")
+        val sync = block("private fun syncPanelUnderlay", "private fun hidePanelUnderlays")
+        val clear = block("private fun clearActivePanelBackgroundSurfaces", "private fun isTransparentBackground")
+        assertTrue(reconcile.contains("clearActivePanelBackgroundSurfaces(panelRoot)"))
+        assertTrue(sync.contains("visibleRoots.forEach(::clearActivePanelBackgroundSurfaces)"))
+        assertTrue(clear.contains("PanelLayerIsolationPolicy.classify(panelRoot.javaClass.name)"))
+        assertTrue(clear.contains("PanelLayerIsolationPolicy.panelBackgroundSurfaceDecision"))
+        assertTrue(clear.contains("insideActivePanel = true"))
+        assertTrue(clear.contains("view.setBackgroundColor(Color.TRANSPARENT)"))
+        assertTrue(clear.contains("view.background = null"))
     }
-    @Test fun floatKeyboardClearsNewlyAddedDragBackgroundViews() {
-        val addView = block("private fun hookViewGroupAddView", "private fun hookPanelVisibilityChanges")
-        assertTrue(addView.contains("handleFloatPopupViewAdded(parent, view)"))
+    @Test fun floatPanelUsesInstanceScopedLifecycleReconciliation() {
+        assertTrue(source.contains("floatPopupObservedView"))
+        assertTrue(source.contains("floatPopupGlobalLayoutListener"))
+        assertTrue(source.contains("floatPopupPreDrawListener"))
+        assertTrue(source.contains("floatPopupAttachListener"))
+        assertTrue(source.contains("floatPopupReconcilePending"))
+        assertTrue(source.contains("private fun registerFloatPopupInstanceListeners"))
+        assertTrue(source.contains("private fun unregisterFloatPopupInstanceListeners"))
 
-        val handler = block("private fun handleFloatPopupViewAdded", "private fun findActiveFloatStateForView")
-        assertTrue(handler.contains("isActiveFloatPopupView(parent, candidate)"))
-        assertTrue(handler.contains("isActiveFloatPopupView(child, candidate)"))
-        assertTrue(handler.contains("clearFloatKeyboardReferenceTree(parent, state)"))
-        assertTrue(handler.contains("clearFloatKeyboardReferenceTree(child, state)"))
-        assertTrue(handler.contains("scheduleFloatKeyboardBackgroundRefresh("))
-        assertTrue(addView.contains("prepareFloatPopupViewBeforeAdded(parent, view)"))
-        val visibility = block("private fun hookPanelVisibilityChanges", "private fun handlePanelViewAdded")
-        assertTrue(visibility.contains("refreshFloatPopupViewVisibility(view)"))
+        val apply = block("private fun applyFloatKeyboardBlur", "private fun createFloatOverlayView")
+        assertTrue(apply.contains("registerFloatPopupInstanceListeners(state, decorGroup)"))
+        assertTrue(apply.contains("state.floatPopupReconcilePending = true"))
+        assertFalse(apply.contains("scheduleFloatKeyboardBackgroundRefresh("))
+        assertFalse(source.contains("private fun hookViewGroupAddView"))
+        assertFalse(source.contains("private fun hookPanelVisibilityChanges"))
+        assertFalse(source.contains("handleFloatPopupViewAdded"))
+        assertFalse(source.contains("prepareFloatPopupViewBeforeAdded"))
 
-        val finder = block("private fun findActiveFloatStateForView", "private fun clearPanelSurfaceDrawableBackground")
-        assertTrue(finder.contains("private fun isActiveFloatPopupView"))
-        assertTrue(finder.contains("state.floatPopupClearedBackgrounds.containsKey(view)"))
-        assertTrue(finder.contains("state.floatPopupDecor === view"))
-        assertTrue(finder.contains("state.floatPopupContent === view"))
-        assertTrue(finder.contains("isInsideActiveFloatPopupTree(view, state)"))
-        assertTrue(finder.contains("sharesActiveFloatPopupWindow(view, state)"))
-        assertTrue(finder.contains("sharesActiveFloatPopupWindow(parent, state)"))
-        assertTrue(finder.contains("view.windowToken != null && view.windowToken === decor.windowToken"))
-        assertTrue(finder.contains("viewRoot === decor.rootView"))
+        val listeners = block("private fun registerFloatPopupInstanceListeners", "private fun unregisterFloatPopupInstanceListeners")
+        assertTrue(listeners.contains("decor.viewTreeObserver"))
+        assertTrue(listeners.contains("addOnGlobalLayoutListener"))
+        assertTrue(listeners.contains("addOnPreDrawListener"))
+        assertTrue(listeners.contains("decor.addOnAttachStateChangeListener"))
+        assertTrue(listeners.contains("clearFloatKeyboardReferenceTree(currentDecor, state)"))
+        assertTrue(listeners.contains("updateFloatOverlayLayout(state.floatPopupCarrier, height)"))
+
+        val remove = block("private fun removeFloatKeyboardCarrier", "private fun registerFloatPopupInstanceListeners")
+        assertTrue(remove.contains("unregisterFloatPopupInstanceListeners(state)"))
+        assertTrue(remove.contains("restoreFloatKeyboardBackgrounds(state)"))
     }
     @Test fun floatKeyboardBackgroundClearingIsScopedToBackgroundSurfaces() {
         val clear = block("private fun clearFloatKeyboardReferenceTreeInternal", "private fun logFloatPopupOpaqueSnapshot")
@@ -450,19 +432,11 @@ class PanelOwnerCorrectiveContractTest {
         assertTrue(gate.contains("view is ViewGroup"))
         assertTrue(gate.contains("view.background != null"))
     }
-    @Test fun unknownsFailClosedAndNoRecursiveAlphaOrBroadGone() {
-        val clear = block("private fun clearPanelSurfaceBackgrounds", "private fun exactChromePanelRoot")
-        assertFalse(clear.contains("alpha ="))
-        assertFalse(clear.contains("visibility ="))
-        val content = block("private fun restoreActivePanelContentTree", "private fun findTranslatingCandidateTopView")
-        assertFalse(content.contains("alpha ="))
-        assertFalse(content.contains("getChildAt"))
-        assertFalse(source.contains("hideModulePanelForToolbarEdit"))
-        assertFalse(source.contains("restoreCustomToolbarIfVisible"))
-        assertFalse(source.contains("leaseSettingPanelAlpha(view, 0f)"))
-        assertTrue(source.contains("clearPanelSurfaceBackgrounds"))
+    @Test fun panelBackgroundSettersAreNotInstalledForOrdinaryPanels() {
+        assertFalse(source.contains("isInsideVisibleRegisteredPanel(view)"))
+        assertFalse(source.contains("PanelBackgroundLease"))
+        assertFalse(source.contains("panelSurfaceBackgrounds"))
         assertFalse(source.contains("setOnTouchListener"))
-        assertTrue(source.contains("PanelTransition: "))
     }
 }
 // Source: PanelOwnershipContractTest.kt
@@ -601,10 +575,10 @@ class HookDeduplicationContractTest {
 // Source: SettingKeyboardOpaqueBackgroundContractTest.kt
 class SettingKeyboardOpaqueBackgroundContractTest {
     private val windowHooks = File(
-        "src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt"
     ).readText()
     private val resourceHooks = File(
-        "src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt"
     ).readText()
 
     @Test fun settingKeyboardOpaqueBackgroundHasDedicatedLeasePath() {

@@ -105,6 +105,18 @@ object DynamicColorExpression {
 
     fun canonicalExpressionForStorage(expression: String?): String? = canonicalize(expression)
 
+    /**
+     * Returns a canonical expression with exactly one alpha override.
+     *
+     * Runtime preference sync uses this when a color expression and its alpha slider are stored
+     * separately. Re-parsing first prevents an existing alpha suffix from becoming an invalid
+     * multi-parameter query.
+     */
+    fun withAlphaOverride(expression: String?, alpha: Int): String? {
+        val canonical = parse(expression)?.canonical ?: return null
+        return "${canonical.substringBefore('?')}?alpha=${alpha.coerceIn(0, 255)}"
+    }
+
     private fun parseUncached(raw: String): Parsed? {
         val split = raw.split('?', limit = 2)
         val body = split[0].trim()

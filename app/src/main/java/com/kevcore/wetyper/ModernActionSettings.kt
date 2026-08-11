@@ -20,6 +20,12 @@ object ModernActionSettings {
     private var broadcastAppearanceOverride: Boolean? = null
 
     @Volatile
+    private var runtimeModuleActivated = false
+
+    @Volatile
+    private var runtimeAppearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+
+    @Volatile
     private var hostSwipeModeOwner: Any? = null
 
     @Volatile
@@ -31,6 +37,22 @@ object ModernActionSettings {
     fun bindRemotePreferences(preferences: SharedPreferences) {
         actionPreferences = preferences
         ActionConfig.bindRemoteHookPreferences(preferences)
+        val userEnabled = preferences.getBoolean(
+            ActionConfig.KEY_MODULE_USER_ENABLED,
+            ActionConfig.DEFAULT_MODULE_USER_ENABLED
+        )
+        runtimeModuleActivated = userEnabled && preferences.getBoolean(
+            ActionConfig.KEY_MODULE_ACTIVATED,
+            false
+        )
+        runtimeAppearanceEnabled = runtimeModuleActivated && preferences.getBoolean(
+            ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+        )
+    }
+
+    fun syncAppearanceRuntimeEnabled(snapshotAppearanceEnabled: Boolean) {
+        runtimeAppearanceEnabled = runtimeModuleActivated && snapshotAppearanceEnabled
     }
 
     fun bindPersonalizationPreferences(preferences: SharedPreferences) {
@@ -39,6 +61,18 @@ object ModernActionSettings {
 
     fun refreshFromConfigIntent(intent: Intent) {
         val bundle = intent.getBundleExtra(ActionConfig.EXTRA_CONFIG_BUNDLE) ?: return
+        if (bundle.containsKey(ActionConfig.KEY_MODULE_USER_ENABLED) ||
+            bundle.containsKey(ActionConfig.KEY_MODULE_ACTIVATED)
+        ) {
+            val userEnabled = bundle.getBoolean(
+                ActionConfig.KEY_MODULE_USER_ENABLED,
+                ActionConfig.DEFAULT_MODULE_USER_ENABLED
+            )
+            runtimeModuleActivated = userEnabled && bundle.getBoolean(
+                ActionConfig.KEY_MODULE_ACTIVATED,
+                false
+            )
+        }
         broadcastAppearanceOverride = if (bundle.containsKey(ActionConfig.KEY_UI_APPEARANCE_ENABLED)) {
             bundle.getBoolean(
                 ActionConfig.KEY_UI_APPEARANCE_ENABLED,
@@ -46,6 +80,9 @@ object ModernActionSettings {
             )
         } else {
             null
+        }
+        broadcastAppearanceOverride?.let {
+            runtimeAppearanceEnabled = runtimeModuleActivated && it
         }
         SwipeImageCache.stopAllAnimated()
     }
@@ -78,42 +115,73 @@ object ModernActionSettings {
         ActionConfig.DEFAULT_MODULE_USER_ENABLED
     )
 
-    fun isModuleActivated(): Boolean = isModuleUserEnabled() && ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_MODULE_ACTIVATED,
-        false
-    )
+    fun isModuleActivated(): Boolean = runtimeModuleActivated
 
     /**
      * The swipe_actions value is authoritative. The copied wetype_settings value
      * is only a legacy fallback for installs that predate ui_appearance_enabled.
      */
-    fun isAppearanceEnabled(): Boolean {
-        if (!isModuleActivated()) return false
-        val actions = actionPreferences
-        if (actions?.contains(ActionConfig.KEY_UI_APPEARANCE_ENABLED) == true) {
-            return actions.getBoolean(
-                ActionConfig.KEY_UI_APPEARANCE_ENABLED,
-                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-            )
-        }
-        broadcastAppearanceOverride?.let { return it }
-        val personalization = personalizationPreferences
-        if (personalization?.contains(LEGACY_APPEARANCE_KEY) == true) {
-            return personalization.getBoolean(
-                LEGACY_APPEARANCE_KEY,
-                ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-            )
-        }
-        return ActionConfig.getBooleanForHook(
-            ActionConfig.KEY_UI_APPEARANCE_ENABLED,
-            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-        )
-    }
+    fun isAppearanceEnabled(): Boolean = runtimeModuleActivated && runtimeAppearanceEnabled
 
-    fun isWindowBlurEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
-        ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
+    private fun isAppearanceSectionEnabled(key: String, defaultValue: Boolean): Boolean =
+        isAppearanceEnabled() &&
+            ActionConfig.getBooleanForHook(key, defaultValue)
+
+    fun isWindowAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED
     )
+
+    fun isBackgroundAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED
+    )
+
+    fun isCandidateAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED
+    )
+
+    fun isExpandedCandidateAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED
+    )
+
+    fun isPopupAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_POPUP_ENABLED
+    )
+
+    fun isToolbarIconAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED
+    )
+
+    fun isBottomBarAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED
+    )
+
+    fun isKeyToolbarAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED
+    )
+
+    fun isColorBorderAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED
+    )
+
+    fun isLogoFontAppearanceEnabled(): Boolean = isAppearanceSectionEnabled(
+        ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED
+    )
+
+    fun isWindowBlurEnabled(): Boolean = isWindowAppearanceEnabled() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
+            ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
+        )
 
     fun appearanceDiagnostic(): String {
         val actions = actionPreferences
@@ -137,15 +205,17 @@ object ModernActionSettings {
         ActionConfig.bindHookContext(context)
     }
 
-    fun isMiuiBottomEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
-        ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
-    )
+    fun isMiuiBottomEnabled(): Boolean = isBottomBarAppearanceEnabled() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+            ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+        )
 
-    fun isOppoBottomEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
-        ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
-    )
+    fun isOppoBottomEnabled(): Boolean = isBottomBarAppearanceEnabled() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+            ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+        )
 
     fun isMiuiUnlockSupportEnabled(): Boolean = ActionConfig.getBooleanForHook(
         ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT,

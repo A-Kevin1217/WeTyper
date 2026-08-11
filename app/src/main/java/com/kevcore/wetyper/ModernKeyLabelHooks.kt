@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 import com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks
+import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.hookAfter
 import com.xposed.wetypehook.xposed.hookBefore
@@ -24,6 +25,7 @@ import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -53,6 +55,11 @@ object ModernKeyLabelHooks {
     private val observedKeyViews = java.util.Collections.synchronizedMap(
         WeakHashMap<Any, View>()
     )
+    private val observedKeyIds = java.util.Collections.synchronizedMap(
+        WeakHashMap<Any, String>()
+    )
+    private val noArgMethodCache = ConcurrentHashMap<String, Method>()
+    private val missingNoArgMethods = ConcurrentHashMap.newKeySet<String>()
     private val labelInkCache = ConcurrentHashMap<String, LabelInkBounds>()
 
     fun install() {
@@ -90,9 +97,9 @@ object ModernKeyLabelHooks {
         VOICE_RECOVERY_INVALIDATE_DELAYS_MS.forEach { delayMs ->
             synchronized(observedKeyboardViews) {
                 observedKeyboardViews.toList().forEach { view ->
-                    view.postDelayed({
-                        view.postInvalidateOnAnimation()
-                    }, delayMs)
+                    HookEnvironment.postTracked(view, delayMs) {
+                        if (view.isAttachedToWindow) view.postInvalidateOnAnimation()
+                    }
                 }
             }
         }
@@ -100,12 +107,6 @@ object ModernKeyLabelHooks {
 
     fun onKeyboardTouchFrame(view: View) {
         observeGeometryChanges(view)
-        view.postInvalidateOnAnimation()
-        longArrayOf(16L, 48L).forEach { delayMs ->
-            view.postDelayed({
-                if (view.isAttachedToWindow) view.postInvalidateOnAnimation()
-            }, delayMs)
-        }
     }
 
     private fun shouldSuppressForVoiceUi(): Boolean =
@@ -175,7 +176,7 @@ object ModernKeyLabelHooks {
             params.any { it == String::class.java || it == CharSequence::class.java || it == CharArray::class.java }
     }
 
-    private fun applyScopedHostSymbolOpticalNudge(method: Method, args: Array<Any?>) {
+    private fun applyScopedHostSymbolOpticalNudge(method: Method, args: MutableList<Any?>) {
         if ((selfDrawSymbolTextDepth.get() ?: 0) <= 0) return
         val textIndex = args.indexOfFirst { it is String || it is CharSequence || it is CharArray }
         if (textIndex < 0) return
@@ -199,7 +200,7 @@ object ModernKeyLabelHooks {
 
     private fun resolveCanvasTextRange(
         method: Method,
-        args: Array<Any?>,
+        args: List<Any?>,
         textIndex: Int,
         sourceLength: Int
     ): IntRange {
@@ -481,12 +482,12 @@ object ModernKeyLabelHooks {
 
     private fun drawLabel(canvas: Canvas, key: Any) {
         val liveView = invokeNoArg(key, "B") as? View
-        if (liveView != null) {
+        if (liveView != null && isStableLiveKeyView(liveView)) {
             observedKeyViews[key] = liveView
             observeGeometryChanges(liveView)
         }
         val view = liveView ?: observedKeyViews[key]
-        val rawKeyId = readKeyId(key) ?: return
+        val rawKeyId = readKeyId(key)?.also { observedKeyIds[key] = it } ?: observedKeyIds[key] ?: return
         val keyId = normalizeKeyId(rawKeyId, view) ?: return
         val rect = readStableRect(key, view, keyId) ?: return
         if (rect.width() <= 0 || rect.height() <= 0) return
@@ -524,8 +525,7 @@ object ModernKeyLabelHooks {
         // Text/symbol bindings are already rendered by the host from floatText. Drawing them here
         // again produced a second white glyph on Q/J and overlapped the real swipe symbol.
         // Only action labels or an explicit independent display-label override use this overlay.
-        val density = view?.resources?.displayMetrics?.density
-            ?: Resources.getSystem().displayMetrics.density
+        val density = hostResources(view).displayMetrics.density
         val imageConfig = ModernActionSettings.swipeImageConfig(keyId, up = true, density = density)
         if (imageConfig != null && SwipeImageRenderer.draw(
                 canvas = canvas,
@@ -543,8 +543,7 @@ object ModernKeyLabelHooks {
         val text = ModernActionSettings.upDisplayText(keyId).orEmpty()
         if (text.isEmpty()) return
         paint.typeface = WeTypeResourceHooks.currentFontTypeface()
-        val scaledDensity = view?.resources?.displayMetrics?.scaledDensity
-            ?: Resources.getSystem().displayMetrics.scaledDensity
+        val scaledDensity = hostResources(view).displayMetrics.scaledDensity
         val landscape = view?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
         val requestedSize = configuredTextSize(keyId) * scaledDensity
         val fittedSize = fitSingleLineTextSize(
@@ -593,7 +592,7 @@ object ModernKeyLabelHooks {
         // keyboard redraw cadence. Suppress all module down-label paths before text/image lookup so
         // a pressed-key redraw cannot publish a half-restored label frame.
         if (shouldSuppressForVoiceUi()) return false
-        val density = view?.resources?.displayMetrics?.density ?: Resources.getSystem().displayMetrics.density
+        val density = hostResources(view).displayMetrics.density
         val imageConfig = ModernActionSettings.swipeImageConfig(keyId, up = false, density = density)
         if (imageConfig != null && SwipeImageRenderer.draw(
                 canvas = canvas,
@@ -611,7 +610,7 @@ object ModernKeyLabelHooks {
         // measure/draw pass so hot reload, IME recreation and a new orientation/layout generation
         // all use the same real FontMetrics as the host/module font currently selected.
         paint.typeface = WeTypeResourceHooks.currentFontTypeface()
-        val scaledDensity = view?.resources?.displayMetrics?.scaledDensity ?: Resources.getSystem().displayMetrics.scaledDensity
+        val scaledDensity = hostResources(view).displayMetrics.scaledDensity
         val configuredSize = configuredTextSize(keyId) * scaledDensity
         val landscape = view?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
         paint.color = labelColor(view, up = false)
@@ -675,7 +674,9 @@ object ModernKeyLabelHooks {
     private fun observeGeometryChanges(view: View) {
         if (!observedKeyboardViews.add(view)) return
         view.addOnLayoutChangeListener { changed, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+            if ((left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) &&
+                isKeyboardGeometryRoot(changed)
+            ) {
                 clearStableRectsForView(changed)
                 changed.postInvalidateOnAnimation()
             }
@@ -707,8 +708,7 @@ object ModernKeyLabelHooks {
     }
 
     private fun labelColor(view: View?, up: Boolean): Int {
-        val mode = view?.resources?.configuration?.uiMode
-            ?: Resources.getSystem().configuration.uiMode
+        val mode = hostResources(view).configuration.uiMode
         val dark = mode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val directionKey = when {
             up && dark -> ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK
@@ -726,8 +726,18 @@ object ModernKeyLabelHooks {
             .getOrDefault(if (dark) Color.WHITE else 0xD2181C22.toInt())
     }
 
+    private fun hostResources(view: View?): Resources =
+        view?.resources ?: Resources.getSystem()
+
+    private fun isKeyboardGeometryRoot(view: View): Boolean =
+        view is android.view.ViewGroup &&
+            view.javaClass.simpleName.contains("Keyboard", ignoreCase = true)
+
     private fun textInkBounds(targetPaint: Paint, text: String): LabelInkBounds {
-        val cacheKey = "${targetPaint.typeface?.hashCode() ?: 0}:${java.lang.Float.floatToIntBits(targetPaint.textSize)}:$text"
+        val cacheKey =
+            "${WeTypeResourceHooks.currentFontTypefaceGeneration()}:" +
+                "${targetPaint.typeface?.hashCode() ?: 0}:" +
+                "${java.lang.Float.floatToIntBits(targetPaint.textSize)}:$text"
         labelInkCache[cacheKey]?.let { return it }
         val bounds = Rect()
         targetPaint.getTextBounds(text, 0, text.length, bounds)
@@ -775,6 +785,12 @@ object ModernKeyLabelHooks {
             val byKey = stableKeyRects.getOrPut(view) { LinkedHashMap() }
             val cached = byKey[keyId]
             if (rawRect != null) {
+                if (cached != null &&
+                    cached.signature == signature &&
+                    shouldPreserveCachedRect(cached.rect, rawRect, view)
+                ) {
+                    return Rect(cached.rect)
+                }
                 if (byKey.size > 128) byKey.clear()
                 byKey[keyId] = StableKeyRect(signature, Rect(rawRect))
                 return Rect(rawRect)
@@ -784,6 +800,21 @@ object ModernKeyLabelHooks {
             }
             return null
         }
+    }
+
+    private fun isStableLiveKeyView(view: View): Boolean =
+        view.isAttachedToWindow && view.isShown && view.width > 0 && view.height > 0
+
+    private fun shouldPreserveCachedRect(cached: Rect, raw: Rect, view: View): Boolean {
+        val cachedArea = max(1, cached.width() * cached.height())
+        val rawArea = max(1, raw.width() * raw.height())
+        val areaRatio = rawArea.toFloat() / cachedArea.toFloat()
+        if (view.isPressed && areaRatio < 0.98f) return true
+        if (areaRatio < 0.62f) return true
+        val dx = abs(raw.centerX() - cached.centerX())
+        val dy = abs(raw.centerY() - cached.centerY())
+        val driftTolerance = max(14, max(cached.width(), cached.height()) / 3)
+        return areaRatio < 0.86f && (dx > driftTolerance || dy > driftTolerance)
     }
 
     private fun stableKeyboardRect(view: View, keyId: String): Rect? {
@@ -862,10 +893,31 @@ object ModernKeyLabelHooks {
         value != null && value.startsWith("S") && value.contains("_key_")
 
     private fun invokeNoArg(receiver: Any, name: String): Any? {
-        val method: Method = receiver.javaClass.methods.firstOrNull {
-            it.name == name && it.parameterTypes.isEmpty()
-        } ?: return null
+        val clazz = receiver.javaClass
+        val cacheKey = "${clazz.name}#$name"
+        val method: Method = noArgMethodCache[cacheKey] ?: run {
+            if (cacheKey in missingNoArgMethods) return null
+            val resolved = resolveNoArgMethod(clazz, name) ?: run {
+                missingNoArgMethods.add(cacheKey)
+                return null
+            }
+            noArgMethodCache[cacheKey] = resolved
+            resolved
+        }
         return runCatching { method.isAccessible = true; method.invoke(receiver) }.getOrNull()
+    }
+
+    private fun resolveNoArgMethod(clazz: Class<*>, name: String): Method? {
+        clazz.methods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }?.let { return it }
+        var current: Class<*>? = clazz
+        while (current != null && current != Any::class.java) {
+            current.declaredMethods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }?.let {
+                it.isAccessible = true
+                return it
+            }
+            current = current.superclass
+        }
+        return null
     }
 
     private val CHINESE_QWERTY_KEYS = ('a'..'z').map { "S2_key_$it" }

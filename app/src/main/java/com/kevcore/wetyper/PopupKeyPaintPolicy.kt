@@ -4,7 +4,7 @@ package com.kevcore.wetyper
 object PopupKeyPaintPolicy {
     enum class TextRole { NORMAL, FUNCTION, SEND_ENTER }
 
-    private val sendTokens = setOf("send", "enter", "confirm", "search", "done", "go", "next")
+    private val sendTokens = setOf("send", "confirm", "search", "done", "go", "next")
     private val normalNamedTokens = setOf(
         "comma", "period", "dot", "apostrophe", "semicolon", "slash", "space"
     )

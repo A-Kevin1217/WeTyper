@@ -1,12 +1,18 @@
 package com.xposed.wetypehook.xposed
 
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log as AndroidLog
+import android.view.View
+import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import com.kevcore.wetyper.PersistentDebugLogger
 
@@ -37,6 +43,10 @@ object HookEnvironment {
     @Volatile
     private var backend: XposedHookBackend? = null
 
+    private val trackedCallbacks = Collections.synchronizedMap(
+        WeakHashMap<View, MutableSet<Runnable>>()
+    )
+
     fun init(classLoader: ClassLoader?, logTag: String) {
         currentClassLoader = classLoader
         currentLogTag = logTag
@@ -44,6 +54,7 @@ object HookEnvironment {
 
     fun attach(backend: XposedHookBackend) {
         this.backend = backend
+        cancelTrackedCallbacks()
     }
 
     internal fun backend(): XposedHookBackend =
@@ -59,6 +70,62 @@ object HookEnvironment {
     fun listRemoteFiles(): Array<String> = backend().listRemoteFiles()
 
     fun supportsRemoteResources(): Boolean = backend?.supportsRemoteResources() == true
+
+    fun prepareForHotReload() {
+        cancelTrackedCallbacks()
+        backend?.prepareForHotReload()
+    }
+
+    fun finishHotReload(oldHandles: List<XposedInterface.HookHandle>) {
+        backend?.finishHotReload(oldHandles) ?: oldHandles.forEach { handle ->
+            runCatching { handle.unhook() }
+        }
+    }
+
+    fun postTracked(view: View, delayMillis: Long = 0L, action: () -> Unit): Boolean {
+        if (!view.isAttachedToWindow && view.handler == null) return false
+        lateinit var runnable: Runnable
+        runnable = Runnable {
+            try {
+                action()
+            } finally {
+                synchronized(trackedCallbacks) {
+                    trackedCallbacks[view]?.let { callbacks ->
+                        callbacks.remove(runnable)
+                        if (callbacks.isEmpty()) trackedCallbacks.remove(view)
+                    }
+                }
+            }
+        }
+        synchronized(trackedCallbacks) {
+            trackedCallbacks.getOrPut(view) { LinkedHashSet() }.add(runnable)
+        }
+        val posted = if (delayMillis > 0L) {
+            (view.handler ?: Handler(Looper.getMainLooper())).postDelayed(runnable, delayMillis)
+        } else {
+            view.post(runnable)
+        }
+        if (!posted) {
+            synchronized(trackedCallbacks) {
+                trackedCallbacks[view]?.let { callbacks ->
+                    callbacks.remove(runnable)
+                    if (callbacks.isEmpty()) trackedCallbacks.remove(view)
+                }
+            }
+        }
+        return posted
+    }
+
+    fun cancelTrackedCallbacks() {
+        val pending = synchronized(trackedCallbacks) {
+            trackedCallbacks.entries.flatMap { (view, callbacks) ->
+                callbacks.map { callback -> view to callback }
+            }.also { trackedCallbacks.clear() }
+        }
+        pending.forEach { (view, callback) ->
+            runCatching { view.removeCallbacks(callback) }
+        }
+    }
 
     internal fun resolveClassLoader(explicitClassLoader: ClassLoader?): ClassLoader? =
         explicitClassLoader ?: currentClassLoader
@@ -111,6 +178,14 @@ interface XposedHookBackend {
         error("Remote file listing is unavailable on this Xposed backend")
 
     fun supportsRemoteResources(): Boolean = false
+
+    fun prepareForHotReload() {}
+
+    fun finishHotReload(oldHandles: List<XposedInterface.HookHandle>) {
+        oldHandles.forEach { handle ->
+            runCatching { handle.unhook() }
+        }
+    }
 }
 
 object Log {
@@ -234,10 +309,41 @@ fun Array<Class<*>>.sameAs(vararg types: Class<*>): Boolean {
     }
 }
 
+internal class HookArguments private constructor(
+    private val source: List<Any?>
+) : AbstractMutableList<Any?>() {
+    private var mutableCopy: ArrayList<Any?>? = null
+
+    override val size: Int
+        get() = (mutableCopy ?: source).size
+
+    override fun get(index: Int): Any? = (mutableCopy ?: source)[index]
+
+    override fun set(index: Int, element: Any?): Any? =
+        mutableValues().set(index, element)
+
+    override fun add(index: Int, element: Any?) {
+        mutableValues().add(index, element)
+    }
+
+    override fun removeAt(index: Int): Any? = mutableValues().removeAt(index)
+
+    internal fun wasModified(): Boolean = mutableCopy != null
+
+    internal fun toProceedArgs(): Array<Any?> = (mutableCopy ?: source).toTypedArray()
+
+    private fun mutableValues(): ArrayList<Any?> =
+        mutableCopy ?: ArrayList(source).also { mutableCopy = it }
+
+    companion object {
+        fun from(source: List<Any?>): HookArguments = HookArguments(source)
+    }
+}
+
 class HookParam internal constructor(
     val method: Executable,
     val thisObject: Any?,
-    val args: Array<Any?>
+    val args: MutableList<Any?>
 ) {
     private var storedResult: Any? = null
     private var storedThrowable: Throwable? = null
@@ -257,14 +363,15 @@ class HookParam internal constructor(
             returnEarly = true
         }
 
-    private val extras = HashMap<String, Any?>()
+    private var extras: MutableMap<String, Any?>? = null
 
     internal var returnEarly: Boolean = false
 
-    fun getObjectExtra(key: String): Any? = extras[key]
+    fun getObjectExtra(key: String): Any? = extras?.get(key)
 
     fun setObjectExtra(key: String, value: Any?) {
-        extras[key] = value
+        val values = extras ?: HashMap<String, Any?>().also { extras = it }
+        values[key] = value
     }
 
     internal fun captureResult(value: Any?) {

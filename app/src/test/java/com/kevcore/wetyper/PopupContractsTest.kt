@@ -27,7 +27,7 @@ class PopupAppearanceCompletionContractTest {
                 assertTrue(config.contains("KEY_UI_POPUP_TEXT_${role}_ALPHA_$mode"))
             }
         }
-        val settings = source("com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt")
+        val settings = source("com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt")
         val resolver = settings.substring(
             settings.indexOf("fun resolvePopupTextArgbXposed"),
             settings.indexOf("fun resolveLegacyToolbarBackgroundAlphaXposed")
@@ -53,16 +53,22 @@ class PopupAppearanceCompletionContractTest {
         assertTrue(config.contains("putPrefsBundle"))
         assertTrue(config.contains("applyPrefsBundle"))
     }
-    @Test fun `path suppression is explicit field scoped and unknown draws remain untouched`() {
-        val policy = source("com/kevcore/wetyper/PopupKeyPaintPolicy.kt")
-        assertTrue(policy.contains("OwnerField.D_COVER"))
-        assertTrue(policy.contains("OwnerField.UNKNOWN -> Layer.UNKNOWN"))
-        assertFalse(policy.contains("ownerPathIdentity"))
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
-        assertTrue(hooks.contains("field.name"))
-        assertTrue(hooks.contains("Path::class.java.isAssignableFrom(field.type)"))
-        assertTrue(hooks.contains("Layer.COVER"))
-        assertFalse(hooks.contains("Layer.DUPLICATE_COVER"))
+    @Test fun `popup background replaces only first fill inside exact float view draw scope`() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        val popupHook = hooks.substring(
+            hooks.indexOf("private fun hookFloatViewOutlineScopedPaint"),
+            hooks.indexOf("private fun hookImeButtonFloatTextAndLongPressByFeature"),
+        )
+        assertTrue(popupHook.contains("resolveFloatViewOutlineOwnerClass(classLoader)"))
+        assertTrue(popupHook.contains("hostDexClassNames(packagePrefix)"))
+        assertTrue(popupHook.contains("best.third >= 10 && best.third > secondScore"))
+        assertTrue(popupHook.contains("method.name == \"onDraw\""))
+        assertTrue(popupHook.contains("scope.fillApplied || paint.style != Paint.Style.FILL"))
+        assertTrue(popupHook.contains("scope.fillApplied = true"))
+        assertTrue(popupHook.contains("wetyper_outline_original_color"))
+        assertTrue(popupHook.contains("if (original != null) paint.color = original"))
+        assertFalse(popupHook.contains("resolveFloatPopupPathOwners"))
+        assertFalse(popupHook.contains("FloatPopupPathOwnerPolicy"))
     }
 }
 
@@ -97,10 +103,13 @@ class PopupKeyPaintPolicyTest {
         assertEquals(FloatPopupPathOwnerPolicy.Layer.BODY, scope.classify(unknown, 1))
         assertEquals(FloatPopupPathOwnerPolicy.Layer.UNKNOWN, scope.classify(unknown.copy(pathIdentity = 8), 2))
     }
-    @Test fun `real key ids classify normal function and send enter`() {
+    @Test fun `real key ids classify normal function and send action keys`() {
         assertEquals(PopupKeyPaintPolicy.TextRole.NORMAL, PopupKeyPaintPolicy.classifyTextRole("S2_key_a"))
         assertEquals(PopupKeyPaintPolicy.TextRole.FUNCTION, PopupKeyPaintPolicy.classifyTextRole("S2_key_backspace"))
-        assertEquals(PopupKeyPaintPolicy.TextRole.SEND_ENTER, PopupKeyPaintPolicy.classifyTextRole("S2_key_enter"))
+        assertEquals(PopupKeyPaintPolicy.TextRole.FUNCTION, PopupKeyPaintPolicy.classifyTextRole("S2_key_enter"))
+        assertEquals(PopupKeyPaintPolicy.TextRole.SEND_ENTER, PopupKeyPaintPolicy.classifyTextRole("S2_key_send"))
+        assertEquals(PopupKeyPaintPolicy.TextRole.SEND_ENTER, PopupKeyPaintPolicy.classifyTextRole("S2_key_search"))
+        assertEquals(PopupKeyPaintPolicy.TextRole.SEND_ENTER, PopupKeyPaintPolicy.classifyTextRole("S2_key_done"))
         assertNotEquals(PopupKeyPaintPolicy.TextRole.NORMAL, PopupKeyPaintPolicy.classifyTextRole("S2_key_shift"))
     }
 }
@@ -118,16 +127,18 @@ class PopupPaintIntegrationContractTest {
                 .replace("com/xposed/wetypehook/wetype/settings/WeType", "com/xposed/wetypehook/wetyper/settings/Wetyper")
         ).readText()
     }
-    @Test fun `popup path hook is scoped and preserves selected field`() {
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+    @Test fun `popup path hook is scoped to first fill and preserves host stroke`() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         val popupPathHook = hooks.substring(
             hooks.indexOf("private fun hookFloatViewOutlineScopedPaint"),
-            hooks.indexOf("private fun resolveFloatPopupPathOwners")
+            hooks.indexOf("private fun hookImeButtonFloatTextAndLongPressByFeature")
         )
         assertTrue(hooks.contains("floatViewOutlineDrawScope"))
         assertTrue(hooks.contains("Canvas::class.java.getMethod(\"drawPath\", Path::class.java, Paint::class.java)"))
-        assertTrue(hooks.contains("OwnerField.D_COVER"))
-        assertTrue(hooks.contains("Layer.COVER"))
+        assertTrue(popupPathHook.contains("paint.style != Paint.Style.FILL"))
+        assertTrue(popupPathHook.contains("scope.fillApplied"))
+        assertFalse(popupPathHook.contains("Paint.Style.STROKE"))
+        assertFalse(popupPathHook.contains("param.result = null"))
         assertTrue(hooks.contains("config.setFloatField(\"d\", smallRadius)"))
         assertTrue(hooks.contains("coverCornerGetters.forEach"))
         assertTrue(hooks.contains("it.result = clampFloatingKeyPopupCornerPx(resolveFloatingKeyPopupBottomCornerPx())"))
@@ -137,7 +148,7 @@ class PopupPaintIntegrationContractTest {
         assertFalse(popupPathHook.contains("view.alpha ="))
     }
     @Test fun `popup lower cover keeps following configured key corner after lazy host recalculation`() {
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         assertTrue(hooks.contains("method.name == \"i\""))
         assertTrue(hooks.contains("coverCornerGetters.forEach"))
         assertTrue(hooks.contains("resolveFloatingKeyPopupBottomCornerPx()"))
@@ -145,9 +156,13 @@ class PopupPaintIntegrationContractTest {
         assertTrue(hooks.contains("coerceIn(0f, maxRadius)"))
         assertTrue(hooks.contains("resolveKeyboardKeyCornerDesignRadius()"))
         assertTrue(hooks.contains("param.result = resolveKeyboardKeyCornerDesignRadius().toFloat()"))
+        assertTrue(hooks.contains("return resolveKeyboardKeyCornerPx().toFloat()"))
+        assertTrue(hooks.contains("config.setFloatField(\"d\", smallRadius)"))
+        assertTrue(hooks.contains("method.name == \"i\""))
+        assertFalse(hooks.contains("config.setFloatField(\"e\", smallRadius)"))
     }
     @Test fun `configured argb is restored and cannot leak into foreground`() {
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         assertTrue(hooks.contains("wetyper_outline_original_color"))
         assertTrue(hooks.contains("if (original != null) paint.color = original"))
         val drawTextHook = hooks.substring(
@@ -166,8 +181,8 @@ class PopupPaintIntegrationContractTest {
     }
     @Test fun `light dark expressions and host default null are wired through bundle`() {
         val config = source("com/kmodules/wxswipe/ActionConfig.java")
-        val settings = source("com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt")
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+        val settings = source("com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt")
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         assertTrue(config.contains("KEY_UI_POPUP_BG_COLOR_LIGHT"))
         assertTrue(config.contains("KEY_UI_POPUP_BG_COLOR_DARK"))
         assertTrue(config.contains("DEFAULT_UI_POPUP_COLOR_EXPRESSION = \"\""))
@@ -182,6 +197,15 @@ class PopupPaintIntegrationContractTest {
         assertTrue(hooks.contains("scope.resources"))
         assertTrue(settings.contains("popupDefaultColor(colorKey)"))
         assertTrue(settings.contains("alpha == null || alpha == 255"))
+        val resolver = settings.substring(
+            settings.indexOf("fun resolvePopupBackgroundArgbXposed("),
+            settings.indexOf("fun resolvePopupTextArgbXposed(")
+        )
+        assertTrue(resolver.contains("val snapshot = readSnapshotXposedResolved(resources)"))
+        assertTrue(resolver.contains("snapshot.popupBackground"))
+        assertFalse(resolver.contains("getRemotePrefsLocked()"))
+        assertFalse(resolver.contains("prefs.all"))
+        assertFalse(resolver.contains("resolveOptionalPopupPaintArgb("))
         val activity = source("com/kmodules/wxswipe/SettingsActivity.kt")
         val popupKeys = activity.substring(
             activity.indexOf("private fun popupAppearanceKeys"),
@@ -190,7 +214,7 @@ class PopupPaintIntegrationContractTest {
         assertFalse(popupKeys.contains("KEY_UI_POPUP_TEXT"))
     }
     @Test fun `upper slide preview hook fails soft and has layout fallback`() {
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         val previewHook = hooks.substring(
             hooks.indexOf("private fun hookUpperSlidePreviewTextByFeature()"),
             hooks.indexOf("private fun syncUpperSlidePreviewText")

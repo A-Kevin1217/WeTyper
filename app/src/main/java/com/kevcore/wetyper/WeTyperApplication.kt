@@ -5,20 +5,21 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import io.github.libxposed.service.HookedTarget
+import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 
 class WeTyperApplication : Application(), XposedServiceHelper.OnServiceListener {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var xposedService: XposedService? = null
-    private val localPreferences = LinkedHashMap<String, SharedPreferences>()
 
-    private val syncRunnable = Runnable { syncRemotePreferences() }
+    private val syncRunnable = Runnable {
+        syncRemoteConfiguration("preference-observer")
+        reportDynamicImeScopeRecommendations("preference-observer")
+    }
     private val localPreferenceListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
             mainHandler.removeCallbacks(syncRunnable)
@@ -39,20 +40,24 @@ class WeTyperApplication : Application(), XposedServiceHelper.OnServiceListener 
             return
         }
         PREFERENCE_GROUPS.forEach { group ->
-            ActionConfig.namedPrefs(this, group).also { preferences ->
-                localPreferences[group] = preferences
-                preferences.registerOnSharedPreferenceChangeListener(localPreferenceListener)
-            }
+            ActionConfig.namedPrefs(this, group)
+                .registerOnSharedPreferenceChangeListener(localPreferenceListener)
         }
         XposedServiceHelper.registerListener(this)
     }
 
     override fun onServiceBind(service: XposedService) {
         xposedService = service
-        syncRemotePreferences()
+        reportDynamicImeScopeRecommendations("service-bind")
+        if (!RemoteConfigSyncCoordinator.bind(service)) {
+            return
+        }
+        syncRemoteConfiguration("service-bind")
+        reloadStaleTargets(service)
     }
 
     override fun onServiceDied(service: XposedService) {
+        RemoteConfigSyncCoordinator.unbind(service)
         if (xposedService === service) {
             xposedService = null
         }
@@ -66,80 +71,61 @@ class WeTyperApplication : Application(), XposedServiceHelper.OnServiceListener 
         manager?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName.orEmpty()
     }
 
-    private fun syncRemotePreferences() {
+    private fun syncRemoteConfiguration(origin: String) {
         val service = xposedService ?: return
-        localPreferences.forEach { (group, preferences) ->
-            runCatching {
-                val remotePreferences = service.getRemotePreferences(group)
-                val editor = remotePreferences.edit().clear()
-                preferences.all.forEach { (key, value) ->
-                    when (value) {
-                        is Boolean -> editor.putBoolean(key, value)
-                        is Int -> editor.putInt(key, value)
-                        is Long -> editor.putLong(key, value)
-                        is Float -> editor.putFloat(key, value)
-                        is String -> editor.putString(key, value)
-                        is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-                    }
-                }
-                check(editor.commit()) { "Remote preference commit returned false" }
-                Log.i(TAG, "Synced $group to Xposed remote preferences keys=${preferences.all.size}")
-            }.onFailure { throwable ->
-                Log.e(TAG, "Failed to sync Xposed remote preferences group=$group", throwable)
-            }
+        val revision = ActionConfig.namedPrefs(this, "swipe_actions")
+            .getLong(ActionConfig.KEY_CONFIG_VERSION, 0L)
+        val result = RemoteConfigSyncCoordinator.sync(
+            this,
+            revision,
+            "$origin-${SystemClock.elapsedRealtime()}"
+        )
+        if (!result.remoteCommitted || !result.resourcesCommitted) {
+            Log.w(
+                TAG,
+                "Remote config sync incomplete origin=$origin prefs=${result.remoteCommitted} " +
+                    "resources=${result.resourcesCommitted}"
+            )
         }
-        syncRemoteResources(service)
     }
 
-    private fun syncRemoteResources(service: XposedService) {
-        val preferences = localPreferences["swipe_actions"] ?: return
-        REMOTE_RESOURCES.forEach { resource ->
-            runCatching {
-                val path = preferences.getString(resource.pathKey, null).orEmpty()
-                val source = File(path)
-                if (!source.isFile || source.length() <= 0L) {
-                    service.deleteRemoteFile(resource.remoteName)
-                    return@runCatching
-                }
-                if (resource.sound && !FeedbackSafetyPolicy.isSafeAudioFile(
-                        source.name,
-                        source.length(),
-                        source.canRead(),
-                        source.isFile
-                    )
-                ) {
-                    service.deleteRemoteFile(resource.remoteName)
-                    return@runCatching
-                }
-                service.openRemoteFile(resource.remoteName).use { descriptor ->
-                    FileInputStream(source).use { input ->
-                        FileOutputStream(descriptor.fileDescriptor).use { output ->
-                            input.copyTo(output)
-                            output.fd.sync()
+    private fun reportDynamicImeScopeRecommendations(origin: String) {
+        val service = xposedService ?: return
+        runCatching {
+            DynamicImeScopeController.recommendedScopes(this, service)
+        }.onFailure { throwable ->
+            Log.w(TAG, "Failed to refresh dynamic IME scope recommendation origin=$origin", throwable)
+        }
+    }
+
+    private fun reloadStaleTargets(service: XposedService) {
+        val targets = runCatching { service.runningTargets }
+            .onFailure { Log.e(TAG, "Failed to inspect API 102 running targets", it) }
+            .getOrDefault(emptyList())
+        targets
+            .filter { target -> target.state == HookedTarget.State.STALE }
+            .forEach { target ->
+                runCatching {
+                    service.hotReloadModule(target, null) { reloadedTarget, result ->
+                        when (result.status) {
+                            HotReloadResult.Status.SUCCEEDED ->
+                                Log.i(TAG, "API 102 hot reloaded ${reloadedTarget.processName}")
+                            else -> Log.w(
+                                TAG,
+                                "API 102 hot reload ${reloadedTarget.processName}: " +
+                                    "${result.status} ${result.message.orEmpty()}"
+                            )
                         }
                     }
+                }.onFailure { throwable ->
+                    Log.e(TAG, "Failed API 102 hot reload target=${target.processName}", throwable)
                 }
-                Log.i(TAG, "Synced remote resource ${resource.remoteName} bytes=${source.length()}")
-            }.onFailure { throwable ->
-                Log.e(TAG, "Failed to sync remote resource ${resource.remoteName}", throwable)
             }
-        }
     }
-
-    private data class RemoteResource(val remoteName: String, val pathKey: String, val sound: Boolean = false)
 
     private companion object {
         const val TAG = "WeTyperRemotePrefs"
         val PREFERENCE_GROUPS = listOf("wetype_settings", "swipe_actions", "wetyper_activation")
-        val REMOTE_RESOURCES = listOf(
-            RemoteResource("custom_font", ActionConfig.KEY_UI_CUSTOM_FONT_PATH),
-            RemoteResource("toolbar_logo", ActionConfig.KEY_UI_CUSTOM_LOGO_PATH),
-            RemoteResource("wallpaper_main", ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_PATH),
-            RemoteResource("wallpaper_clipboard", ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_PATH),
-            RemoteResource("wallpaper_emoji", ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_PATH)
-        ) + KeyFeedbackSlot.values().map { slot ->
-            RemoteResource(ModernFeedbackRuntime.remoteSoundName(slot), slot.pathKey(), sound = true)
-        }
-        const val SYNC_DEBOUNCE_MS = 100L
+        const val SYNC_DEBOUNCE_MS = 120L
     }
 }

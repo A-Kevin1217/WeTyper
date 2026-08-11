@@ -9,38 +9,58 @@ import org.junit.Test
 
 // Source: ToolbarDrawableTintContractTest.kt
 class ToolbarDrawableTintContractTest {
-    private val root = File(System.getProperty("user.dir"))
+    private val root = File(System.getProperty("user.dir") ?: ".")
     private fun source(path: String) = File(root, path).readText()
     @Test fun resourceHookIsWhitelistAndToolbarScopeBound() {
-        val hook = source("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
-        assertTrue(hook.contains("ToolbarDrawableTintPolicy.shouldTint(identity, inToolbarScope(image), targetLayerConfirmed = true)"))
-        assertTrue(hook.contains("ToolbarDrawableTintPolicy.shouldTint(identity, inToolbarScope(view), targetLayerConfirmed = true)"))
-        assertTrue(hook.contains("setImageResource"))
-        assertTrue(hook.contains("setImageDrawable"))
+        val hook = source("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        assertTrue(hook.contains("private fun isToolbarItemContainer(view: View): Boolean"))
+        assertTrue(hook.contains("return isToolbarItemContainerByStructure(view)"))
+        assertTrue(hook.contains("if (isToolbarItemContainer(view)) bindToolbarItemContainer(view)"))
+        assertTrue(hook.contains("ViewCompat.setBackgroundTintList(view, toolbarHostLogoTintList(argb))"))
         assertTrue(hook.contains("setBackgroundResource"))
         assertTrue(hook.contains("\"setBackground\", Drawable::class.java"))
         assertFalse(hook.contains("applyToolbarIconBackgroundOpacity"))
-        assertTrue(hook.contains("ColorStateList(states, colors)"))
+        assertFalse(hook.contains("imageView.imageTintList = toolbarHostLogoTintList"))
     }
-    @Test fun fullLightDarkForegroundBackgroundSettingsAreWired() {
+    @Test fun fullLightDarkBackgroundSettingsAreWired() {
         val config = source("src/main/java/com/kmodules/wxswipe/ActionConfig.java")
         val settings = source("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt")
-        val runtime = source("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt")
+        val runtime = source("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt")
         listOf("BG_COLOR_LIGHT", "BG_COLOR_DARK", "BG_ALPHA_LIGHT", "BG_ALPHA_DARK",
-            "FG_COLOR_LIGHT", "FG_COLOR_DARK", "FG_ALPHA_LIGHT", "FG_ALPHA_DARK").forEach {
+        ).forEach {
             assertTrue(config.contains("KEY_UI_TOOLBAR_ICON_$it"))
         }
         assertTrue(settings.contains("工具栏图标背景"))
-        assertTrue(settings.contains("工具栏图标色"))
         assertTrue(settings.contains("copyAppearanceKeyPairs(prefs, toolbarIconAppearanceKeys(fromDark), toolbarIconAppearanceKeys(toDark))"))
         assertTrue(settings.contains("includeToolbar = false"))
         assertTrue(settings.contains("clearPopupAppearanceMode"))
         assertTrue(settings.contains("toolbarIconAppearanceKeys(false).plus(toolbarIconAppearanceKeys(true))"))
         assertTrue(settings.contains("copyRawPreference(colorKey).copyRawPreference(alphaKey)"))
         assertTrue(settings.contains("putInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY"))
+        val toolbarCard = settings.substringAfter("searchCardAnchor(\"appearance-toolbar-icon\")")
+            .substringBefore("searchCardAnchor(\"appearance-bottom-bar\")")
+        val keyToolbarCard = settings.substringAfter("searchCardAnchor(\"appearance-key-toolbar\")")
+            .substringBefore("layoutId(\"appearance-color-border\")")
+        assertTrue(toolbarCard.contains("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY"))
+        assertFalse(keyToolbarCard.contains("ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY"))
         assertTrue(runtime.contains("resolveToolbarDrawableArgbXposed"))
-        assertTrue(runtime.contains("resolveOptionalPopupColor(prefs, colorKey) ?: return null"))
-        assertTrue(runtime.contains("KEY_TOOLBAR_ICON_BG_OPACITY_UI"))
+        val legacyOpacity = runtime.substringAfter("fun getToolbarIconBgOpacityXposed(): Int")
+            .substringBefore("fun getCandidatePinyinLeftMarginDpXposed()")
+        assertTrue(legacyOpacity.contains("ModernActionSettings.isToolbarIconAppearanceEnabled()"))
+        assertFalse(legacyOpacity.contains("ModernActionSettings.isKeyToolbarAppearanceEnabled()"))
+        assertTrue(runtime.contains("private fun Snapshot.resolveXposedPaints("))
+        assertTrue(runtime.contains("toolbarBackgroundLightArgb = resolveOptionalToolbarPaintArgb("))
+        assertTrue(runtime.contains("legacyToolbarBackgroundAlpha = parseDynamicAlphaExpression("))
+        val resolver = runtime.substring(
+            runtime.indexOf("fun resolveToolbarDrawableArgbXposed("),
+            runtime.indexOf("private fun resolveOptionalPopupPaintArgb(")
+        )
+        assertFalse(resolver.contains("getRemotePrefsLocked()"))
+        assertFalse(resolver.contains("prefs.all"))
+        assertFalse(resolver.contains("resolveOptionalPopupPaintArgb("))
+        assertFalse(settings.contains("KEY_UI_TOOLBAR_ICON_FG_COLOR"))
+        assertFalse(settings.contains("KEY_UI_TOOLBAR_ICON_FG_ALPHA"))
+        assertFalse(runtime.contains("applyToolbarIconForeground"))
     }
 }
 
@@ -150,11 +170,15 @@ class ToolbarHostLogoPolicyTest {
 class ToolbarHostLogoSourceContractTest {
     private val source = File(
         System.getProperty("user.dir"),
-        "src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt"
+        "src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt"
+    ).readText()
+    private val mainHook = File(
+        System.getProperty("user.dir"),
+        "src/main/java/com/xposed/wetypehook/MainHook.kt"
     ).readText()
     @Test fun runtimeUsesOfficial352ThreePartIdentityForEveryLogoEntryPath() {
-        assertTrue(source.contains("sClass.getField(\"logo_iv\")"))
-        assertTrue(source.contains("sClass.getField(\"logo_container_rl\")"))
+        assertTrue(source.contains("resolveHostResourceId(\"logo_iv\", \"id\", WETYPE_ID_R_CLASS)"))
+        assertTrue(source.contains("\"logo_container_rl\","))
         assertTrue(source.contains("ToolbarHostLogoPolicy.isExactHostLogo("))
         assertTrue(source.contains("ToolbarHostLogoPolicy.Identity(imageView.id, parent?.id, ancestors)"))
         assertFalse(source.contains("imageView.id == logoIvId"))
@@ -164,12 +188,14 @@ class ToolbarHostLogoSourceContractTest {
         assertTrue(source.contains("if (isToolbarHostLogoView(imageView)) scheduleToolbarLogoReapply(imageView)"))
     }
     @Test fun leftLogoReusesExistingToolbarPrefsAndPreservesHostNavigationOwnership() {
-        assertTrue(source.contains("resolveToolbarDrawableArgbXposed(darkMode, background = false)"))
-        assertTrue(source.contains("resolveToolbarDrawableArgbXposed(darkMode, background = true)"))
-        assertTrue(source.contains("imageView.imageTintList = toolbarHostLogoTintList(foregroundArgb)"))
+        val logoTint = source.substringAfter("private fun applyToolbarHostLogoTints")
+            .substringBefore("private fun createCustomToolbarLogoDrawable")
+        assertTrue(logoTint.contains("resolveToolbarDrawableArgbXposed("))
+        assertTrue(logoTint.contains("background = true"))
+        assertFalse(source.contains("imageView.imageTintList = toolbarHostLogoTintList(foregroundArgb)"))
         assertTrue(source.contains("directParent.backgroundTintList = toolbarHostLogoTintList(backgroundArgb)"))
-        assertTrue(source.contains("imageView.drawable is CustomToolbarLogoDrawable"))
-        assertTrue(source.contains("nativeToolbarHostLogoDrawables[imageView] == true"))
+        assertTrue(source.contains("drawable !is CustomToolbarLogoDrawable"))
+        assertTrue(source.contains("nativeToolbarHostLogoStates[imageView] = ToolbarHostLogoState"))
         val logoSection = source.substringAfter("fun hookKeyboardLogo()").substringBefore("private fun hookSettingsBackButtonBackgroundAlpha")
         assertFalse(logoSection.contains("setOnClickListener"))
         assertFalse(logoSection.contains("performClick"))
@@ -181,5 +207,14 @@ class ToolbarHostLogoSourceContractTest {
         assertTrue(source.contains("private fun ensureToolbarLogoBeforeDraw"))
         assertTrue(source.contains("imageView.visibility = View.INVISIBLE"))
         assertTrue(source.contains("imageView.visibility = View.VISIBLE"))
+    }
+    @Test fun api102HotReloadRestoresHostLogoBeforeRetiringResourceHooks() {
+        assertTrue(source.contains("fun prepareForHotReload()"))
+        assertTrue(source.contains("nativeToolbarHostLogoStates.entries.toList().also { nativeToolbarHostLogoStates.clear() }"))
+        assertTrue(source.contains("state.resourceId?.let(imageView::setImageResource)"))
+        assertTrue(source.contains("clearToolbarHostLogoForegroundTint(imageView)"))
+        val hotReload = mainHook.substringAfter("fun prepareForHotReload()").substringBefore("fun rememberEmbeddedModuleCandidate")
+        assertTrue(hotReload.indexOf("WeTypeResourceHooks.prepareForHotReload()") <
+            hotReload.indexOf("invalidateModuleResources()"))
     }
 }

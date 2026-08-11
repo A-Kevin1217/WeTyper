@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlin.math.roundToInt
 
 internal object HostRuntimeDefaultsProtocol {
     const val ACTION_REQUEST = "com.kevcore.wetyper.action.REQUEST_HOST_RUNTIME_DEFAULTS"
@@ -141,13 +142,27 @@ internal object HostRuntimeDefaultsHostBridge {
         putInt(ActionConfig.KEY_UI_DARK_BG_COLOR_2, darkColor2)
         putInt(ActionConfig.KEY_UI_DARK_BG_COLOR_3, darkColor3)
         putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount)
+        putInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, keyCornerRadius)
         putInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, candidateBackgroundAlpha)
         putInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_LIGHT, candidateBackgroundAlphaLight)
         putInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_DARK, candidateBackgroundAlphaDark)
         putInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, candidateBackgroundColorLight)
         putInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, candidateBackgroundColorDark)
+        putInt(ActionConfig.KEY_UI_CANDIDATE_BG_CORNER, candidateBackgroundCorner.roundToInt())
+        putInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, candidateBackgroundLeftMarginDp)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT, normalCandidateBackgroundAlphaLight)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK, normalCandidateBackgroundAlphaDark)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, normalCandidateBackgroundColorLight)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, normalCandidateBackgroundColorDark)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER, normalCandidateBackgroundCorner.roundToInt())
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN, normalCandidateBackgroundLeftMarginDp)
+        putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, candidatePinyinLeftMarginDp)
+        putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING, candidatePinyinTopPaddingDp)
+        putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING, candidatePinyinBottomPaddingDp)
         putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, candidateTextColorLight)
         putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, candidateTextColorDark)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, normalCandidateTextColorLight)
+        putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, normalCandidateTextColorDark)
         putInt(ActionConfig.KEY_UI_BRAND_COLOR, appearanceColors["theme_color"] ?: ActionConfig.DEFAULT_UI_BRAND_COLOR)
         putInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, appearanceColors[LIGHT_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
         putInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, appearanceColors[DARK_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)

@@ -10,6 +10,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.xposed.wetypehook.wetype.settings.WeTypeAppearanceColorMode
+import com.xposed.wetypehook.wetype.settings.WeTypeAppearanceColorGroups
 
 // Source: AppearanceMutationGateTest.kt
 class AppearanceMutationGateTest {
@@ -112,6 +114,32 @@ class DynamicColorExpressionTest {
         assertEquals("appearance_color_theme_color_expression", DynamicColorExpression.expressionKey("appearance_color_theme_color"))
         assertEquals("#FF112233", DynamicColorExpression.canonicalExpressionForStorage("#123"))
     }
+
+    @Test fun alphaOverrideReplacesExistingExpressionAlpha() {
+        assertEquals(
+            "#FF336699?alpha=128",
+            DynamicColorExpression.withAlphaOverride("#336699?alpha=32", 128)
+        )
+        assertEquals(
+            "@android:color/system_accent1_500?alpha=64",
+            DynamicColorExpression.withAlphaOverride("accent1/500?alpha=80%", 64)
+        )
+    }
+}
+
+class BrandAppearanceColorGroupContractTest {
+    @Test fun brandAccentUsesHueShiftAndCoversHostAccentResources() {
+        val group = requireNotNull(WeTypeAppearanceColorGroups.findById("theme_color"))
+        assertEquals(WeTypeAppearanceColorMode.HueShift, group.colorMode)
+        listOf(
+            "ime_candidate_content_select_bg_color_light",
+            "ime_skin_dark_Brand_90",
+            "ime_skin_color_14",
+            "toasterro"
+        ).forEach { name ->
+            assertTrue("missing brand accent resource: $name", name in group.colorResourceNames)
+        }
+    }
 }
 
 // Source: ExperimentalFeatureMetadataTest.kt
@@ -189,18 +217,18 @@ class NarrowImeArtifactMigrationContractTest {
     private val resource = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     @Test fun panelChromeUsesExactBoundedAncestorsAndIdentityLeases() {
         assertTrue(window.contains("WETYPE_EXACT_CHROME_PANEL_ROOTS"))
-        assertTrue(window.contains("while (current != null && depth++ < 8)"))
-        assertTrue(window.contains("current !== existing.applied"))
-        assertTrue(window.contains("view.background !== lease.applied"))
+        assertTrue(window.contains("panelUnderlaysByContainer[container]"))
+        assertTrue(window.contains("panelUnderlayStructureTokens[container] == structureToken"))
+        assertTrue(window.contains("underlays.all { isDescendantOf(it, container) }"))
+        assertTrue(window.contains("panelContainerStructureToken(container)"))
     }
     @Test fun numericRepairOwnsOnlyLandscapeS12S13CarrierState() {
-        val start = window.indexOf("private fun repairStaleModuleCarrierForLandscapeNumeric")
-        val end = window.indexOf("\n    private fun ", start + 10)
+        val start = window.indexOf("private fun ensureBackgroundCarrier")
+        val end = window.indexOf("\n    private fun isMainThread", start + 10)
         val block = window.substring(start, end)
-        assertTrue(block.contains("WETYPE_LANDSCAPE_NUMERIC_ROOTS"))
-        assertTrue(block.contains("Configuration.ORIENTATION_LANDSCAPE"))
         assertTrue(block.contains("backgroundCarrier"))
-        assertTrue(block.contains("scheduleWindowBlur(service)"))
+        assertTrue(block.contains("state.inputMethodService = inputMethodService"))
+        assertTrue(block.contains("state.backgroundCarrier = null"))
         assertFalse(block.contains("BackgroundCarrierGeometryPolicy"))
         assertFalse(block.contains("symbol"))
         assertFalse(block.contains("return key"))
@@ -209,17 +237,34 @@ class NarrowImeArtifactMigrationContractTest {
         val start = resource.indexOf("fun hookT9SymbolRailBorder")
         val end = resource.indexOf("private enum class KeyAttrRole", start)
         val block = resource.substring(start, end)
+        assertTrue(block.contains("hookScopedT9SymbolDividerPaint()"))
         assertTrue(block.contains("declaredMethods.singleOrNull"))
-        assertTrue(block.contains("if (id != \"symbol\")"))
-        assertTrue(block.contains("S1ChineseT9Keyboard"))
-        assertTrue(block.contains("S7StrokeT9Keyboard"))
-        assertTrue(block.contains("resolveKeyBorderColor(exactOwner.resources)"))
+        assertTrue(resource.contains("if (id != \"symbol\") return null"))
+        assertTrue(block.contains("KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass"))
+        assertTrue(block.contains("resolveKeyBorderColor(owner.resources)"))
+    }
+    @Test fun scopedT9SymbolDividerUsesSemanticDrawerAndDoesNotPromoteObfuscatedColors() {
+        val start = resource.indexOf("private fun hookScopedT9SymbolDividerPaint")
+        val end = resource.indexOf("private enum class KeyAttrRole", start)
+        val block = resource.substring(start, end)
+        assertTrue(block.contains("scopedT9SymbolDividerDrawerClassNames(drawMethodPackage, classLoader)"))
+        assertTrue(block.contains("DexKitBridge.create(sourcePath).use { bridge ->"))
+        assertTrue(block.contains("findSemanticHostAttrField"))
+        assertTrue(block.contains("KeyBorderSeparatorPolicy.T9_SYMBOL_DIVIDER_ATTR"))
+        assertTrue(block.contains("attrField.readers"))
+        assertTrue(block.contains("isPotentialSemanticDividerDrawerClass"))
+        assertTrue(block.contains("KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(selfDrawDrawerType(drawer))"))
+        assertTrue(block.contains("Paint.Style.STROKE"))
+        assertTrue(block.contains("resolveKeyBorderColor(keyboard.resources)"))
+        assertTrue(block.contains("ModernActionSettings.isColorBorderAppearanceEnabled()"))
+        assertFalse(block.contains("\"gv\""))
+        assertFalse(block.contains("\"ku\""))
     }
 }
 
 // Source: NonRegressionSurfaceTest.kt
 class NonRegressionSurfaceTest {
-    private val bridge = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardHistoryBridge.kt").readText()
+    private val bridge = File("src/main/java/com/kevcore/wetyper/WetyperClipboardHistoryBridge.kt").readText()
     private val tools = File("src/main/java/com/kevcore/wetyper/ClipboardAndDictionaryTools.kt").readText()
     private val manifest = File("src/main/AndroidManifest.xml").readText()
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()

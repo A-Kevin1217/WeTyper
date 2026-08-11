@@ -532,7 +532,8 @@ object ModernExpandedCandidateHooks {
         val matches = KeyBorderSeparatorPolicy.uniqueFirstStroke(candidates.map { it.second }) ?: return
         if (expandedRoot.javaClass.name != S6_ROOT && expandedRoot.javaClass.name != T9_ROOT) return
         val borderColor = WeTypeSettings.getAppearanceColorXposed(
-            if (isDark(strokeFilter.context)) DARK_KEY_BORDER_COLOR_GROUP_ID else LIGHT_KEY_BORDER_COLOR_GROUP_ID
+            if (isDark(strokeFilter.context)) DARK_KEY_BORDER_COLOR_GROUP_ID else LIGHT_KEY_BORDER_COLOR_GROUP_ID,
+            strokeFilter.resources
         )
         matches.forEach { index ->
             applyVisualLease(candidates[index].first, expandedRoot,
@@ -691,7 +692,8 @@ object ModernExpandedCandidateHooks {
         val match = KeyBorderSeparatorPolicy.uniqueExpanded(candidates) ?: return
         val separator = carrier.getChildAt(match)
         val borderColor = WeTypeSettings.getAppearanceColorXposed(
-            if (isDark(separator.context)) DARK_KEY_BORDER_COLOR_GROUP_ID else LIGHT_KEY_BORDER_COLOR_GROUP_ID
+            if (isDark(separator.context)) DARK_KEY_BORDER_COLOR_GROUP_ID else LIGHT_KEY_BORDER_COLOR_GROUP_ID,
+            separator.resources
         )
         applyVisualLease(separator, root, ExpandedCandidateIdentityPolicy.Region.PinyinSeparator,
             ColorDrawable(borderColor), null)

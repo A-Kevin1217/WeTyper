@@ -58,8 +58,22 @@ object WeTypeSettings {
     private const val KEY_CANDIDATE_BACKGROUND_CORNER = "candidate_background_corner"
     private const val KEY_CANDIDATE_TEXT_COLOR_LIGHT = "candidate_color_light"
     private const val KEY_CANDIDATE_TEXT_COLOR_DARK = "candidate_color_dark"
+    private const val KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT = "normal_candidate_color_light"
+    private const val KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK = "normal_candidate_color_dark"
     private const val KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
         "candidate_background_left_margin_dp"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT =
+        "normal_candidate_background_alpha_light"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK =
+        "normal_candidate_background_alpha_dark"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT =
+        "normal_candidate_background_color_light"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK =
+        "normal_candidate_background_color_dark"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER =
+        "normal_candidate_background_corner"
+    private const val KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
+        "normal_candidate_background_left_margin_dp"
     private const val KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP = "candidate_pinyin_left_margin_dp"
     private const val KEY_CANDIDATE_PINYIN_TOP_PADDING_DP = "candidate_pinyin_top_padding_dp"
     private const val KEY_CANDIDATE_PINYIN_BOTTOM_PADDING_DP = "candidate_pinyin_bottom_padding_dp"
@@ -97,10 +111,6 @@ object WeTypeSettings {
     private const val KEY_TOOLBAR_ICON_BG_COLOR_DARK = "ui_toolbar_icon_bg_color_dark"
     private const val KEY_TOOLBAR_ICON_BG_ALPHA_LIGHT = "ui_toolbar_icon_bg_alpha_light"
     private const val KEY_TOOLBAR_ICON_BG_ALPHA_DARK = "ui_toolbar_icon_bg_alpha_dark"
-    private const val KEY_TOOLBAR_ICON_FG_COLOR_LIGHT = "ui_toolbar_icon_fg_color_light"
-    private const val KEY_TOOLBAR_ICON_FG_COLOR_DARK = "ui_toolbar_icon_fg_color_dark"
-    private const val KEY_TOOLBAR_ICON_FG_ALPHA_LIGHT = "ui_toolbar_icon_fg_alpha_light"
-    private const val KEY_TOOLBAR_ICON_FG_ALPHA_DARK = "ui_toolbar_icon_fg_alpha_dark"
     private const val KEY_DISABLE_HOT_UPDATE = "disable_hot_update"
     private const val KEY_TOOLBAR_ICON_BG_OPACITY = "toolbar_icon_bg_opacity"
     private const val KEY_TOOLBAR_ICON_BG_OPACITY_UI = "ui_toolbar_icon_bg_opacity"
@@ -152,8 +162,22 @@ object WeTypeSettings {
     const val DEFAULT_CANDIDATE_BACKGROUND_CORNER = 60f
     const val DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT = 0xFF000000.toInt()
     const val DEFAULT_CANDIDATE_TEXT_COLOR_DARK = 0xFFFFFFFF.toInt()
+    const val DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT = DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT
+    const val DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK = DEFAULT_CANDIDATE_TEXT_COLOR_DARK
     const val MAX_CANDIDATE_BACKGROUND_CORNER = 60
     const val DEFAULT_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP = 3
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT =
+        DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK =
+        DEFAULT_CANDIDATE_BACKGROUND_ALPHA_DARK
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT =
+        DEFAULT_CANDIDATE_BACKGROUND_COLOR_LIGHT
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK =
+        DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER =
+        DEFAULT_CANDIDATE_BACKGROUND_CORNER
+    const val DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
+        DEFAULT_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
     const val DEFAULT_CANDIDATE_PINYIN_LEFT_MARGIN_DP = 9
     const val DEFAULT_CANDIDATE_PINYIN_TOP_PADDING_DP = 0
     const val DEFAULT_CANDIDATE_PINYIN_BOTTOM_PADDING_DP = 0
@@ -293,7 +317,15 @@ object WeTypeSettings {
         val candidateBackgroundCorner: Float,
         val candidateTextColorLight: Int,
         val candidateTextColorDark: Int,
+        val normalCandidateTextColorLight: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+        val normalCandidateTextColorDark: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
         val candidateBackgroundLeftMarginDp: Int,
+        val normalCandidateBackgroundAlphaLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+        val normalCandidateBackgroundAlphaDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+        val normalCandidateBackgroundColorLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+        val normalCandidateBackgroundColorDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+        val normalCandidateBackgroundCorner: Float = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+        val normalCandidateBackgroundLeftMarginDp: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
         val candidatePinyinLeftMarginDp: Int,
         val candidatePinyinTopPaddingDp: Int,
         val candidatePinyinBottomPaddingDp: Int,
@@ -313,7 +345,12 @@ object WeTypeSettings {
         val customFontPath: String,
         val customFontName: String,
         val textOffsetX: Int,
-        val textOffsetY: Int
+        val textOffsetY: Int,
+        val popupBackgroundLightArgb: Int? = null,
+        val popupBackgroundDarkArgb: Int? = null,
+        val toolbarBackgroundLightArgb: Int? = null,
+        val toolbarBackgroundDarkArgb: Int? = null,
+        val legacyToolbarBackgroundAlpha: Int? = null
     )
 
     fun getLightColor(context: Context): Int = readSnapshot(context).lightColor
@@ -340,11 +377,25 @@ object WeTypeSettings {
         return if (darkMode) snapshot.candidateBackgroundAlphaDark else snapshot.candidateBackgroundAlphaLight
     }
 
+    fun getCandidateBackgroundAlpha(
+        context: Context,
+        darkMode: Boolean,
+        firstCandidate: Boolean
+    ): Int {
+        val snapshot = readSnapshot(context)
+        return snapshot.candidateBackgroundAlpha(darkMode, firstCandidate)
+    }
+
     fun getCandidateBackgroundCorner(context: Context): Float =
         readSnapshot(context).candidateBackgroundCorner
 
     fun getCandidateBackgroundLeftMarginDp(context: Context): Int =
         readSnapshot(context).candidateBackgroundLeftMarginDp
+
+    fun getCandidateBackgroundLeftMarginDp(
+        context: Context,
+        firstCandidate: Boolean
+    ): Int = readSnapshot(context).candidateBackgroundLeftMargin(firstCandidate)
 
     fun getCandidatePinyinLeftMarginDp(context: Context): Int =
         readSnapshot(context).candidatePinyinLeftMarginDp
@@ -364,10 +415,12 @@ object WeTypeSettings {
     fun reloadXposedPreferences() {
         cachedXposedSnapshot = null
         synchronized(xposedPrefsLock) {
-            if (getRemotePrefsLocked() == null) {
-                remotePrefs = null
+            runCatching {
+                remotePrefs?.unregisterOnSharedPreferenceChangeListener(xposedPrefChangeListener)
             }
+            remotePrefs = null
         }
+        ModernActionSettings.syncAppearanceRuntimeEnabled(readSnapshotXposed().appearanceEnabled)
     }
 
     fun configureStorage(hostPackageName: String) {
@@ -446,7 +499,15 @@ object WeTypeSettings {
             candidateBackgroundCorner = snapshot.candidateBackgroundCorner,
             candidateTextColorLight = snapshot.candidateTextColorLight,
             candidateTextColorDark = snapshot.candidateTextColorDark,
+            normalCandidateTextColorLight = snapshot.normalCandidateTextColorLight,
+            normalCandidateTextColorDark = snapshot.normalCandidateTextColorDark,
             candidateBackgroundLeftMarginDp = snapshot.candidateBackgroundLeftMarginDp,
+            normalCandidateBackgroundAlphaLight = snapshot.normalCandidateBackgroundAlphaLight,
+            normalCandidateBackgroundAlphaDark = snapshot.normalCandidateBackgroundAlphaDark,
+            normalCandidateBackgroundColorLight = snapshot.normalCandidateBackgroundColorLight,
+            normalCandidateBackgroundColorDark = snapshot.normalCandidateBackgroundColorDark,
+            normalCandidateBackgroundCorner = snapshot.normalCandidateBackgroundCorner,
+            normalCandidateBackgroundLeftMarginDp = snapshot.normalCandidateBackgroundLeftMarginDp,
             candidatePinyinLeftMarginDp = snapshot.candidatePinyinLeftMarginDp,
             candidatePinyinTopPaddingDp = snapshot.candidatePinyinTopPaddingDp,
             candidatePinyinBottomPaddingDp = snapshot.candidatePinyinBottomPaddingDp,
@@ -509,6 +570,8 @@ object WeTypeSettings {
         candidateBackgroundCorner: Float,
         candidateTextColorLight: Int = DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT,
         candidateTextColorDark: Int = DEFAULT_CANDIDATE_TEXT_COLOR_DARK,
+        normalCandidateTextColorLight: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+        normalCandidateTextColorDark: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
         candidateBackgroundLeftMarginDp: Int,
         candidatePinyinLeftMarginDp: Int,
         candidatePinyinTopPaddingDp: Int = DEFAULT_CANDIDATE_PINYIN_TOP_PADDING_DP,
@@ -529,7 +592,13 @@ object WeTypeSettings {
         customFontPath: String = DEFAULT_CUSTOM_FONT_PATH,
         customFontName: String = DEFAULT_CUSTOM_FONT_NAME,
         textOffsetX: Int = DEFAULT_TEXT_OFFSET_X,
-        textOffsetY: Int = DEFAULT_TEXT_OFFSET_Y
+        textOffsetY: Int = DEFAULT_TEXT_OFFSET_Y,
+        normalCandidateBackgroundAlphaLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+        normalCandidateBackgroundAlphaDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+        normalCandidateBackgroundColorLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+        normalCandidateBackgroundColorDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+        normalCandidateBackgroundCorner: Float = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+        normalCandidateBackgroundLeftMarginDp: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
     ) {
         val sanitizedAppearanceColors = WeTypeAppearanceColorGroups.groups.associate { group ->
             group.id to (appearanceColors[group.id] ?: group.defaultColor)
@@ -573,7 +642,15 @@ object WeTypeSettings {
             candidateBackgroundCorner = candidateBackgroundCorner,
             candidateTextColorLight = candidateTextColorLight,
             candidateTextColorDark = candidateTextColorDark,
+            normalCandidateTextColorLight = normalCandidateTextColorLight,
+            normalCandidateTextColorDark = normalCandidateTextColorDark,
             candidateBackgroundLeftMarginDp = candidateBackgroundLeftMarginDp,
+            normalCandidateBackgroundAlphaLight = normalCandidateBackgroundAlphaLight,
+            normalCandidateBackgroundAlphaDark = normalCandidateBackgroundAlphaDark,
+            normalCandidateBackgroundColorLight = normalCandidateBackgroundColorLight,
+            normalCandidateBackgroundColorDark = normalCandidateBackgroundColorDark,
+            normalCandidateBackgroundCorner = normalCandidateBackgroundCorner,
+            normalCandidateBackgroundLeftMarginDp = normalCandidateBackgroundLeftMarginDp,
             candidatePinyinLeftMarginDp = candidatePinyinLeftMarginDp,
             candidatePinyinTopPaddingDp = candidatePinyinTopPaddingDp,
             candidatePinyinBottomPaddingDp = candidatePinyinBottomPaddingDp,
@@ -641,12 +718,15 @@ object WeTypeSettings {
         readSnapshotXposed().backgroundGradientBalance.coerceIn(5, 95)
 
     fun isBackgroundWallpaperEnabledXposed(): Boolean =
-        readSnapshotXposed().backgroundWallpaperEnabled && readSnapshotXposed().backgroundWallpaperPath.isNotBlank()
+        ModernActionSettings.isBackgroundAppearanceEnabled() &&
+            readSnapshotXposed().backgroundWallpaperEnabled &&
+            readSnapshotXposed().backgroundWallpaperPath.isNotBlank()
 
     fun getBackgroundWallpaperPathXposed(): String =
         readSnapshotXposed().backgroundWallpaperPath
 
     fun isBackgroundWallpaperEnabledXposed(target: String): Boolean {
+        if (!ModernActionSettings.isBackgroundAppearanceEnabled()) return false
         val snapshot = readSnapshotXposed()
         return when (target) {
             "clipboard" -> snapshot.backgroundWallpaperClipboardEnabled &&
@@ -670,14 +750,30 @@ object WeTypeSettings {
     fun getBackgroundWallpaperAlphaXposed(): Int =
         readSnapshotXposed().backgroundWallpaperAlpha.coerceIn(0, 255)
 
-    fun getBlurRadiusXposed(context: Context): Int = readSnapshotXposed().blurRadius
+    fun getBlurRadiusXposed(context: Context): Int =
+        if (ModernActionSettings.isWindowAppearanceEnabled()) {
+            readSnapshotXposed().blurRadius
+        } else {
+            0
+        }
 
-    fun getCornerRadiusXposed(context: Context): Int = readSnapshotXposed().cornerRadius
+    fun getCornerRadiusXposed(context: Context): Int =
+        if (ModernActionSettings.isWindowAppearanceEnabled()) {
+            readSnapshotXposed().cornerRadius
+        } else {
+            DEFAULT_CORNER_RADIUS
+        }
 
-    fun getKeyCornerRadiusXposed(): Int = readSnapshotXposed().keyCornerRadius
+    fun getKeyCornerRadiusXposed(): Int =
+        if (ModernActionSettings.isKeyToolbarAppearanceEnabled()) {
+            readSnapshotXposed().keyCornerRadius
+        } else {
+            DEFAULT_KEY_CORNER_RADIUS
+        }
 
     fun isEdgeHighlightEnabledXposed(context: Context): Boolean =
-        readSnapshotXposed().edgeHighlightEnabled
+        ModernActionSettings.isWindowAppearanceEnabled() &&
+            readSnapshotXposed().edgeHighlightEnabled
 
     fun getEdgeHighlightIntensityXposed(context: Context): Int =
         readSnapshotXposed().edgeHighlightIntensity
@@ -690,6 +786,11 @@ object WeTypeSettings {
         return if (darkMode) snapshot.candidateBackgroundAlphaDark else snapshot.candidateBackgroundAlphaLight
     }
 
+    fun getCandidateBackgroundAlphaXposed(
+        darkMode: Boolean,
+        firstCandidate: Boolean
+    ): Int = readSnapshotXposed().candidateBackgroundAlpha(darkMode, firstCandidate)
+
     fun getCandidateBackgroundAlphaXposed(context: Context): Int {
         val isDarkMode =
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -697,9 +798,26 @@ object WeTypeSettings {
         return getCandidateBackgroundAlphaXposed(isDarkMode)
     }
 
-    fun getCandidateBackgroundColorXposed(darkMode: Boolean): Int {
-        val snapshot = readSnapshotXposedResolved(Resources.getSystem())
+    fun getCandidateBackgroundColorXposed(
+        darkMode: Boolean,
+        resources: Resources? = null
+    ): Int {
+        val snapshot = readSnapshotXposedResolved(resources)
         return if (darkMode) snapshot.candidateBackgroundColorDark else snapshot.candidateBackgroundColorLight
+    }
+
+    fun getCandidateBackgroundColorXposed(
+        darkMode: Boolean,
+        firstCandidate: Boolean,
+        resources: Resources? = null
+    ): Int = readSnapshotXposedResolved(resources)
+        .candidateBackgroundColor(darkMode, firstCandidate)
+
+    fun getCandidateBackgroundColorXposed(context: Context?, firstCandidate: Boolean): Int {
+        val resources = context?.resources ?: Resources.getSystem()
+        val snapshot = readSnapshotXposedResolved(resources)
+        val isDarkMode = isDarkMode(resources)
+        return snapshot.candidateBackgroundColor(isDarkMode, firstCandidate)
     }
 
     fun getCandidateBackgroundColorXposed(context: Context): Int {
@@ -718,22 +836,83 @@ object WeTypeSettings {
         return snapshot.candidateTextColorFor(isDarkMode)
     }
 
-    fun getCandidateTextColorXposed(isDarkMode: Boolean): Int {
-        return readSnapshotXposedResolved(Resources.getSystem()).candidateTextColorFor(isDarkMode)
+    fun getCandidateTextColorXposed(context: Context?, firstCandidate: Boolean): Int {
+        return getCandidateTextColorXposed(context?.resources, firstCandidate)
     }
 
-    private fun Snapshot.candidateTextColorFor(isDarkMode: Boolean): Int {
-        return if (isDarkMode) candidateTextColorDark else candidateTextColorLight
+    fun getCandidateTextColorXposed(resources: Resources?, firstCandidate: Boolean): Int {
+        val resolvedResources = resources ?: Resources.getSystem()
+        val snapshot = readSnapshotXposedResolved(resolvedResources)
+        val isDarkMode = isDarkMode(resolvedResources)
+        return snapshot.candidateTextColorFor(isDarkMode, firstCandidate)
     }
+
+    fun getCandidateTextColorXposed(
+        isDarkMode: Boolean,
+        resources: Resources? = null
+    ): Int {
+        return readSnapshotXposedResolved(resources).candidateTextColorFor(isDarkMode)
+    }
+
+    private fun isDarkMode(resources: Resources): Boolean =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun Snapshot.candidateTextColorFor(isDarkMode: Boolean): Int {
+        return candidateTextColorFor(isDarkMode, firstCandidate = true)
+    }
+
+    private fun Snapshot.candidateTextColorFor(isDarkMode: Boolean, firstCandidate: Boolean): Int {
+        if (firstCandidate) {
+            return if (isDarkMode) candidateTextColorDark else candidateTextColorLight
+        }
+        return if (isDarkMode) normalCandidateTextColorDark else normalCandidateTextColorLight
+    }
+
+    private fun Snapshot.candidateBackgroundAlpha(
+        darkMode: Boolean,
+        firstCandidate: Boolean
+    ): Int {
+        if (firstCandidate) {
+            return if (darkMode) candidateBackgroundAlphaDark else candidateBackgroundAlphaLight
+        }
+        return if (darkMode) normalCandidateBackgroundAlphaDark else normalCandidateBackgroundAlphaLight
+    }
+
+    private fun Snapshot.candidateBackgroundColor(
+        darkMode: Boolean,
+        firstCandidate: Boolean
+    ): Int {
+        if (firstCandidate) {
+            return if (darkMode) candidateBackgroundColorDark else candidateBackgroundColorLight
+        }
+        return if (darkMode) normalCandidateBackgroundColorDark else normalCandidateBackgroundColorLight
+    }
+
+    private fun Snapshot.candidateBackgroundCorner(firstCandidate: Boolean): Float =
+        if (firstCandidate) candidateBackgroundCorner else normalCandidateBackgroundCorner
+
+    private fun Snapshot.candidateBackgroundLeftMargin(firstCandidate: Boolean): Int =
+        if (firstCandidate) candidateBackgroundLeftMarginDp else normalCandidateBackgroundLeftMarginDp
 
     fun getCandidateBackgroundCornerXposed(): Float =
         readSnapshotXposed().candidateBackgroundCorner
 
+    fun getCandidateBackgroundCornerXposed(firstCandidate: Boolean): Float =
+        readSnapshotXposed().candidateBackgroundCorner(firstCandidate)
+
     fun getCandidateBackgroundLeftMarginDpXposed(): Int =
         readSnapshotXposed().candidateBackgroundLeftMarginDp
 
+    fun getCandidateBackgroundLeftMarginDpXposed(firstCandidate: Boolean): Int =
+        readSnapshotXposed().candidateBackgroundLeftMargin(firstCandidate)
+
     fun getToolbarIconBgOpacityXposed(): Int =
-        readSnapshotXposed().toolbarIconBgOpacity
+        if (ModernActionSettings.isToolbarIconAppearanceEnabled()) {
+            readSnapshotXposed().toolbarIconBgOpacity
+        } else {
+            DEFAULT_TOOLBAR_ICON_BG_OPACITY
+        }
 
     fun getCandidatePinyinLeftMarginDpXposed(): Int =
         readSnapshotXposed().candidatePinyinLeftMarginDp
@@ -745,22 +924,44 @@ object WeTypeSettings {
         readSnapshotXposed().candidatePinyinBottomPaddingDp
 
     fun getExpandedCandidateStyleXposed(context: Context): ExpandedCandidateStyle =
-        if (isAppearanceEnabledXposed()) readSnapshotXposedResolved(context.resources).expandedCandidateStyle
+        if (ModernActionSettings.isExpandedCandidateAppearanceEnabled()) {
+            readSnapshotXposedResolved(context.resources).expandedCandidateStyle
+        }
         else defaultExpandedCandidateStyle()
 
     fun isDisableHotUpdateXposed(): Boolean = readSnapshotXposed().disableHotUpdate
 
-    fun isAppearanceEnabledXposed(): Boolean = ModernActionSettings.isAppearanceEnabled() && readSnapshotXposed().appearanceEnabled
+    fun isAppearanceEnabledXposed(): Boolean = ModernActionSettings.isAppearanceEnabled()
 
-    fun isLogoEnabledXposed(): Boolean = !readSnapshotXposed().logoHideEnabled && readSnapshotXposed().logoEnabled
+    fun isLogoEnabledXposed(): Boolean {
+        if (!ModernActionSettings.isLogoFontAppearanceEnabled()) return true
+        val snapshot = readSnapshotXposed()
+        return snapshot.logoEnabled && !snapshot.logoHideEnabled
+    }
 
-    fun isLogoHideEnabledXposed(): Boolean = readSnapshotXposed().logoHideEnabled || !readSnapshotXposed().logoEnabled
+    fun isLogoHideEnabledXposed(): Boolean {
+        if (!ModernActionSettings.isLogoFontAppearanceEnabled()) return false
+        val snapshot = readSnapshotXposed()
+        return !snapshot.logoEnabled || snapshot.logoHideEnabled
+    }
 
-    fun isForcePLogoEnabledXposed(): Boolean = readSnapshotXposed().forcePLogoEnabled
+    fun isForcePLogoEnabledXposed(): Boolean {
+        if (!ModernActionSettings.isLogoFontAppearanceEnabled()) return false
+        val snapshot = readSnapshotXposed()
+        val customLogoActive = snapshot.customLogoEnabled && snapshot.customLogoPath.isNotBlank()
+        return snapshot.logoEnabled &&
+            !snapshot.logoHideEnabled &&
+            snapshot.forcePLogoEnabled &&
+            !customLogoActive
+    }
 
     fun isCustomLogoEnabledXposed(): Boolean {
+        if (!ModernActionSettings.isLogoFontAppearanceEnabled()) return false
         val snapshot = readSnapshotXposed()
-        return snapshot.customLogoEnabled && snapshot.customLogoPath.isNotBlank()
+        return snapshot.logoEnabled &&
+            !snapshot.logoHideEnabled &&
+            snapshot.customLogoEnabled &&
+            snapshot.customLogoPath.isNotBlank()
     }
 
     fun getCustomLogoPathXposed(): String = readSnapshotXposed().customLogoPath
@@ -768,29 +969,40 @@ object WeTypeSettings {
     fun getCustomLogoNameXposed(): String = readSnapshotXposed().customLogoName
 
     fun isPanelHideEnabledXposed(): Boolean = readSnapshotXposed().panelHideEnabled
-    fun isSystemFontEnabledXposed(): Boolean = readSnapshotXposed().systemFontEnabled
-    fun isCustomFontEnabledXposed(): Boolean = readSnapshotXposed().customFontEnabled
+    fun isSystemFontEnabledXposed(): Boolean =
+        ModernActionSettings.isLogoFontAppearanceEnabled() && readSnapshotXposed().systemFontEnabled
+    fun isCustomFontEnabledXposed(): Boolean =
+        ModernActionSettings.isLogoFontAppearanceEnabled() && readSnapshotXposed().customFontEnabled
     fun getCustomFontPathXposed(): String = readSnapshotXposed().customFontPath
     fun getCustomFontNameXposed(): String = readSnapshotXposed().customFontName
-    fun getTextOffsetXPxXposed(): Float {
+    fun getTextOffsetXPxXposed(resources: Resources? = null): Float {
         val dp = readSnapshotXposed().textOffsetX.toFloat()
-        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, dp, android.content.res.Resources.getSystem().displayMetrics)
-    }
-    fun getTextOffsetYPxXposed(): Float {
-        val dp = readSnapshotXposed().textOffsetY.toFloat()
-        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, dp, android.content.res.Resources.getSystem().displayMetrics)
+        return android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_DIP,
+            dp,
+            (resources ?: Resources.getSystem()).displayMetrics
+        )
     }
 
-    fun getAppearanceColorXposed(groupId: String): Int =
-        readSnapshotXposedResolved(Resources.getSystem()).appearanceColors[groupId]
+    fun getTextOffsetYPxXposed(resources: Resources? = null): Float {
+        val dp = readSnapshotXposed().textOffsetY.toFloat()
+        return android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_DIP,
+            dp,
+            (resources ?: Resources.getSystem()).displayMetrics
+        )
+    }
+
+    fun getAppearanceColorXposed(groupId: String, resources: Resources? = null): Int =
+        readSnapshotXposedResolved(resources).appearanceColors[groupId]
             ?: WeTypeAppearanceColorGroups.findById(groupId)?.defaultColor
             ?: 0
 
-    fun getAppearanceColorsXposed(): Map<String, Int> =
-        readSnapshotXposedResolved(Resources.getSystem()).appearanceColors
+    fun getAppearanceColorsXposed(resources: Resources? = null): Map<String, Int> =
+        readSnapshotXposedResolved(resources).appearanceColors
 
-    fun resolveKeyFillAlphaXposed(): Int {
-        val snapshot = readSnapshotXposedResolved(Resources.getSystem())
+    fun resolveKeyFillAlphaXposed(resources: Resources? = null): Int {
+        val snapshot = readSnapshotXposedResolved(resources)
         val fillGroups = listOf(
             LIGHT_KEY_COLOR_GROUP_ID,
             DARK_KEY_COLOR_GROUP_ID,
@@ -807,11 +1019,13 @@ object WeTypeSettings {
 
     /** Null means that the user did not configure this popup Paint; retain the host value. */
     fun resolvePopupBackgroundArgbXposed(darkMode: Boolean, resources: Resources? = null): Int? {
-        if (!isAppearanceEnabledXposed()) return null
-        val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() } ?: return null
-        val colorKey = if (darkMode) KEY_POPUP_BG_COLOR_DARK else KEY_POPUP_BG_COLOR_LIGHT
-        val alphaKey = if (darkMode) KEY_POPUP_BG_ALPHA_DARK else KEY_POPUP_BG_ALPHA_LIGHT
-        return resolveOptionalPopupPaintArgb(prefs, colorKey, alphaKey, resources)
+        if (!ModernActionSettings.isPopupAppearanceEnabled()) return null
+        val snapshot = readSnapshotXposedResolved(resources)
+        return if (darkMode) {
+            snapshot.popupBackgroundDarkArgb
+        } else {
+            snapshot.popupBackgroundLightArgb
+        }
     }
 
     /** Popup foreground belongs to the host; old text color prefs are ignored for compatibility. */
@@ -820,10 +1034,8 @@ object WeTypeSettings {
     }
 
     fun resolveLegacyToolbarBackgroundAlphaXposed(): Int? {
-        if (!isAppearanceEnabledXposed()) return null
-        val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() } ?: return null
-        return parseDynamicAlphaExpression(prefs.all[KEY_TOOLBAR_ICON_BG_OPACITY_UI])
-            ?: parseDynamicAlphaExpression(prefs.all[KEY_TOOLBAR_ICON_BG_OPACITY])
+        if (!ModernActionSettings.isToolbarIconAppearanceEnabled()) return null
+        return readSnapshotXposed().legacyToolbarBackgroundAlpha
     }
 
     fun resolveToolbarDrawableArgbXposed(
@@ -831,47 +1043,17 @@ object WeTypeSettings {
         background: Boolean,
         resources: Resources? = null
     ): Int? {
-        if (!isAppearanceEnabledXposed()) return null
-        val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() } ?: return null
-        val colorKey = when {
-            background && darkMode -> KEY_TOOLBAR_ICON_BG_COLOR_DARK
-            background -> KEY_TOOLBAR_ICON_BG_COLOR_LIGHT
-            darkMode -> KEY_TOOLBAR_ICON_FG_COLOR_DARK
-            else -> KEY_TOOLBAR_ICON_FG_COLOR_LIGHT
-        }
-        val alphaKey = when {
-            background && darkMode -> KEY_TOOLBAR_ICON_BG_ALPHA_DARK
-            background -> KEY_TOOLBAR_ICON_BG_ALPHA_LIGHT
-            darkMode -> KEY_TOOLBAR_ICON_FG_ALPHA_DARK
-            else -> KEY_TOOLBAR_ICON_FG_ALPHA_LIGHT
-        }
-        val color = resolveOptionalPopupColor(prefs, colorKey, resources) ?: return null
-        val configuredAlpha = parseDynamicAlphaExpression(prefs.all[alphaKey]) ?: Color.alpha(color)
-        val alpha = if (background) {
-            resolveLegacyToolbarBackgroundAlphaXposed()
-                ?.let { opacity -> (configuredAlpha * opacity / 255f).toInt().coerceIn(0, 255) }
-                ?: configuredAlpha
-        } else {
-            configuredAlpha
-        }
-        return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00ffffff)
-    }
-
-    private fun resolveOptionalPopupColor(
-        prefs: android.content.SharedPreferences,
-        key: String,
-        resources: Resources?
-    ): Int? {
-        val expressionKey = DynamicColorExpression.expressionKey(key)
-        val expression = prefs.all[expressionKey] as? String
-        if (!expression.isNullOrBlank()) {
-            return DynamicColorExpression.resolveResources(
-                resources ?: Resources.getSystem(),
-                expression,
-                parseDynamicColorExpression(prefs.all[key]) ?: 0
-            )
-        }
-        return parseDynamicColorExpression(prefs.all[key])
+        if (!ModernActionSettings.isToolbarIconAppearanceEnabled()) return null
+        val snapshot = readSnapshotXposedResolved(resources)
+        val color = when {
+            background && darkMode -> snapshot.toolbarBackgroundDarkArgb
+            background -> snapshot.toolbarBackgroundLightArgb
+            else -> null
+        } ?: return null
+        if (!background) return color
+        val opacity = snapshot.legacyToolbarBackgroundAlpha ?: return color
+        val alpha = (Color.alpha(color) * opacity / 255f).toInt().coerceIn(0, 255)
+        return (alpha shl 24) or (color and 0x00FFFFFF)
     }
 
     private fun resolveOptionalPopupPaintArgb(
@@ -901,6 +1083,63 @@ object WeTypeSettings {
         }
         val resolvedAlpha = alpha ?: Color.alpha(color)
         return (resolvedAlpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    }
+
+    private fun resolveOptionalToolbarPaintArgb(
+        prefs: android.content.SharedPreferences,
+        colorKey: String,
+        alphaKey: String,
+        resources: Resources?
+    ): Int? {
+        val expression = prefs.all[DynamicColorExpression.expressionKey(colorKey)] as? String
+        val rawColor = parseDynamicColorExpression(prefs.all[colorKey])
+        val color = if (!expression.isNullOrBlank()) {
+            DynamicColorExpression.resolveResources(
+                resources ?: Resources.getSystem(),
+                expression,
+                rawColor ?: 0
+            )
+        } else {
+            rawColor ?: return null
+        }
+        val alpha = parseDynamicAlphaExpression(prefs.all[alphaKey]) ?: Color.alpha(color)
+        return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    }
+
+    private fun Snapshot.resolveXposedPaints(
+        resources: Resources?,
+        prefs: SharedPreferences?
+    ): Snapshot {
+        prefs ?: return this
+        return copy(
+            popupBackgroundLightArgb = resolveOptionalPopupPaintArgb(
+                prefs,
+                KEY_POPUP_BG_COLOR_LIGHT,
+                KEY_POPUP_BG_ALPHA_LIGHT,
+                resources
+            ),
+            popupBackgroundDarkArgb = resolveOptionalPopupPaintArgb(
+                prefs,
+                KEY_POPUP_BG_COLOR_DARK,
+                KEY_POPUP_BG_ALPHA_DARK,
+                resources
+            ),
+            toolbarBackgroundLightArgb = resolveOptionalToolbarPaintArgb(
+                prefs,
+                KEY_TOOLBAR_ICON_BG_COLOR_LIGHT,
+                KEY_TOOLBAR_ICON_BG_ALPHA_LIGHT,
+                resources
+            ),
+            toolbarBackgroundDarkArgb = resolveOptionalToolbarPaintArgb(
+                prefs,
+                KEY_TOOLBAR_ICON_BG_COLOR_DARK,
+                KEY_TOOLBAR_ICON_BG_ALPHA_DARK,
+                resources
+            ),
+            legacyToolbarBackgroundAlpha = parseDynamicAlphaExpression(
+                prefs.all[KEY_TOOLBAR_ICON_BG_OPACITY_UI]
+            ) ?: parseDynamicAlphaExpression(prefs.all[KEY_TOOLBAR_ICON_BG_OPACITY])
+        )
     }
 
     private fun popupDefaultColor(key: String): Int? = when (key) {
@@ -963,8 +1202,24 @@ object WeTypeSettings {
             darkColor3 = color(KEY_DARK_COLOR_3, darkColor3),
             candidateBackgroundColorLight = color(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT, candidateBackgroundColorLight),
             candidateBackgroundColorDark = color(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, candidateBackgroundColorDark),
+            normalCandidateBackgroundColorLight = color(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                normalCandidateBackgroundColorLight
+            ),
+            normalCandidateBackgroundColorDark = color(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                normalCandidateBackgroundColorDark
+            ),
             candidateTextColorLight = color(KEY_CANDIDATE_TEXT_COLOR_LIGHT, candidateTextColorLight),
             candidateTextColorDark = color(KEY_CANDIDATE_TEXT_COLOR_DARK, candidateTextColorDark),
+            normalCandidateTextColorLight = color(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+                normalCandidateTextColorLight
+            ),
+            normalCandidateTextColorDark = color(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
+                normalCandidateTextColorDark
+            ),
             expandedCandidateStyle = resolveExpandedCandidateExpressions(resources, prefs),
             appearanceColors = appearanceColors.mapValues { (id, fallback) ->
                 color("$KEY_APPEARANCE_COLOR_PREFIX$id", fallback)
@@ -975,7 +1230,7 @@ object WeTypeSettings {
     fun readSnapshot(context: Context): Snapshot {
         val prefs = appPreferences(context)
         return applyHostOriginalDefaults(prefs.toSnapshotOrNull() ?: readSnapshotXposed())
-            .resolveDynamicColorExpressions(context.resources, prefs)
+            .resolveRuntimeExpressions(context.resources, prefs)
     }
 
     private fun readSnapshotXposed(): Snapshot {
@@ -987,17 +1242,23 @@ object WeTypeSettings {
             val moduleSnapshot = modulePrefs?.loadSnapshotOrNull()
             val resolvedSnapshot = applyHostOriginalDefaults(
                 moduleSnapshot ?: defaultSnapshot()
-            )
+            ).resolveRuntimeExpressions(Resources.getSystem(), modulePrefs)
             cachedXposedSnapshot = resolvedSnapshot
             return resolvedSnapshot
         }
     }
 
     private fun readSnapshotXposedResolved(resources: Resources?): Snapshot {
-        val snapshot = readSnapshotXposed()
         val prefs = synchronized(xposedPrefsLock) { getRemotePrefsLocked() }
-        return snapshot.resolveDynamicColorExpressions(resources, prefs)
+        return readSnapshotXposed()
+            .resolveRuntimeExpressions(resources, prefs)
     }
+
+    private fun Snapshot.resolveRuntimeExpressions(
+        resources: Resources?,
+        prefs: SharedPreferences?
+    ): Snapshot = resolveDynamicColorExpressions(resources, prefs)
+        .resolveXposedPaints(resources, prefs)
 
     private fun mergeStoredSnapshots(
         primaryPrefs: SharedPreferences?,
@@ -1086,6 +1347,46 @@ object WeTypeSettings {
                 primary.candidateBackgroundCorner,
                 fallback.candidateBackgroundCorner
             ),
+            normalCandidateTextColorLight = mergedInt(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+                primary.normalCandidateTextColorLight,
+                fallback.normalCandidateTextColorLight
+            ),
+            normalCandidateTextColorDark = mergedInt(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
+                primary.normalCandidateTextColorDark,
+                fallback.normalCandidateTextColorDark
+            ),
+            normalCandidateBackgroundAlphaLight = mergedInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                primary.normalCandidateBackgroundAlphaLight,
+                fallback.normalCandidateBackgroundAlphaLight
+            ),
+            normalCandidateBackgroundAlphaDark = mergedInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                primary.normalCandidateBackgroundAlphaDark,
+                fallback.normalCandidateBackgroundAlphaDark
+            ),
+            normalCandidateBackgroundColorLight = mergedInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                primary.normalCandidateBackgroundColorLight,
+                fallback.normalCandidateBackgroundColorLight
+            ),
+            normalCandidateBackgroundColorDark = mergedInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                primary.normalCandidateBackgroundColorDark,
+                fallback.normalCandidateBackgroundColorDark
+            ),
+            normalCandidateBackgroundCorner = mergedFloat(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+                primary.normalCandidateBackgroundCorner,
+                fallback.normalCandidateBackgroundCorner
+            ),
+            normalCandidateBackgroundLeftMarginDp = mergedInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                primary.normalCandidateBackgroundLeftMarginDp,
+                fallback.normalCandidateBackgroundLeftMarginDp
+            ),
             customLogoEnabled = mergedBoolean(
                 KEY_CUSTOM_LOGO_ENABLED,
                 primary.customLogoEnabled,
@@ -1148,6 +1449,8 @@ object WeTypeSettings {
         candidateBackgroundCorner: Float,
         candidateTextColorLight: Int,
         candidateTextColorDark: Int,
+        normalCandidateTextColorLight: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+        normalCandidateTextColorDark: Int = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
         candidateBackgroundLeftMarginDp: Int,
         candidatePinyinLeftMarginDp: Int,
         candidatePinyinTopPaddingDp: Int,
@@ -1168,10 +1471,20 @@ object WeTypeSettings {
         customFontPath: String,
         customFontName: String,
         textOffsetX: Int,
-        textOffsetY: Int
+        textOffsetY: Int,
+        normalCandidateBackgroundAlphaLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+        normalCandidateBackgroundAlphaDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+        normalCandidateBackgroundColorLight: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+        normalCandidateBackgroundColorDark: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+        normalCandidateBackgroundCorner: Float = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+        normalCandidateBackgroundLeftMarginDp: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
     ) {
         val coercedCandidateBackgroundAlphaLight = candidateBackgroundAlphaLight.coerceIn(0, 255)
         val coercedCandidateBackgroundAlphaDark = candidateBackgroundAlphaDark.coerceIn(0, 255)
+        val coercedNormalCandidateBackgroundAlphaLight =
+            normalCandidateBackgroundAlphaLight.coerceIn(0, 255)
+        val coercedNormalCandidateBackgroundAlphaDark =
+            normalCandidateBackgroundAlphaDark.coerceIn(0, 255)
         val editor = appPreferences(context)
             .edit()
             .putInt(KEY_LIGHT_COLOR, lightColor)
@@ -1211,8 +1524,14 @@ object WeTypeSettings {
             .putInt(KEY_CANDIDATE_BACKGROUND_ALPHA_DARK, coercedCandidateBackgroundAlphaDark)
             .putInt(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT, candidateBackgroundColorLight)
             .putInt(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, candidateBackgroundColorDark)
+            .putInt(KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT, coercedNormalCandidateBackgroundAlphaLight)
+            .putInt(KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK, coercedNormalCandidateBackgroundAlphaDark)
+            .putInt(KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT, normalCandidateBackgroundColorLight)
+            .putInt(KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK, normalCandidateBackgroundColorDark)
             .putInt(KEY_CANDIDATE_TEXT_COLOR_LIGHT, candidateTextColorLight)
             .putInt(KEY_CANDIDATE_TEXT_COLOR_DARK, candidateTextColorDark)
+            .putInt(KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT, normalCandidateTextColorLight)
+            .putInt(KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK, normalCandidateTextColorDark)
             .putFloat(
                 KEY_CANDIDATE_BACKGROUND_CORNER,
                 candidateBackgroundCorner.coerceIn(0f, MAX_CANDIDATE_BACKGROUND_CORNER.toFloat())
@@ -1220,6 +1539,17 @@ object WeTypeSettings {
             .putInt(
                 KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
                 candidateBackgroundLeftMarginDp.coerceIn(0, 64)
+            )
+            .putFloat(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+                normalCandidateBackgroundCorner.coerceIn(
+                    0f,
+                    MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()
+                )
+            )
+            .putInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                normalCandidateBackgroundLeftMarginDp.coerceIn(0, 64)
             )
             .putInt(
                 KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP,
@@ -1304,13 +1634,24 @@ object WeTypeSettings {
             candidateBackgroundAlphaDark = coercedCandidateBackgroundAlphaDark,
             candidateBackgroundColorLight = candidateBackgroundColorLight,
             candidateBackgroundColorDark = candidateBackgroundColorDark,
+            normalCandidateBackgroundAlphaLight = coercedNormalCandidateBackgroundAlphaLight,
+            normalCandidateBackgroundAlphaDark = coercedNormalCandidateBackgroundAlphaDark,
+            normalCandidateBackgroundColorLight = normalCandidateBackgroundColorLight,
+            normalCandidateBackgroundColorDark = normalCandidateBackgroundColorDark,
             candidateTextColorLight = candidateTextColorLight,
             candidateTextColorDark = candidateTextColorDark,
+            normalCandidateTextColorLight = normalCandidateTextColorLight,
+            normalCandidateTextColorDark = normalCandidateTextColorDark,
             candidateBackgroundCorner = candidateBackgroundCorner.coerceIn(
                 0f,
                 MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()
             ),
             candidateBackgroundLeftMarginDp = candidateBackgroundLeftMarginDp.coerceIn(0, 64),
+            normalCandidateBackgroundCorner = normalCandidateBackgroundCorner.coerceIn(
+                0f,
+                MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()
+            ),
+            normalCandidateBackgroundLeftMarginDp = normalCandidateBackgroundLeftMarginDp.coerceIn(0, 64),
             candidatePinyinLeftMarginDp = candidatePinyinLeftMarginDp.coerceIn(0, 64),
             candidatePinyinTopPaddingDp = candidatePinyinTopPaddingDp.coerceIn(0, 40),
             candidatePinyinBottomPaddingDp = candidatePinyinBottomPaddingDp.coerceIn(0, 40),
@@ -1417,6 +1758,22 @@ object WeTypeSettings {
                 KEY_CANDIDATE_BACKGROUND_COLOR_DARK,
                 DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK
             ),
+            normalCandidateBackgroundAlphaLight = getInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                getInt(KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT)
+            ).coerceIn(0, 255),
+            normalCandidateBackgroundAlphaDark = getInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                getInt(KEY_CANDIDATE_BACKGROUND_ALPHA_DARK, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK)
+            ).coerceIn(0, 255),
+            normalCandidateBackgroundColorLight = getInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                getInt(KEY_CANDIDATE_BACKGROUND_COLOR_LIGHT, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT)
+            ),
+            normalCandidateBackgroundColorDark = getInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                getInt(KEY_CANDIDATE_BACKGROUND_COLOR_DARK, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK)
+            ),
             candidateTextColorLight = getInt(
                 KEY_CANDIDATE_TEXT_COLOR_LIGHT,
                 DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT
@@ -1425,6 +1782,14 @@ object WeTypeSettings {
                 KEY_CANDIDATE_TEXT_COLOR_DARK,
                 DEFAULT_CANDIDATE_TEXT_COLOR_DARK
             ),
+            normalCandidateTextColorLight = getInt(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+                getInt(KEY_CANDIDATE_TEXT_COLOR_LIGHT, DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT)
+            ),
+            normalCandidateTextColorDark = getInt(
+                KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
+                getInt(KEY_CANDIDATE_TEXT_COLOR_DARK, DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK)
+            ),
             candidateBackgroundCorner = getFloat(
                 KEY_CANDIDATE_BACKGROUND_CORNER,
                 DEFAULT_CANDIDATE_BACKGROUND_CORNER
@@ -1432,6 +1797,17 @@ object WeTypeSettings {
             candidateBackgroundLeftMarginDp = getInt(
                 KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
                 DEFAULT_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
+            ).coerceIn(0, 64),
+            normalCandidateBackgroundCorner = getFloat(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER,
+                getFloat(KEY_CANDIDATE_BACKGROUND_CORNER, DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER)
+            ).coerceIn(0f, MAX_CANDIDATE_BACKGROUND_CORNER.toFloat()),
+            normalCandidateBackgroundLeftMarginDp = getInt(
+                KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                getInt(
+                    KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
+                    DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
+                )
             ).coerceIn(0, 64),
             candidatePinyinLeftMarginDp = getInt(
                 KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP,
@@ -1588,9 +1964,9 @@ object WeTypeSettings {
         val mergedAppearanceColors = WeTypeAppearanceColorGroups.groups.associate { group ->
             val current = snapshot.appearanceColors[group.id] ?: group.defaultColor
             val hostColor = when (group.id) {
-                "theme_color",
+                "theme_color" -> host.appearanceColors[group.id] ?: current
                 LIGHT_SEND_KEY_COLOR_GROUP_ID,
-                DARK_SEND_KEY_COLOR_GROUP_ID -> group.defaultColor
+                DARK_SEND_KEY_COLOR_GROUP_ID -> host.appearanceColors[group.id] ?: group.defaultColor
                 else -> host.appearanceColors[group.id] ?: current
             }
             val defaultColors = buildList {
@@ -1714,20 +2090,38 @@ object WeTypeSettings {
                 DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK,
                 LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
             ),
-            candidateTextColorLight = replaceIfDefault(
-                snapshot.candidateTextColorLight,
-                host.candidateTextColorLight,
-                DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT,
-                0xE6000000.toInt(),
-                0xFF000000.toInt()
+            normalCandidateBackgroundAlphaLight = replaceIfDefault(
+                snapshot.normalCandidateBackgroundAlphaLight,
+                host.normalCandidateBackgroundAlphaLight,
+                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT,
+                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
             ),
-            candidateTextColorDark = replaceIfDefault(
-                snapshot.candidateTextColorDark,
-                host.candidateTextColorDark,
-                DEFAULT_CANDIDATE_TEXT_COLOR_DARK,
-                0xE6FFFFFF.toInt(),
-                0xFFFFFFFF.toInt()
+            normalCandidateBackgroundAlphaDark = replaceIfDefault(
+                snapshot.normalCandidateBackgroundAlphaDark,
+                host.normalCandidateBackgroundAlphaDark,
+                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                DEFAULT_CANDIDATE_BACKGROUND_ALPHA_DARK,
+                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA
             ),
+            normalCandidateBackgroundColorLight = replaceIfDefault(
+                snapshot.normalCandidateBackgroundColorLight,
+                host.normalCandidateBackgroundColorLight,
+                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                DEFAULT_CANDIDATE_BACKGROUND_COLOR_LIGHT,
+                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
+            ),
+            normalCandidateBackgroundColorDark = replaceIfDefault(
+                snapshot.normalCandidateBackgroundColorDark,
+                host.normalCandidateBackgroundColorDark,
+                DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
+                DEFAULT_CANDIDATE_BACKGROUND_COLOR_DARK,
+                LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR
+            ),
+            candidateTextColorLight = snapshot.candidateTextColorLight,
+            candidateTextColorDark = snapshot.candidateTextColorDark,
+            normalCandidateTextColorLight = snapshot.normalCandidateTextColorLight,
+            normalCandidateTextColorDark = snapshot.normalCandidateTextColorDark,
             appearanceColors = mergedAppearanceColors
         )
     }
@@ -1778,8 +2172,14 @@ object WeTypeSettings {
             candidateBackgroundAlphaDark = Color.alpha(darkCandidate).coerceIn(0, 255),
             candidateBackgroundColorLight = lightCandidate,
             candidateBackgroundColorDark = darkCandidate,
+            normalCandidateBackgroundAlphaLight = Color.alpha(lightCandidate).coerceIn(0, 255),
+            normalCandidateBackgroundAlphaDark = Color.alpha(darkCandidate).coerceIn(0, 255),
+            normalCandidateBackgroundColorLight = lightCandidate,
+            normalCandidateBackgroundColorDark = darkCandidate,
             candidateTextColorLight = DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT,
             candidateTextColorDark = DEFAULT_CANDIDATE_TEXT_COLOR_DARK,
+            normalCandidateTextColorLight = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+            normalCandidateTextColorDark = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
             appearanceColors = appearance
         )
     }.getOrNull()
@@ -1851,6 +2251,8 @@ object WeTypeSettings {
         candidateBackgroundCorner = DEFAULT_CANDIDATE_BACKGROUND_CORNER,
         candidateTextColorLight = DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT,
         candidateTextColorDark = DEFAULT_CANDIDATE_TEXT_COLOR_DARK,
+        normalCandidateTextColorLight = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+        normalCandidateTextColorDark = DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
         candidateBackgroundLeftMarginDp = DEFAULT_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP,
         candidatePinyinLeftMarginDp = DEFAULT_CANDIDATE_PINYIN_LEFT_MARGIN_DP,
         candidatePinyinTopPaddingDp = DEFAULT_CANDIDATE_PINYIN_TOP_PADDING_DP,
@@ -1914,7 +2316,15 @@ object WeTypeSettings {
             contains(KEY_CANDIDATE_BACKGROUND_CORNER) ||
             contains(KEY_CANDIDATE_TEXT_COLOR_LIGHT) ||
             contains(KEY_CANDIDATE_TEXT_COLOR_DARK) ||
+            contains(KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT) ||
+            contains(KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK) ||
             contains(KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_DARK) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_LIGHT) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_CORNER) ||
+            contains(KEY_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP) ||
             contains(KEY_CANDIDATE_PINYIN_LEFT_MARGIN_DP) ||
             contains(KEY_CANDIDATE_PINYIN_TOP_PADDING_DP) ||
             contains(KEY_CANDIDATE_PINYIN_BOTTOM_PADDING_DP) ||
@@ -1924,10 +2334,6 @@ object WeTypeSettings {
             contains(KEY_TOOLBAR_ICON_BG_COLOR_DARK) ||
             contains(KEY_TOOLBAR_ICON_BG_ALPHA_LIGHT) ||
             contains(KEY_TOOLBAR_ICON_BG_ALPHA_DARK) ||
-            contains(KEY_TOOLBAR_ICON_FG_COLOR_LIGHT) ||
-            contains(KEY_TOOLBAR_ICON_FG_COLOR_DARK) ||
-            contains(KEY_TOOLBAR_ICON_FG_ALPHA_LIGHT) ||
-            contains(KEY_TOOLBAR_ICON_FG_ALPHA_DARK) ||
             contains(KEY_DISABLE_HOT_UPDATE) ||
             contains(KEY_LOGO_ENABLED) ||
             contains(KEY_LOGO_HIDE_ENABLED) ||

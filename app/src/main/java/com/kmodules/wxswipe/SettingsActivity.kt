@@ -107,7 +107,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog as MaterialAlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button as MaterialButton
@@ -116,7 +115,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -178,6 +176,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -312,6 +311,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 
+private fun readSwipeLabelOffsetPref(
+    prefs: SharedPreferences,
+    up: Boolean,
+    xAxis: Boolean,
+    layout: String
+): Int {
+    val scopedKey = ActionConfig.swipeLabelOffsetKey(up, xAxis, layout)
+    val legacyKey = if (up) {
+        if (xAxis) ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_X else ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_Y
+    } else {
+        if (xAxis) ActionConfig.KEY_SWIPE_LABEL_OFFSET_X else ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y
+    }
+    val fallback = prefs.getInt(legacyKey, 0)
+    return if (scopedKey != null) prefs.getInt(scopedKey, fallback) else fallback
+}
+
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Keep startup entirely platform-owned: the safe-zone icon is declared by AppStartupTheme.
@@ -409,14 +424,34 @@ class SettingsActivity : ComponentActivity() {
 
     private fun broadcastCurrentConfig(prefs: SharedPreferences) {
         val requestedAt = SystemClock.elapsedRealtime()
+        val requestId = "$requestedAt-${java.util.UUID.randomUUID()}"
+        RemoteConfigSyncCoordinator.sync(
+            this,
+            prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L),
+            requestId
+        )
         val intent = Intent(ActionConfig.ACTION_RELOAD)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, "$requestedAt-${java.util.UUID.randomUUID()}")
+            .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, requestId)
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ELAPSED, requestedAt)
             .putExtra(ActionConfig.EXTRA_CONFIG_REVISION, prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L))
+            .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp())
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(this))
         sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
+    }
+
+    private fun modulePackageStamp(): String {
+        return runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "$versionCode:${info.lastUpdateTime}:${info.applicationInfo?.sourceDir.orEmpty()}"
+        }.getOrDefault("unavailable")
     }
 
     private fun ensureDefaults(prefs: SharedPreferences) {
@@ -1082,6 +1117,8 @@ class SettingsActivity : ComponentActivity() {
         migrateInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
         migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
         migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+        migrateInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_LIGHT)
+        migrateInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_DARK)
         migrateInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
         migrateInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
         migrateInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
@@ -1334,6 +1371,18 @@ private const val KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED = "settings_bottom
 private const val KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED = "settings_key_toolbar_appearance_expanded_v270"
 private const val KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED = "settings_color_appearance_expanded_v270"
 private const val KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED = "settings_logo_font_appearance_expanded_v270"
+private val APPEARANCE_SECTION_GATE_KEYS = listOf(
+    ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED
+)
 private val SETTINGS_EXPANDABLE_DEFAULT_OPEN_KEYS = listOf(
     KEY_SETTINGS_BACKGROUND_CARD_EXPANDED,
     KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED,
@@ -1354,32 +1403,31 @@ private val SETTINGS_EXPANDABLE_DEFAULT_OPEN_KEYS = listOf(
 private fun SharedPreferences.settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, true) else true
 private object SettingsSceneShapeTokens {
     val Page: Shape = Rectangle
-    val PrimaryCard: Shape = RoundedRectangle(24.dp, RoundedCornerStyle.Continuous)
-    val EmphasisCard: Shape = RoundedRectangle(28.dp, RoundedCornerStyle.Continuous)
-    val SecondaryOverlay: Shape = RoundedRectangle(24.dp, RoundedCornerStyle.Continuous)
-    val Control: Shape = RoundedRectangle(16.dp, RoundedCornerStyle.Continuous)
-    val ControlSmall: Shape = RoundedRectangle(12.dp, RoundedCornerStyle.Continuous)
     val Capsule: Shape = Capsule(RoundedCornerStyle.Continuous)
     val Circle: Shape = Capsule(RoundedCornerStyle.Continuous)
 
-    fun card(miuix: Boolean, soft: Boolean = false): Shape = if (soft) {
-        RoundedRectangle((if (miuix) 18 else 20).dp, RoundedCornerStyle.Continuous)
-    } else {
-        RoundedRectangle((if (miuix) 22 else 24).dp, RoundedCornerStyle.Continuous)
+    fun card(engine: Int, soft: Boolean = false, emphasized: Boolean = false): Shape {
+        val token = SettingsThemeRendererPolicy.tokensFor(engine)
+        val radius = when {
+            emphasized -> token.emphasisCardCornerDp
+            soft -> token.softCardCornerDp
+            else -> token.cardCornerDp
+        }
+        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
     }
 
-    fun control(miuix: Boolean, small: Boolean = false): Shape = RoundedRectangle(
-        (if (small) {
-            if (miuix) 10 else 12
-        } else {
-            if (miuix) 14 else 16
-        }).dp,
-        RoundedCornerStyle.Continuous
-    )
+    fun secondaryOverlay(engine: Int): Shape {
+        val radius = SettingsThemeRendererPolicy.tokensFor(engine).secondaryOverlayCornerDp
+        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
+    }
+
+    fun control(engine: Int, small: Boolean = false): Shape {
+        val token = SettingsThemeRendererPolicy.tokensFor(engine)
+        val radius = if (small) token.smallControlCornerDp else token.controlCornerDp
+        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
+    }
 }
 
-private val SETTINGS_SECONDARY_DIALOG_SHAPE = SettingsSceneShapeTokens.SecondaryOverlay
-private val SETTINGS_SECONDARY_DIALOG_CONTENT_PADDING = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
 private const val SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID = SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID
 private const val SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS
 private const val SETTINGS_BOTTOM_BAR_FOLLOW_TONAL = SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID
@@ -2167,48 +2215,42 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var swipeTextSizeStroke by remember {
         mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, swipeTextSize))
     }
-    var swipeLabelOffsetX by remember {
-        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X))
-    }
-    var swipeLabelOffsetY by remember {
-        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y))
-    }
     // v221: 12 layout-scoped offsets (qwerty/t9/stroke × up/down × x/y)
     var swipeOffsetQwertyUpX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_QWERTY))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_QWERTY))
     }
     var swipeOffsetQwertyUpY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_QWERTY))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_QWERTY))
     }
     var swipeOffsetQwertyDownX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_QWERTY))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_QWERTY))
     }
     var swipeOffsetQwertyDownY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_QWERTY))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_QWERTY))
     }
     var swipeOffsetT9UpX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_T9))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_T9))
     }
     var swipeOffsetT9UpY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_T9))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_T9))
     }
     var swipeOffsetT9DownX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_T9))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_T9))
     }
     var swipeOffsetT9DownY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_T9))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_T9))
     }
     var swipeOffsetStrokeUpX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_STROKE))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_STROKE))
     }
     var swipeOffsetStrokeUpY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_STROKE))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_STROKE))
     }
     var swipeOffsetStrokeDownX by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_STROKE))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_STROKE))
     }
     var swipeOffsetStrokeDownY by remember {
-        mutableIntStateOf(ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_STROKE))
+        mutableIntStateOf(readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_STROKE))
     }
     var swipeLabelEditorLayout by remember { mutableStateOf(ActionConfig.LABEL_LAYOUT_QWERTY) }
     var swipeThresholdQwerty by remember {
@@ -2274,6 +2316,13 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     }
     var appearanceEnabled by remember {
         mutableStateOf(readAppearanceEnabled(context, prefs))
+    }
+    val appearanceSectionEnabled = remember(appearanceResetToken) {
+        mutableStateMapOf<String, Boolean>().apply {
+            APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
+                put(key, prefs.getBoolean(key, true))
+            }
+        }
     }
     var miuiBottomEnabled by remember(appearanceResetToken) {
         mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
@@ -2662,6 +2711,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         externalRestartOwner: Boolean = false
     ): String {
         val requestedAt = SystemClock.elapsedRealtime()
+        val revision = prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L)
+        RemoteConfigSyncCoordinator.sync(context, revision, requestId)
         val intent = Intent(action)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, requestId)
@@ -2669,8 +2720,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ELAPSED, requestedAt)
             .putExtra(
                 ActionConfig.EXTRA_CONFIG_REVISION,
-                prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L)
+                revision
             )
+            .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp(context))
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(context))
         context.sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
@@ -2718,8 +2770,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, swipeTextSizeQwerty)
                 .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, swipeTextSizeT9)
                 .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, swipeTextSizeStroke)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, swipeLabelOffsetX)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, swipeLabelOffsetY)
+                .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)
+                .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)
                 .let { editor ->
                     ActionConfig.setSwipeLabelOffset(editor, true, true, ActionConfig.LABEL_LAYOUT_QWERTY, swipeOffsetQwertyUpX)
                     ActionConfig.setSwipeLabelOffset(editor, true, false, ActionConfig.LABEL_LAYOUT_QWERTY, swipeOffsetQwertyUpY)
@@ -2755,6 +2807,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putInt(ActionConfig.KEY_HAPTIC_DOWN_STRENGTH, hapticDownStrength)
                 .putInt(ActionConfig.KEY_HAPTIC_UP_STRENGTH, hapticUpStrength)
                 .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
+                .also { editor ->
+                    APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
+                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: true)
+                    }
+                }
                 .putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount.coerceIn(1, 3))
                 .putInt(ActionConfig.KEY_UI_BG_GRADIENT_TYPE, backgroundGradientType.coerceIn(0, 3))
                 .putInt(ActionConfig.KEY_UI_BG_GRADIENT_EFFECT, backgroundGradientEffect.coerceIn(0, 4))
@@ -2799,7 +2856,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
         softSaveJob?.cancel()
         softSaveJob = scope.launch {
-            delay(120L)
+            delay(16L)
             performSettingsSave(false)
             softSaveJob = null
         }
@@ -2812,6 +2869,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         val saved = bump(
             prefs.edit()
                 .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
+                .also { editor ->
+                    APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
+                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: true)
+                    }
+                }
                 .putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount.coerceIn(1, 3))
                 .putInt(ActionConfig.KEY_UI_BG_GRADIENT_TYPE, backgroundGradientType.coerceIn(0, 3))
                 .putInt(ActionConfig.KEY_UI_BG_GRADIENT_EFFECT, backgroundGradientEffect.coerceIn(0, 4))
@@ -2839,6 +2901,20 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         ActionConfig.makePrefsReadable(context)
         broadcast(ActionConfig.ACTION_RELOAD)
         if (!saved) publishTopbarStatus("外观设置保存失败")
+    }
+
+    fun setAppearanceSectionEnabled(key: String, enabled: Boolean) {
+        if (appearanceSectionEnabled[key] == enabled) return
+        appearanceSectionEnabled[key] = enabled
+        saveAppearanceRuntimeSettings()
+    }
+
+    fun applyLogoModeSelection(targetMode: Int) {
+        val normalizedMode = targetMode.takeIf { it in -1..2 } ?: -1
+        logoHideEnabled = normalizedMode == 0
+        forcePLogoEnabled = normalizedMode == 1
+        customLogoEnabled = normalizedMode == 2 && customLogoAvailable
+        saveAppearanceRuntimeSettings()
     }
 
     fun applyAndReloadIme() {
@@ -2977,8 +3053,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         swipeTextSizeQwerty = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
         swipeTextSizeT9 = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
         swipeTextSizeStroke = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
-        swipeLabelOffsetX = ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X
-        swipeLabelOffsetY = ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y
         swipeOffsetQwertyUpX = 0
         swipeOffsetQwertyUpY = 0
         swipeOffsetQwertyDownX = 0
@@ -3158,20 +3232,18 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         swipeTextSizeQwerty = prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, swipeTextSize)
         swipeTextSizeT9 = prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, swipeTextSize)
         swipeTextSizeStroke = prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, swipeTextSize)
-        swipeLabelOffsetX = prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X)
-        swipeLabelOffsetY = prefs.getInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y)
-        swipeOffsetQwertyUpX = ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_QWERTY)
-        swipeOffsetQwertyUpY = ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_QWERTY)
-        swipeOffsetQwertyDownX = ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_QWERTY)
-        swipeOffsetQwertyDownY = ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_QWERTY)
-        swipeOffsetT9UpX = ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_T9)
-        swipeOffsetT9UpY = ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_T9)
-        swipeOffsetT9DownX = ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_T9)
-        swipeOffsetT9DownY = ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_T9)
-        swipeOffsetStrokeUpX = ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_STROKE)
-        swipeOffsetStrokeUpY = ActionConfig.getSwipeLabelOffset(true, false, ActionConfig.LABEL_LAYOUT_STROKE)
-        swipeOffsetStrokeDownX = ActionConfig.getSwipeLabelOffset(false, true, ActionConfig.LABEL_LAYOUT_STROKE)
-        swipeOffsetStrokeDownY = ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_STROKE)
+        swipeOffsetQwertyUpX = readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_QWERTY)
+        swipeOffsetQwertyUpY = readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_QWERTY)
+        swipeOffsetQwertyDownX = readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_QWERTY)
+        swipeOffsetQwertyDownY = readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_QWERTY)
+        swipeOffsetT9UpX = readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_T9)
+        swipeOffsetT9UpY = readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_T9)
+        swipeOffsetT9DownX = readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_T9)
+        swipeOffsetT9DownY = readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_T9)
+        swipeOffsetStrokeUpX = readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_STROKE)
+        swipeOffsetStrokeUpY = readSwipeLabelOffsetPref(prefs, true, false, ActionConfig.LABEL_LAYOUT_STROKE)
+        swipeOffsetStrokeDownX = readSwipeLabelOffsetPref(prefs, false, true, ActionConfig.LABEL_LAYOUT_STROKE)
+        swipeOffsetStrokeDownY = readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_STROKE)
         val legacySwipeThreshold = prefs.getInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
             .coerceIn(ActionConfig.MIN_SWIPE_THRESHOLD_DP, ActionConfig.MAX_SWIPE_THRESHOLD_DP)
         swipeThresholdQwerty = prefs.getInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY, legacySwipeThreshold)
@@ -3204,12 +3276,19 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         logoHideEnabled = prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
         val reloadedCustomLogoPath = prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH
         val reloadedCustomLogoAvailable = reloadedCustomLogoPath.isNotBlank() && File(reloadedCustomLogoPath).isFile
-        forcePLogoEnabled = prefs.getBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED) && !logoHideEnabled && !reloadedCustomLogoAvailable
+        val reloadedCustomLogoEnabled = prefs.getBoolean(
+            ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED,
+            ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED
+        ) && reloadedCustomLogoAvailable
+        forcePLogoEnabled = prefs.getBoolean(
+            ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED,
+            ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED
+        ) && !logoHideEnabled && !reloadedCustomLogoEnabled
         customFontEnabled = prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED)
         systemFontEnabled = prefs.getBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED) && !customFontEnabled
         customFontName = prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME
         customFontPath = prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH
-        customLogoEnabled = prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED) && reloadedCustomLogoAvailable
+        customLogoEnabled = reloadedCustomLogoEnabled
         customLogoPath = reloadedCustomLogoPath
         customLogoName = prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME
         wallpaperEnabled = prefs.getBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_ENABLED, ActionConfig.DEFAULT_UI_BG_WALLPAPER_ENABLED)
@@ -3435,18 +3514,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
         customLogoName = copied.first
         customLogoPath = copied.second
-        customLogoEnabled = true
-        forcePLogoEnabled = false
-        val saved = prefs.edit()
-            .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, true)
-            .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, false)
-            .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, copied.second)
-            .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, copied.first)
-            .commit()
-        if (saved) {
-            saveAppearanceRuntimeSettings()
-            publishTopbarStatus("已导入 Logo：${copied.first}")
-        }
+        applyLogoModeSelection(2)
+        publishTopbarStatus("已导入 Logo：${copied.first}")
     }
 
     val soundPickerLauncher = rememberLauncherForActivityResult(
@@ -3488,18 +3557,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             }
             customLogoName = copied.first
             customLogoPath = copied.second
-            customLogoEnabled = true
-            forcePLogoEnabled = false
-            val saved = prefs.edit()
-                .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, true)
-                .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, false)
-                .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, copied.second)
-                .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, copied.first)
-                .commit()
-            if (saved) {
-                saveAppearanceRuntimeSettings()
-                publishTopbarStatus("已导入 Logo：${copied.first}")
-            }
+            applyLogoModeSelection(2)
+            publishTopbarStatus("已导入 Logo：${copied.first}")
         }
     }
 
@@ -3600,7 +3659,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             },
             dismissButton = { TextButton("取消", colors) { showLogoUrlDialog = false } },
             containerColor = colors.surface,
-            shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
         )
     }
 
@@ -3626,7 +3685,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             },
             dismissButton = { TextButton("取消", colors) { showWallpaperUrlDialog = false } },
             containerColor = colors.surface,
-            shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
         )
     }
 
@@ -3673,11 +3732,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     .settingsSceneMaterial(
                         SettingsSurfaceMaterialPolicy.Scene.OperationFeedback,
                         colors.primaryContainer,
-                        SettingsSceneShapeTokens.Control,
+                        SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
                         modifierFallbackAlpha = 0.92f
                     ),
                 color = Color.Transparent,
-                shape = SettingsSceneShapeTokens.Control
+                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
             ) {
                 M3Text(
                     "当前无可验证网络：保留现有 Hook，设置只读",
@@ -4288,7 +4347,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "模糊、高光、键盘外轮廓",
                                 expanded = windowAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED, !windowAppearanceExpanded) { windowAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED, !windowAppearanceExpanded) { windowAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
+                                        title = "窗口背景",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, it) }
+                                }
                             ) {
                                 M3Divider(colors)
                                 AppearanceWindowEffectsCard(
@@ -4307,7 +4373,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "壁纸、纯色、渐变",
                                 expanded = backgroundAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED, !backgroundAppearanceExpanded) { backgroundAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED, !backgroundAppearanceExpanded) { backgroundAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
+                                        title = "键盘背景",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, it) }
+                                }
                             ) {
                             M3Divider(colors)
                             ColorPrefRow(prefs, ActionConfig.KEY_UI_BRAND_COLOR, "品牌色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
@@ -4390,11 +4463,36 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-candidate").searchHighlight("appearance-candidate"),
                                 title = "候选栏",
-                                summary = "首选词背景、拼音栏间距",
+                                summary = "首选词/普通候选词文本、背景与拼音栏间距",
                                 expanded = candidateAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED, !candidateAppearanceExpanded) { candidateAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED, !candidateAppearanceExpanded) { candidateAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED] ?: true,
+                                        title = "候选栏",
+                                        colors = colors,
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED, it) }
+                                }
                             ) {
+                            M3Divider(colors)
+                            if (globalThemeTab == 0) {
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "首选词文本颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, "普通候选词文本颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
+                            } else {
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "首选词文本颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, "普通候选词文本颜色", appearanceResetToken, colors) {
+                                    saveAppearanceRuntimeSettings()
+                                }
+                            }
                             M3Divider(colors)
                             if (globalThemeTab == 0) {
                                 BackgroundColorPrefRow(
@@ -4416,11 +4514,47 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 ) { saveAppearanceRuntimeSettings() }
                             }
                             M3Divider(colors)
+                            if (globalThemeTab == 0) {
+                                BackgroundColorPrefRow(
+                                    prefs = prefs,
+                                    colorKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT,
+                                    alphaKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT,
+                                    title = "浅色普通候选词背景",
+                                    resetToken = appearanceResetToken,
+                                    colors = colors
+                                ) { saveAppearanceRuntimeSettings() }
+                            } else {
+                                BackgroundColorPrefRow(
+                                    prefs = prefs,
+                                    colorKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK,
+                                    alphaKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK,
+                                    title = "深色普通候选词背景",
+                                    resetToken = appearanceResetToken,
+                                    colors = colors
+                                ) { saveAppearanceRuntimeSettings() }
+                            }
+                            M3Divider(colors)
                             PairedSliderPrefRow(
                                 prefs,
                                 ActionConfig.KEY_UI_CANDIDATE_BG_CORNER, "首选词背景圆角", "dp", 0, 60,
                                 ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, "首选词背景左边距", "dp", 0, 64,
                                 appearanceResetToken, colors
+                            ) { saveAppearanceRuntimeSettings() }
+                            M3Divider(colors)
+                            PairedSliderPrefRow(
+                                prefs = prefs,
+                                firstKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER,
+                                firstTitle = "普通候选词背景圆角",
+                                firstUnit = "dp",
+                                firstMin = 0,
+                                firstMax = 60,
+                                secondKey = ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN,
+                                secondTitle = "普通候选词背景左边距",
+                                secondUnit = "dp",
+                                secondMin = 0,
+                                secondMax = 64,
+                                resetToken = appearanceResetToken,
+                                colors = colors
                             ) { saveAppearanceRuntimeSettings() }
                             M3Divider(colors)
                             PairedSliderPrefRow(
@@ -4445,7 +4579,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "展开根背景、拼音栏、首笔画栏和删除键",
                                 expanded = expandedCandidateAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED, !expandedCandidateAppearanceExpanded) { expandedCandidateAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED, !expandedCandidateAppearanceExpanded) { expandedCandidateAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
+                                        title = "候选展开界面",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED, it) }
+                                }
                             ) {
                             ExpandedCandidateAppearanceSettings(
                                 prefs = prefs,
@@ -4460,7 +4601,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "只改气泡背景；文本颜色始终交还宿主",
                                 expanded = popupAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED, !popupAppearanceExpanded) { popupAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED, !popupAppearanceExpanded) { popupAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED] ?: true,
+                                        title = "按键气泡",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED, it) }
+                                }
                             ) {
                             val popupDark = globalThemeTab == 1
                             val popupBackgroundRow = if (popupDark) {
@@ -4495,28 +4643,39 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-toolbar-icon").searchHighlight("appearance-toolbar-icon"),
-                                title = "工具栏图标",
-                                summary = "候选工具区图标背景与前景颜色",
+                                title = "工具栏图标背景",
+                                summary = "候选工具区图标背景",
                                 expanded = toolbarIconAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED, !toolbarIconAppearanceExpanded) { toolbarIconAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED, !toolbarIconAppearanceExpanded) { toolbarIconAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
+                                        title = "工具栏图标背景",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED, it) }
+                                }
                             ) {
                             val toolbarDark = globalThemeTab == 1
-                            val toolbarRows = if (toolbarDark) listOf(
-                                Triple(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK, ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK, "工具栏图标背景"),
-                                Triple(ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_DARK, ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_DARK, "工具栏图标色")
-                            ) else listOf(
-                                Triple(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT, ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT, "工具栏图标背景"),
-                                Triple(ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_LIGHT, ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_LIGHT, "工具栏图标色")
-                            )
-                            toolbarRows.forEach { (colorKey, alphaKey, title) ->
-                                M3Divider(colors)
-                                BackgroundColorPrefRow(prefs, colorKey, alphaKey, title, appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                            }
+                            M3Divider(colors)
+                            BackgroundColorPrefRow(
+                                prefs,
+                                if (toolbarDark) ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK else ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT,
+                                if (toolbarDark) ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK else ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT,
+                                "工具栏图标背景",
+                                appearanceResetToken,
+                                colors
+                            ) { saveAppearanceRuntimeSettings() }
+                            M3Divider(colors)
+                            SliderPrefRow(
+                                prefs,
+                                ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, "工具栏背景不透明度", "", 0, 255,
+                                appearanceResetToken, colors
+                            ) { saveAppearanceRuntimeSettings() }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TaskActionButton(
                                     title = if (toolbarDark) "浅色复制到深色" else "深色复制到浅色",
-                                    summary = "复制工具栏图标背景、前景及不透明度",
+                                    summary = "复制工具栏图标背景与不透明度",
                                     colors = colors,
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -4546,7 +4705,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 },
                                 expanded = bottomBarAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED, !bottomBarAppearanceExpanded) { bottomBarAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED, !bottomBarAppearanceExpanded) { bottomBarAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] ?: true,
+                                        title = "底栏优化",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, it) }
+                                }
                             ) {
                                 M3Divider(colors)
                                 ToolboxItemSurface(colors = colors) {
@@ -4590,18 +4756,19 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 summary = "键帽圆角、按键与工具栏不透明度",
                                 expanded = keyToolbarAppearanceExpanded,
                                 colors = colors,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, !keyToolbarAppearanceExpanded) { keyToolbarAppearanceExpanded = it } }
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, !keyToolbarAppearanceExpanded) { keyToolbarAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
+                                        title = "按键与工具栏",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, it) }
+                                }
                             ) {
                             PairedSliderPrefRow(
                                 prefs,
                                 ActionConfig.KEY_UI_KEY_CORNER_RADIUS, "按键圆角", "dp", 0, 60,
                                 ActionConfig.KEY_UI_KEY_BG_ALPHA, "按键不透明度", "", 0, 255,
-                                appearanceResetToken, colors
-                            ) { saveAppearanceRuntimeSettings() }
-                            M3Divider(colors)
-                            SliderPrefRow(
-                                prefs,
-                                ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, "工具栏背景不透明度", "", 0, 255,
                                 appearanceResetToken, colors
                             ) { saveAppearanceRuntimeSettings() }
                             }
@@ -4611,7 +4778,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 expanded = colorAppearanceExpanded,
                                 colors = colors,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED, !colorAppearanceExpanded) { colorAppearanceExpanded = it } },
-                                modifier = Modifier.layoutId("appearance-color-border").searchCardAnchor("appearance-color-border").searchHighlight("appearance-color-border")
+                                modifier = Modifier.layoutId("appearance-color-border").searchCardAnchor("appearance-color-border").searchHighlight("appearance-color-border"),
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
+                                        title = "键盘色彩与按键边框",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, it) }
+                                }
                             ) {
                             M3Divider(colors)
                             if (globalThemeTab == 0) {
@@ -4641,10 +4815,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 if (backgroundColorCount >= 3) {
                                     M3Divider(colors)
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "候选词颜色", appearanceResetToken, colors) {
-                                    saveAppearanceRuntimeSettings()
                                 }
                                 M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
@@ -4677,10 +4847,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                                 }
                                 M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "候选词颜色", appearanceResetToken, colors) {
-                                    saveAppearanceRuntimeSettings()
-                                }
-                                M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "按键边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             }
                         }
@@ -4690,12 +4856,25 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 expanded = logoFontAppearanceExpanded,
                                 colors = colors,
                                 onToggle = { setExpandedPreference(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED, !logoFontAppearanceExpanded) { logoFontAppearanceExpanded = it } },
-                                modifier = Modifier.layoutId("appearance-logo-font").searchCardAnchor("appearance-logo-font").searchHighlight("appearance-logo-font")
+                                modifier = Modifier.layoutId("appearance-logo-font").searchCardAnchor("appearance-logo-font").searchHighlight("appearance-logo-font"),
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED] ?: true,
+                                        title = "Logo 与字体",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, it) }
+                                }
                             ) {
                             M3Divider(colors)
                             ToolboxItemSurface(colors = colors) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                    val logoMode = when (LogoModePolicy.fromLegacy(logoHideEnabled, forcePLogoEnabled, customLogoEnabled, customLogoPath)) {
+                                    val logoMode = when (LogoModePolicy.fromLegacy(
+                                        prefs.getBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED),
+                                        logoHideEnabled,
+                                        forcePLogoEnabled,
+                                        customLogoEnabled,
+                                        customLogoPath
+                                    )) {
                                         com.kevcore.wetyper.LogoMode.HIDDEN -> 0
                                         com.kevcore.wetyper.LogoMode.FORCE_P -> 1
                                         com.kevcore.wetyper.LogoMode.CUSTOM -> 2
@@ -4714,16 +4893,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             if (next == 2 && customLogoPath.isBlank()) {
                                                 if (requireActivated()) logoPickerLauncher.launch(arrayOf("image/*", "application/octet-stream"))
                                             } else {
-                                                logoHideEnabled = next == 0
-                                                forcePLogoEnabled = next == 1
-                                                customLogoEnabled = next == 2 && customLogoAvailable
-                                                prefs.edit()
-                                                    .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)
-                                                    .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled)
-                                                    .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, customLogoEnabled && customLogoAvailable)
-                                                    .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)
-                                                    .commit()
-                                                saveAppearanceRuntimeSettings()
+                                                applyLogoModeSelection(next)
                                             }
                                         }
                                     )
@@ -4800,15 +4970,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             colors = colors,
                                             modifier = Modifier.fillMaxWidth(),
                                             onClick = {
-                                                customLogoEnabled = false
                                                 customLogoPath = ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH
                                                 customLogoName = ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME
-                                                prefs.edit()
-                                                    .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, false)
-                                                    .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH)
-                                                    .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME)
-                                                    .commit()
-                                                saveAppearanceRuntimeSettings()
+                                                applyLogoModeSelection(-1)
                                             }
                                         )
                                     }
@@ -5294,6 +5458,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 showResetAppearanceDialog = false
                 resetAppearance(prefs)
                 appearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+                APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
+                    appearanceSectionEnabled[key] = true
+                }
                 appearanceResetToken++
                 saveSettings(false)
             }
@@ -5463,8 +5630,9 @@ private fun Modifier.settingsSceneMaterial(
 @Composable
 private fun Modifier.settingsSecondarySurfaceMaterial(
     containerColor: Color,
-    shape: Shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+    shape: Shape? = null
 ): Modifier {
+    val resolvedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     val renderer = LocalSettingsSurfacePlan.current.secondaryRenderer
     val tokens = SettingsSurfaceMaterialPolicy.tokens(
         SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay,
@@ -5479,7 +5647,7 @@ private fun Modifier.settingsSecondarySurfaceMaterial(
     return settingsSceneMaterial(
         scene = SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
         containerColor = containerColor,
-        shape = shape
+        shape = resolvedShape
     )
 }
 
@@ -5491,10 +5659,11 @@ private fun AlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    shape: Shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+    shape: Shape? = null
 ) {
-    val miuix = LocalSettingsUiEngine.current == 1
-    val unifiedShape = SETTINGS_SECONDARY_DIALOG_SHAPE
+    val rendererToken = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
+    val miuix = rendererToken.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
+    val unifiedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     var dialogEntered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { dialogEntered = true }
     val enterProgress by animateFloatAsState(
@@ -5508,6 +5677,8 @@ private fun AlertDialog(
     )
     val dialogMotion = 1f - (1f - enterProgress) * (1f - enterProgress)
     val dialogModifier = Modifier
+        .fillMaxWidth()
+        .widthIn(min = 280.dp, max = 560.dp)
         .graphicsLayer {
             val settle = 1f - dialogMotion
             translationY = 18.dp.toPx() * settle
@@ -5517,17 +5688,39 @@ private fun AlertDialog(
             alpha = 0.66f + 0.34f * dialogMotion
         }
         .settingsSecondarySurfaceMaterial(containerColor, unifiedShape)
-    MaterialAlertDialog(
-        onDismissRequest = onDismissRequest,
-        confirmButton = confirmButton,
-        dismissButton = dismissButton,
-        title = title,
-        text = text,
-        modifier = dialogModifier,
-        shape = unifiedShape,
-        containerColor = Color.Transparent,
-        tonalElevation = 0.dp
-    )
+    Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            modifier = dialogModifier,
+            shape = unifiedShape,
+            color = Color.Transparent,
+            tonalElevation = 0.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = rendererToken.dialogHorizontalPaddingDp.dp,
+                    vertical = rendererToken.dialogVerticalPaddingDp.dp
+                )
+            ) {
+                title?.invoke()
+                if (title != null && text != null) {
+                    Spacer(Modifier.height((rendererToken.dialogVerticalPaddingDp / 2).dp))
+                }
+                text?.invoke()
+                if (title != null || text != null) {
+                    Spacer(Modifier.height(rendererToken.dialogVerticalPaddingDp.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    dismissButton?.invoke()
+                    if (dismissButton != null) Spacer(Modifier.width(8.dp))
+                    confirmButton()
+                }
+            }
+        }
+    }
 }
 
 private const val ANCHORED_CHOICE_VISIBLE_ITEM_COUNT = 6.5f
@@ -5547,6 +5740,7 @@ private fun AnchoredChoiceMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val configuration = LocalConfiguration.current
+    val menuShape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     val narrowPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT &&
         configuration.screenWidthDp < 360
     val menuMaxWidth = if (narrowPortrait) {
@@ -5562,8 +5756,8 @@ private fun AnchoredChoiceMenu(
         modifier = modifier
             .widthIn(min = minWidth, max = menuMaxWidth)
             .heightIn(max = ANCHORED_CHOICE_ITEM_MIN_HEIGHT * ANCHORED_CHOICE_VISIBLE_ITEM_COUNT)
-            .settingsSecondarySurfaceMaterial(colors.surface),
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE,
+            .settingsSecondarySurfaceMaterial(colors.surface, menuShape),
+        shape = menuShape,
         containerColor = Color.Transparent,
         tonalElevation = 0.dp,
         shadowElevation = 10.dp
@@ -5688,7 +5882,7 @@ private fun ConfigCategoryDialog(
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton("继续", colors, onConfirm) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -5719,23 +5913,28 @@ private fun ResetAppearanceDialog(
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton("重置", colors, onConfirm) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
-private fun continuousShape(miuix: Boolean): Shape = SettingsSceneShapeTokens.control(miuix)
+@Composable
+private fun continuousShape(): Shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
 
-private fun settingsSceneShape(scene: SettingsSurfaceMaterialPolicy.Scene, miuix: Boolean = false, emphasized: Boolean = false): Shape = when (scene) {
+@Composable
+private fun settingsSceneShape(scene: SettingsSurfaceMaterialPolicy.Scene, emphasized: Boolean = false): Shape {
+    val engine = LocalSettingsUiEngine.current
+    return when (scene) {
     SettingsSurfaceMaterialPolicy.Scene.PageBackground -> SettingsSceneShapeTokens.Page
     SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
     SettingsSurfaceMaterialPolicy.Scene.ExpandableCard,
-    SettingsSurfaceMaterialPolicy.Scene.SearchResult -> if (emphasized) SettingsSceneShapeTokens.EmphasisCard else SettingsSceneShapeTokens.card(miuix)
+    SettingsSurfaceMaterialPolicy.Scene.SearchResult -> SettingsSceneShapeTokens.card(engine, emphasized = emphasized)
     SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
-    SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface -> SettingsSceneShapeTokens.SecondaryOverlay
+    SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface -> SettingsSceneShapeTokens.secondaryOverlay(engine)
     SettingsSurfaceMaterialPolicy.Scene.TopbarCapsule,
     SettingsSurfaceMaterialPolicy.Scene.FloatingBottomBar,
     SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
     SettingsSurfaceMaterialPolicy.Scene.OperationFeedback -> SettingsSceneShapeTokens.Capsule
+}
 }
 
 /** Transactional restore: rollback file → apply → auto-rollback on failure. */
@@ -5895,7 +6094,7 @@ private fun WebDavBackupCard(
                     },
                     enabled = configured && !busy,
                     modifier = Modifier.weight(1f),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)
                 ) { M3Text(if (busy && status?.contains("备份") == true) "备份中" else "立即备份", colors.onPrimary, 13, FontWeight.SemiBold) }
                 MaterialButton(
@@ -5928,7 +6127,7 @@ private fun WebDavBackupCard(
                     },
                     enabled = configured && !busy,
                     modifier = Modifier.weight(1f),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer)
                 ) { M3Text("恢复备份", colors.onPrimaryContainer, 13, FontWeight.SemiBold) }
             }
@@ -5974,7 +6173,7 @@ private fun WebDavBackupCard(
                 }
             },
             containerColor = colors.surface,
-            shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
         )
     }
 }
@@ -5999,7 +6198,7 @@ private fun WebDavSettingsDialog(
     var busy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
-    val fieldShape = continuousShape(if (LocalSettingsUiEngine.current == 1) true else false)
+    val fieldShape = continuousShape()
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -6117,7 +6316,7 @@ private fun WebDavSettingsDialog(
         dismissButton = { TextButton("关闭", colors) { if (!busy) onDismiss() } },
         confirmButton = {},
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -6178,7 +6377,7 @@ private fun ActivationDialog(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 56.dp),
                 placeholder = { M3Text("请输入激活码", colors.onSurfaceVariant, 16) },
-                shape = SettingsSceneShapeTokens.SecondaryOverlay
+                shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
             )
             if (message != null) {
                 Spacer(Modifier.height(10.dp))
@@ -6194,7 +6393,7 @@ private fun ActivationDialog(
         dismissButton = { TextButton("取消", colors, onDismiss) },
         confirmButton = { FilledButton(if (loading) "验证中..." else "激活", colors, onActivate) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -6267,7 +6466,7 @@ private fun UpdateDialog(
             FilledButton("立即更新", colors, onUpdate)
         },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -6900,8 +7099,8 @@ private fun CompactAppearanceTitleControls(
         )
         Row(
             modifier = Modifier
-                .clip(SettingsSceneShapeTokens.ControlSmall)
-                .border(1.dp, colors.outline.copy(alpha = 0.28f), SettingsSceneShapeTokens.ControlSmall)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .border(1.dp, colors.outline.copy(alpha = 0.28f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                 .padding(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -6909,7 +7108,7 @@ private fun CompactAppearanceTitleControls(
                 Box(
                     modifier = Modifier
                         .size(width = 30.dp, height = 26.dp)
-                        .clip(SettingsSceneShapeTokens.ControlSmall)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                         .background(if (dark == value) colors.primaryContainer else Color.Transparent)
                         .clickable { onDarkChange(value) },
                     contentAlignment = Alignment.Center
@@ -6944,6 +7143,21 @@ private fun CompactTitleBarSwitchControls(
 }
 
 @Composable
+private fun AppearanceSectionSwitch(
+    checked: Boolean,
+    title: String,
+    colors: M3Palette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    CompactTitleBarSwitchControls(
+        checked = checked,
+        colors = colors,
+        contentDescription = "$title 美化开关",
+        onCheckedChange = onCheckedChange
+    )
+}
+
+@Composable
 private fun CompactLightDarkToggle(
     dark: Boolean,
     colors: M3Palette,
@@ -6951,8 +7165,8 @@ private fun CompactLightDarkToggle(
 ) {
     Row(
         modifier = Modifier
-            .clip(SettingsSceneShapeTokens.ControlSmall)
-            .border(1.dp, colors.outline.copy(alpha = 0.28f), SettingsSceneShapeTokens.ControlSmall)
+            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+            .border(1.dp, colors.outline.copy(alpha = 0.28f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
             .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -6960,7 +7174,7 @@ private fun CompactLightDarkToggle(
             Box(
                 modifier = Modifier
                     .size(width = 30.dp, height = 26.dp)
-                    .clip(SettingsSceneShapeTokens.ControlSmall)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                     .background(if (dark == value) colors.primaryContainer else Color.Transparent)
                     .clickable { onDarkChange(value) },
                 contentAlignment = Alignment.Center
@@ -7002,7 +7216,7 @@ private fun TopbarActionCluster(
     val miuix = LocalSettingsUiEngine.current == 1
     val glassChrome = LocalSettingsBackgroundEnabled.current &&
         LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
-    val shape = SettingsSceneShapeTokens.control(miuix)
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Row(
         modifier = modifier
             .heightIn(min = 44.dp)
@@ -7138,7 +7352,7 @@ private fun TitlebarSearchAffordance(
                         .weight(1f)
                         .heightIn(min = 56.dp)
                         .focusRequester(focusRequester),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
                     placeholder = { M3Text("搜索设置", colors.onSurfaceVariant, 12) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
@@ -7153,7 +7367,7 @@ private fun TitlebarSearchAffordance(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true))
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                         .clickable {
                             if (query.isBlank()) {
                                 focusManager.clearFocus(force = true)
@@ -7174,7 +7388,7 @@ private fun TitlebarSearchAffordance(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1))
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                     .clickable { onExpandedChange(true) },
                 contentAlignment = Alignment.Center
             ) {
@@ -7206,7 +7420,7 @@ private fun TitlebarSearchAffordance(
                 modifier = Modifier
                     .fillMaxWidth()
                     .settingsSecondarySurfaceMaterial(colors.surface),
-                shape = SETTINGS_SECONDARY_DIALOG_SHAPE,
+                shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay),
                 color = Color.Transparent,
                 tonalElevation = 0.dp,
                 shadowElevation = 8.dp
@@ -7331,7 +7545,7 @@ private fun ModuleMenuAnchor(
             modifier = Modifier
                 .width(278.dp)
                 .settingsSecondarySurfaceMaterial(colors.surface),
-            shape = SETTINGS_SECONDARY_DIALOG_SHAPE,
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay),
             shadowElevation = 12.dp,
             tonalElevation = 0.dp,
             containerColor = Color.Transparent
@@ -7450,7 +7664,7 @@ private fun KeyboardPreviewToolbar(
         ) {
             listOf("26键", "9键", "笔画").forEachIndexed { index, label ->
                 val selected = selectedLayout == index
-                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -7469,7 +7683,7 @@ private fun KeyboardPreviewToolbar(
                 enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f)) + fadeIn(tween(120)),
                 exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = tween(120)) + fadeOut(tween(90))
             ) {
-                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
                 Row(
                     modifier = Modifier
                         .height(40.dp)
@@ -7485,7 +7699,7 @@ private fun KeyboardPreviewToolbar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(SettingsSceneShapeTokens.ControlSmall)
+                            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                             .background(if (!qwertyEnglish) colors.primary.copy(alpha = 0.18f) else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
@@ -7495,7 +7709,7 @@ private fun KeyboardPreviewToolbar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(SettingsSceneShapeTokens.ControlSmall)
+                            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                             .background(if (qwertyEnglish) colors.primary.copy(alpha = 0.18f) else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
@@ -7547,7 +7761,7 @@ private fun InlineSegmentedTabs(
         LocalSettingsEffectiveSurfaceRenderer.current,
         heightDp = token.segmentedHeightDp
     )
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(
@@ -8639,7 +8853,7 @@ private fun UnifiedGestureDialog(
         },
         dismissButton = { TextButton("取消", colors, onDismiss) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
     if (actionTarget >= 0) {
         val current = if (actionTarget == 0) editUpValue else editDownValue
@@ -8861,7 +9075,7 @@ private fun KeyUpTile(
             },
             dismissButton = { TextButton("取消", colors) { dialogOpen = false } },
             containerColor = colors.surface,
-            shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
         )
         if (actionPickerOpen) {
             ActionPickerDialog(
@@ -8982,7 +9196,7 @@ private fun QwertyUpSymbolEditor(
                                 TextButton("取消", colors) { showDialog = false }
                             },
                             containerColor = colors.surface,
-                            shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+                            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
                         )
                     }
                 }
@@ -9181,7 +9395,7 @@ private fun AboutModuleIcon() {
     Image(
         painter = painterResource(R.drawable.icon),
         contentDescription = "模块图标",
-        modifier = Modifier.size(52.dp).clip(SettingsSceneShapeTokens.Control)
+        modifier = Modifier.size(52.dp).clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
     )
 }
 
@@ -9314,7 +9528,7 @@ private fun ExperimentalFeaturesOverviewCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(SettingsSceneShapeTokens.ControlSmall)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                     .clickable { onExpandedChange(!expanded) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -9467,7 +9681,7 @@ private fun ProjectCommunityEntrance(
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
                 .semantics { contentDescription = entrance.title }
-                .clip(SettingsSceneShapeTokens.ControlSmall)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                 .clickable {
                     entrance.url?.let(onOpenUrl) ?: run { dialogOpen = true }
                 }
@@ -9527,11 +9741,12 @@ private fun Section(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(bottom = token.sectionSpacingDp.dp)
             .then(
                 if (focused) Modifier.settingsSceneMaterial(
                     SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
                     colors.primaryContainer,
-                    SettingsSceneShapeTokens.SecondaryOverlay,
+                    SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                     modifierFallbackAlpha = 0.72f,
                     dynamicGlowAlpha = 0.65f
                 ) else Modifier
@@ -9609,7 +9824,7 @@ private fun SearchResultRow(
                 if (focused) Modifier.settingsSceneMaterial(
                     SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
                     colors.primaryContainer,
-                    SettingsSceneShapeTokens.SecondaryOverlay,
+                    SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                     modifierFallbackAlpha = 0.82f,
                     dynamicGlowAlpha = 0.75f
                 ) else Modifier
@@ -9739,7 +9954,7 @@ private fun SoundFeedbackSettingsSection(
                 MaterialButton(
                     onClick = { onImportSound(slot) },
                     modifier = Modifier.weight(1f),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)
                 ) {
                     M3Text("导入音频", colors.onPrimary, 13, FontWeight.SemiBold)
@@ -9756,7 +9971,7 @@ private fun SoundFeedbackSettingsSection(
                 },
                     enabled = path.isNotBlank() || importedName.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceVariant, contentColor = colors.onSurfaceVariant)
                 ) {
                     M3Text("清除", colors.onSurfaceVariant, 13, FontWeight.SemiBold)
@@ -10102,7 +10317,7 @@ private fun HapticCustomPresetManagementCard(
                 ) {
                     customPresets.take(4).forEach { preset ->
                         val selected = preset.name == selectedCustomName
-                        val shape = SettingsSceneShapeTokens.ControlSmall
+                        val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -10164,7 +10379,7 @@ private fun HapticCurvePreview(
     val peakTime = points.maxByOrNull { it.second }?.first ?: 0
     val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
     val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
-    val previewShape = SettingsSceneShapeTokens.card(miuix, soft = true)
+    val previewShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, soft = true)
     val previewSurface = if (miuix) colors.surfaceContainer.copy(alpha = 0.62f) else colors.surfaceVariant.copy(alpha = 0.24f)
     val gridAlpha = if (miuix) 0.055f else 0.085f
     ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
@@ -10277,33 +10492,48 @@ private fun ExpandableSettingsGroup(
             )
         ))
     ) {
-        ToolboxItemSurface(colors = colors, soft = !expanded, onClick = onToggle) {
+        ToolboxItemSurface(colors = colors, soft = !expanded) {
             ListItem(
+                modifier = Modifier.fillMaxWidth(),
                 headlineContent = {
-                    M3Text(
-                        title,
-                        colors.onSurface,
-                        if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 15 else 16,
-                        FontWeight.SemiBold
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button, onClick = onToggle)
+                            .padding(vertical = 2.dp)
+                    ) {
+                        M3Text(
+                            title,
+                            colors.onSurface,
+                            if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 15 else 16,
+                            FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
+                    }
                 },
-                supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
                 trailingContent = {
-                    if (trailingContent != null) {
-                        trailingContent()
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(token.controlCornerDp.dp),
-                            color = if (expanded) colors.primaryContainer.copy(alpha = 0.86f) else colors.surfaceVariant.copy(alpha = 0.56f),
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        trailingContent?.invoke()
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable(role = Role.Button, onClick = onToggle)
+                                .semantics {
+                                    contentDescription = if (expanded) "收起$title" else "展开$title"
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            M3Text(
-                                text = if (expanded) "收起" else "展开",
-                                color = if (expanded) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                sizeSp = 12,
-                                weight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            Image(
+                                painter = painterResource(R.drawable.ic_expand_line),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
                             )
                         }
                     }
@@ -10348,7 +10578,7 @@ private fun LockedSettingsGroup(
                 modifier = Modifier
                     .matchParentSize()
                     .padding(horizontal = 12.dp)
-                    .clip(SettingsSceneShapeTokens.Control)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                     .background(colors.background.copy(alpha = 0.82f))
                     .clickable(onClick = onLockedClick),
                 contentAlignment = Alignment.Center
@@ -10445,7 +10675,7 @@ private fun ToolboxItemSurface(
     val hazeActive = glassPrimary && backgroundEnabled && hazeState != null
     val solidOpacity = LocalSettingsCardSolidOpacity.current.coerceIn(32, 255) / 255f
     val hazeStyle = rememberSettingsCardHazeStyle(colors, token)
-    val cardShape = SettingsSceneShapeTokens.card(miuix, effectiveSoft)
+    val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)
     val scene = if (effectiveSoft) {
         SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay
     } else {
@@ -10509,7 +10739,7 @@ private fun DebugField(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = SettingsSceneShapeTokens.EmphasisCard,
+        shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, emphasized = true),
         color = colors.primaryContainer.copy(alpha = 0.46f),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
@@ -10540,7 +10770,7 @@ private fun DebugField(
                     .weight(1f)
                     .height(54.dp),
                 placeholder = { M3Text("输入调试内容", colors.onSurfaceVariant, 15) },
-                shape = SettingsSceneShapeTokens.Control,
+                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = colors.primary.copy(alpha = 0.52f),
                     unfocusedBorderColor = colors.outline.copy(alpha = 0.18f),
@@ -10555,7 +10785,7 @@ private fun DebugField(
                 modifier = Modifier
                     .height(46.dp)
                     .width(66.dp),
-                shape = SettingsSceneShapeTokens.Control,
+                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.primary,
@@ -10758,7 +10988,7 @@ private fun HapticChoiceDialog(
         },
         confirmButton = { TextButton("取消", colors, onDismiss) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -10821,7 +11051,7 @@ private fun ActionPickerDialog(
         },
         confirmButton = { TextButton("取消", colors, onDismiss) },
         containerColor = colors.surface,
-        shape = SETTINGS_SECONDARY_DIALOG_SHAPE
+        shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
 }
 
@@ -10865,7 +11095,7 @@ private fun SettingsBackgroundImageCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(SettingsSceneShapeTokens.ControlSmall)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                     .clickable { onExpandedChange(!expanded) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -11062,7 +11292,7 @@ private fun SettingsInterfaceEffectCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(SettingsSceneShapeTokens.ControlSmall)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                         .clickable { onStrengthExpandedChange(!strengthExpanded) }
                         .semantics {
                             role = Role.Button
@@ -11147,7 +11377,7 @@ private fun SettingsInlineSegmentedControl(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             labels.forEachIndexed { index, label ->
                 val selected = selectedIndex == index
-                val shape = SettingsSceneShapeTokens.ControlSmall
+                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
                 Box(
                     Modifier.weight(1f).heightIn(min = 40.dp).clip(shape)
                         .background(if (selected) colors.primary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.035f))
@@ -11253,7 +11483,7 @@ private fun CompactPreferenceTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = SettingsSceneShapeTokens.Control
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 72.dp)
@@ -11394,7 +11624,7 @@ private fun TaskSwitchLine(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1))
+            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -11567,7 +11797,7 @@ private fun TaskActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 66.dp)
@@ -11616,7 +11846,7 @@ private fun SegmentedPreferenceRow(
             ) {
                 labels.forEachIndexed { index, label ->
                     val selected = selectedIndex == index
-                    val shape = SettingsSceneShapeTokens.Control
+                    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
                     Box(
                         modifier = Modifier
                             .then(if (horizontalScrollable) Modifier.width(IntrinsicSize.Max) else Modifier.weight(1f))
@@ -11945,7 +12175,7 @@ private fun SwipeLabelUnifiedEditorCard(
                     M3Text("键盘布局", colors.onSurfaceVariant, 11, FontWeight.SemiBold, maxLines = 1)
                     layouts.forEach { (layout, label) ->
                         val selected = selectedLayout == layout
-                        val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+                        val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -12044,7 +12274,7 @@ private fun SwipeLabelSquarePreview(
     val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
     val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val backgroundEnabled = LocalSettingsBackgroundEnabled.current
-    val shape = SettingsSceneShapeTokens.card(miuix, soft = true)
+    val shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, soft = true)
     val keycapPreviewColors = remember(context.resources, prefs, resetToken, darkColorMode) {
         SwipeLabelKeycapPreviewColorPolicy.resolve(context.resources, prefs, darkColorMode)
     }
@@ -12076,7 +12306,7 @@ private fun SwipeLabelSquarePreview(
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(0.78f),
-            shape = SettingsSceneShapeTokens.control(miuix),
+            shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
             // Preview the same single-owner contract as the keyboard: the surrounding host skin
             // supplies the key surface; WeTyper contributes only the optional border/content.
             color = Color.Transparent,
@@ -12166,7 +12396,7 @@ private fun SwipeLabelAxisStepper(
     modifier: Modifier = Modifier,
     onValueChange: (Int) -> Unit
 ) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1)
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Row(
         modifier = modifier
             .height(48.dp)
@@ -12345,7 +12575,7 @@ private fun TextInputRow(
                 textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                 modifier = Modifier
                     .fillMaxWidth(),
-                shape = SettingsSceneShapeTokens.SecondaryOverlay
+                shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
             )
         }
     }
@@ -12376,6 +12606,34 @@ private fun StepperPrefRow(
             onChanged()
         }
     )
+}
+
+@Composable
+private fun SingleSliderPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
+        CompactSliderControl(
+            prefs = prefs,
+            key = key,
+            title = title,
+            unit = unit,
+            min = min,
+            max = max,
+            resetToken = resetToken,
+            colors = colors,
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            onChanged = onChanged
+        )
+    }
 }
 
 @Composable
@@ -12891,9 +13149,9 @@ private fun StringColorPrefRow(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(SettingsSceneShapeTokens.Control)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .background(Color(parsed))
-                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.Control)
+                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .clickable { colorPickerOpen = true }
                 )
             }
@@ -12915,7 +13173,7 @@ private fun StringColorPrefRow(
                             singleLine = true,
                             textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = SettingsSceneShapeTokens.SecondaryOverlay,
+                            shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                             placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
                         )
                         Spacer(Modifier.height(10.dp))
@@ -12942,7 +13200,7 @@ private fun StringColorPrefRow(
                     singleLine = true,
                     textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = SettingsSceneShapeTokens.SecondaryOverlay,
+                    shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                     placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
                 )
                 Spacer(Modifier.height(10.dp))
@@ -13117,7 +13375,7 @@ private fun ShadowColorChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = SettingsSceneShapeTokens.Control
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Column(
         modifier = modifier
             .clip(shape)
@@ -13131,7 +13389,7 @@ private fun ShadowColorChip(
             modifier = Modifier
                 .width(54.dp)
                 .height(30.dp)
-                .clip(SettingsSceneShapeTokens.ControlSmall)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                 .background(Color(color)),
             contentAlignment = Alignment.Center
         ) {
@@ -13140,9 +13398,9 @@ private fun ShadowColorChip(
                     .width(42.dp)
                     .height(20.dp)
                     .offset(y = (-2).dp)
-                    .clip(SettingsSceneShapeTokens.ControlSmall)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                     .background(colors.surface)
-                    .border(1.dp, colors.outline.copy(alpha = 0.12f), SettingsSceneShapeTokens.ControlSmall)
+                    .border(1.dp, colors.outline.copy(alpha = 0.12f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -13191,9 +13449,9 @@ private fun ColorPrefRow(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(SettingsSceneShapeTokens.Control)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .background(Color(colorInt))
-                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.Control)
+                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .clickable { colorPickerOpen = true }
                 )
             }
@@ -13215,7 +13473,7 @@ private fun ColorPrefRow(
                         singleLine = true,
                         textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = SettingsSceneShapeTokens.SecondaryOverlay,
+                        shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                         placeholder = { M3Text(formatColor(defaultIntForPref(key)), colors.onSurfaceVariant, 14) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -13472,7 +13730,7 @@ private fun DynamicColorCompactInputForColorKey(
             isError = !valid,
             textStyle = TextStyle(color = colors.onSurface, fontSize = 14.sp),
             modifier = Modifier.fillMaxWidth(),
-            shape = SettingsSceneShapeTokens.SecondaryOverlay,
+            shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
             placeholder = { M3Text("#RGB / accent1/500", colors.onSurfaceVariant, 13) },
             supportingText = { M3Text(if (valid) summary else "表达式无效，已保留旧值。", colors.onSurfaceVariant, 12, maxLines = 2) }
         )
@@ -13542,9 +13800,9 @@ private fun BackgroundColorPrefRow(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(SettingsSceneShapeTokens.Control)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .background(Color(withAlpha(colorInt, alpha)))
-                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.Control)
+                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                         .clickable { colorPickerOpen = true }
                 )
             }
@@ -13571,7 +13829,7 @@ private fun BackgroundColorPrefRow(
                         singleLine = true,
                         textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = SettingsSceneShapeTokens.SecondaryOverlay,
+                        shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
                         placeholder = { M3Text(formatColor(defaultIntForPref(colorKey)), colors.onSurfaceVariant, 14) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -13696,9 +13954,9 @@ private fun AdvancedColorPickerDialog(
                     Box(
                         Modifier
                             .size(58.dp)
-                            .clip(SettingsSceneShapeTokens.Control)
+                            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                             .background(Color(selected))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), SettingsSceneShapeTokens.Control)
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                     )
                     Spacer(Modifier.width(12.dp))
                     OutlinedTextField(
@@ -13755,12 +14013,12 @@ private fun AdvancedColorPickerDialog(
                                     Modifier
                                         .weight(1f)
                                         .aspectRatio(1f)
-                                        .clip(SettingsSceneShapeTokens.ControlSmall)
+                                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
                                         .background(swatch)
                                         .border(
                                             if ((argb and 0x00FFFFFF) == (selected and 0x00FFFFFF)) 2.dp else 1.dp,
                                             if ((argb and 0x00FFFFFF) == (selected and 0x00FFFFFF)) colors.primary else Color.White.copy(alpha = 0.16f),
-                                            SettingsSceneShapeTokens.ControlSmall
+                                            SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
                                         )
                                         .clickable { setColor(((alpha shl 24) or (argb and 0x00FFFFFF.toInt()))) }
                                 )
@@ -13818,7 +14076,7 @@ private fun HueSlider(
         if (size.width <= 0) return
         currentOnHueChange(((position.x / size.width) * 359f).roundToInt().coerceIn(0, 359))
     }
-    val shape = SettingsSceneShapeTokens.ControlSmall
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
     Canvas(
         modifier = modifier
             .clip(shape)
@@ -13879,7 +14137,7 @@ private fun SaturationValueArea(
         currentOnSaturationValueChange(nextSaturation, nextValue)
     }
 
-    val shape = SettingsSceneShapeTokens.Control
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
     Canvas(
         modifier = modifier
             .clip(shape)
@@ -13967,6 +14225,19 @@ private fun angleForGradientDirection(type: Int): Int =
         else -> 90
     }
 
+private fun modulePackageStamp(context: Context): String {
+    return runCatching {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        "$versionCode:${info.lastUpdateTime}:${info.applicationInfo?.sourceDir.orEmpty()}"
+    }.getOrDefault("unavailable")
+}
+
 private fun defaultIntForPref(key: String): Int =
     when (key) {
         ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS
@@ -13994,6 +14265,12 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT
         ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK
         ActionConfig.KEY_UI_CANDIDATE_BG_CORNER -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_CORNER
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_DARK
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_CORNER
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN
         ActionConfig.KEY_UI_KEY_CORNER_RADIUS -> ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS
         ActionConfig.KEY_UI_KEY_BG_ALPHA -> ActionConfig.DEFAULT_UI_KEY_BG_ALPHA
         ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN
@@ -14029,6 +14306,8 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_BRAND_COLOR -> ActionConfig.DEFAULT_UI_BRAND_COLOR
         ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT -> ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT
         ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK -> ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_LIGHT
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_DARK
         ActionConfig.KEY_UI_LIGHT_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR
         ActionConfig.KEY_UI_DARK_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_KEY_COLOR
         ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR
@@ -14052,15 +14331,11 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_POPUP_BG_ALPHA_LIGHT,
         ActionConfig.KEY_UI_POPUP_BG_ALPHA_DARK,
         ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_DARK -> 255
+        ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK -> 255
         ActionConfig.KEY_UI_POPUP_BG_COLOR_LIGHT -> 0xFFFFFFFF.toInt()
         ActionConfig.KEY_UI_POPUP_BG_COLOR_DARK -> 0xFF333333.toInt()
         ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT,
         ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK -> 0x33000000
-        ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_LIGHT -> 0xFF202124.toInt()
-        ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_DARK -> 0xFFF1F3F4.toInt()
         else -> when {
             key.startsWith(ActionConfig.KEY_SOUND_SLOT_PREFIX) && key.endsWith("_volume") -> 100
             key.startsWith(ActionConfig.KEY_HAPTIC_SLOT_PREFIX) && key.endsWith("_preset") -> 1
@@ -14164,8 +14439,8 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
         .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
         .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_X)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_SWIPE_LABEL_OFFSET_Y)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)
         .let { scopedOffsetEditor ->
             arrayOf(
                 ActionConfig.LABEL_LAYOUT_QWERTY,
@@ -14231,11 +14506,9 @@ private fun popupBackgroundAppearanceKeys(dark: Boolean): List<Pair<String, Stri
 )
 
 private fun toolbarIconAppearanceKeys(dark: Boolean): List<Pair<String, String>> = if (dark) listOf(
-    ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK to ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK,
-    ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_DARK to ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_DARK
+    ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK to ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK
 ) else listOf(
-    ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT to ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT,
-    ActionConfig.KEY_UI_TOOLBAR_ICON_FG_COLOR_LIGHT to ActionConfig.KEY_UI_TOOLBAR_ICON_FG_ALPHA_LIGHT
+    ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT to ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT
 )
 
 private fun popupAppearanceKeys(dark: Boolean): List<Pair<String, String>> =
@@ -14298,6 +14571,19 @@ private fun resetAppearance(prefs: SharedPreferences) {
     prefs.edit()
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED)
+        .putBoolean(
+            ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED,
+            ActionConfig.DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED
+        )
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_POPUP_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT)
         .putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
         .putInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
@@ -14336,6 +14622,11 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_CORNER, ActionConfig.DEFAULT_UI_CANDIDATE_BG_CORNER)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_DARK)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_CORNER)
         .putInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
         .putInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
         .putInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY)
@@ -14350,12 +14641,15 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
         .putString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_TOP_PADDING)
         .remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
         .putInt(ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.DEFAULT_UI_BRAND_COLOR)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_LIGHT)
+        .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_DARK)
         .putInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR)
@@ -14381,7 +14675,7 @@ private fun resetAppearance(prefs: SharedPreferences) {
                 editor.remove(colorKey).remove(alphaKey).remove(DynamicColorExpression.expressionKey(colorKey))
             }
         }
-        .removeDynamicColorExpressions(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, ActionConfig.KEY_UI_DARK_BG_COLOR_2, ActionConfig.KEY_UI_DARK_BG_COLOR_3, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)
+        .removeDynamicColorExpressions(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, ActionConfig.KEY_UI_DARK_BG_COLOR_2, ActionConfig.KEY_UI_DARK_BG_COLOR_3, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)
         .commit()
 }
 
@@ -14390,14 +14684,54 @@ private fun syncPersonalizationPrefs(
     prefs: SharedPreferences,
     appearanceEnabled: Boolean
 ) {
+    val windowAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED
+    )
+    val backgroundAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED
+    )
+    val candidateAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED
+    )
+    val expandedCandidateAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED
+    )
+    val popupAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_POPUP_ENABLED
+    )
+    val toolbarIconAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED
+    )
+    val bottomBarAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED
+    )
+    val keyToolbarAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED
+    )
+    val colorBorderAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED
+    )
+    val logoFontAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED
+    )
     val blurEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
         ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
-    )
+    ) && windowAppearanceEnabled
     val edgeHighlightEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
         ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED
-    )
+    ) && windowAppearanceEnabled
     val lightBgAlpha = if (appearanceEnabled) {
         opacitySliderToAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA))
     } else {
@@ -14445,6 +14779,8 @@ private fun syncPersonalizationPrefs(
     val brandColor = customBrandColor
     val candidateColorLight = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
     val candidateColorDark = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
+    val normalCandidateColorLight = prefs.getInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, candidateColorLight)
+    val normalCandidateColorDark = prefs.getInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, candidateColorDark)
     val keyBgAlpha = prefs.getInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
         .coerceIn(0, 255)
     val lightKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR), keyBgAlpha)
@@ -14489,6 +14825,26 @@ private fun syncPersonalizationPrefs(
     val candidateBgColorDark = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK)
     val candidateBgCorner = prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_BG_CORNER, ActionConfig.DEFAULT_UI_CANDIDATE_BG_CORNER)
         .coerceIn(0, 60)
+    val normalCandidateBgAlphaLight = prefs.getInt(
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT,
+        candidateBgAlphaLight
+    ).coerceIn(0, 255)
+    val normalCandidateBgAlphaDark = prefs.getInt(
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK,
+        candidateBgAlphaDark
+    ).coerceIn(0, 255)
+    val normalCandidateBgColorLight = prefs.getInt(
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT,
+        candidateBgColorLight
+    )
+    val normalCandidateBgColorDark = prefs.getInt(
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK,
+        candidateBgColorDark
+    )
+    val normalCandidateBgCorner = prefs.getInt(
+        ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER,
+        ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_CORNER
+    ).coerceIn(0, 60)
     val logoEnabled = prefs.getBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED)
     val logoHideEnabled = prefs.getBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
     val forcePLogoEnabled = prefs.getBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED)
@@ -14525,12 +14881,11 @@ private fun syncPersonalizationPrefs(
     }
     fun SharedPreferences.Editor.copyExpressionWithAlpha(sourceKey: String, targetKey: String, alpha: Int): SharedPreferences.Editor = apply {
         val expression = prefs.getString(DynamicColorExpression.expressionKey(sourceKey), null)?.takeIf { it.isNotBlank() }
-        if (expression == null) {
+        val expressionWithAlpha = DynamicColorExpression.withAlphaOverride(expression, alpha)
+        if (expressionWithAlpha == null) {
             remove(DynamicColorExpression.expressionKey(targetKey))
         } else {
-            val canonical = DynamicColorExpression.canonicalExpressionForStorage(expression) ?: expression
-            val sep = if (canonical.contains('?')) "&" else "?"
-            putString(DynamicColorExpression.expressionKey(targetKey), "$canonical${sep}alpha=$alpha")
+            putString(DynamicColorExpression.expressionKey(targetKey), expressionWithAlpha)
         }
     }
     fun SharedPreferences.Editor.copyExpandedSurface(
@@ -14556,6 +14911,17 @@ private fun syncPersonalizationPrefs(
     }
     val saved = ActionConfig.personalizationPrefs(context).edit()
         .putBoolean("appearance_enabled", appearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, windowAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, backgroundAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED, candidateAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED, expandedCandidateAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED, popupAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED, toolbarIconAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, bottomBarAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, keyToolbarAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, colorBorderAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, logoFontAppearanceEnabled)
+        .putBoolean("candidate_appearance_enabled", candidateAppearanceEnabled)
         .putInt("light_color", lightBg)
         .putInt("dark_color", darkBg)
         .putInt("background_color_count", backgroundColorCount)
@@ -14599,6 +14965,18 @@ private fun syncPersonalizationPrefs(
         .putInt("candidate_background_color_dark", candidateBgColorDark)
         .putFloat("candidate_background_corner", candidateBgCorner.toFloat())
         .putInt("candidate_background_left_margin_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN))
+        .putInt("normal_candidate_background_alpha_light", normalCandidateBgAlphaLight)
+        .putInt("normal_candidate_background_alpha_dark", normalCandidateBgAlphaDark)
+        .putInt("normal_candidate_background_color_light", normalCandidateBgColorLight)
+        .putInt("normal_candidate_background_color_dark", normalCandidateBgColorDark)
+        .putFloat("normal_candidate_background_corner", normalCandidateBgCorner.toFloat())
+        .putInt(
+            "normal_candidate_background_left_margin_dp",
+            prefs.getInt(
+                ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN,
+                ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN
+            )
+        )
         .putInt("candidate_pinyin_left_margin_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN))
         .putInt("candidate_pinyin_top_padding_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_TOP_PADDING))
         .putInt("candidate_pinyin_bottom_padding_dp", prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_BOTTOM_PADDING))
@@ -14632,6 +15010,8 @@ private fun syncPersonalizationPrefs(
         .putInt("appearance_color_theme_color", brandColor)
         .putInt("candidate_color_light", candidateColorLight)
         .putInt("candidate_color_dark", candidateColorDark)
+        .putInt("normal_candidate_color_light", normalCandidateColorLight)
+        .putInt("normal_candidate_color_dark", normalCandidateColorDark)
         .putInt("appearance_color_transparent_h6", lightKeyColor)
         .putInt("appearance_color_transparent_l0", darkKeyColor)
         .putInt("appearance_color_function_key_light", lightFunctionKeyColor)
@@ -14661,9 +15041,13 @@ private fun syncPersonalizationPrefs(
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_BG_COLOR_3, "dark_color_3", darkBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, "candidate_background_color_light", candidateBgAlphaLight)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, "candidate_background_color_dark", candidateBgAlphaDark)
+        .copyExpressionWithAlpha(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, "normal_candidate_background_color_light", normalCandidateBgAlphaLight)
+        .copyExpressionWithAlpha(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, "normal_candidate_background_color_dark", normalCandidateBgAlphaDark)
         .copyExpression(ActionConfig.KEY_UI_BRAND_COLOR, "appearance_color_theme_color")
         .copyExpression(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "candidate_color_light")
         .copyExpression(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, "candidate_color_dark")
+        .copyExpression(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, "normal_candidate_color_light")
+        .copyExpression(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, "normal_candidate_color_dark")
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, "appearance_color_transparent_h6", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_KEY_COLOR, "appearance_color_transparent_l0", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, "appearance_color_function_key_light", keyBgAlpha)
@@ -14715,6 +15099,8 @@ private fun syncPersonalizationPrefs(
             " key_corner_radius=${prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)}" +
             " candidate_background_alpha_light=$candidateBgAlphaLight" +
             " candidate_background_alpha_dark=$candidateBgAlphaDark" +
+            " normal_candidate_background_alpha_light=$normalCandidateBgAlphaLight" +
+            " normal_candidate_background_alpha_dark=$normalCandidateBgAlphaDark" +
             " brand_color_direct=$brandColorDirect" +
             " candidate_pinyin_bottom_padding=${prefs.getInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)}" +
             " logo_enabled=$effectiveLogoEnabled" +
@@ -14968,7 +15354,8 @@ private fun applyJsonToPrefs(
 }
 
 private val floatPreferenceKeys = setOf(
-    "candidate_background_corner"
+    "candidate_background_corner",
+    "normal_candidate_background_corner"
 )
 
 private fun resourceExtension(name: String, allowedXml: Boolean, mime: String?): String? {
@@ -15270,7 +15657,7 @@ private fun StepperIconButton(
     onClick: () -> Unit
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current == 1, small = true)
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
     val iconColor = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.32f)
     Box(
         modifier = Modifier

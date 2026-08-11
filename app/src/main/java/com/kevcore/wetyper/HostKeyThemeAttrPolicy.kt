@@ -7,6 +7,7 @@ object HostKeyThemeAttrPolicy {
     enum class Role {
         NormalFill,
         FunctionFill,
+        SendFill,
         ActionFill,
         NormalPressed,
         FunctionPressed,
@@ -39,7 +40,8 @@ object HostKeyThemeAttrPolicy {
                 name.contains("_white_") -> Role.NormalFill
                 name.contains("_grey_") -> Role.FunctionFill
                 name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                    name.contains("_enter_") || name.contains("_send_") -> Role.ActionFill
+                    name.contains("_send_") -> Role.SendFill
+                name.contains("_enter_") -> Role.FunctionFill
                 else -> null
             }
         }
@@ -49,7 +51,8 @@ object HostKeyThemeAttrPolicy {
             name.contains("_white_") -> Role.NormalPressed
             name.contains("_grey_") -> Role.FunctionPressed
             name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                name.contains("_enter_") || name.contains("_send_") -> Role.ActionPressed
+                name.contains("_send_") -> Role.ActionPressed
+            name.contains("_enter_") -> Role.FunctionPressed
             else -> null
         }
     }

@@ -99,9 +99,21 @@ object QwertyUpSymbolScopePolicy {
     }
 
     fun logDecision(decision: Decision, result: String) {
-        val baseKey = listOf(decision.layout, decision.normalizedKeyId ?: "null", decision.source, decision.role, decision.allowed, decision.reason).joinToString("|")
-        val key = if (result == "applied") "$baseKey|applied" else baseKey
-        if (logged.size > 256) logged.clear()
+        if (result != "applied" || !decision.allowed) return
+        val key = if (result == "applied" && decision.allowed) {
+            listOf(decision.layout, decision.source, decision.role, result).joinToString("|")
+        } else {
+            listOf(
+                decision.layout,
+                decision.normalizedKeyId ?: "null",
+                decision.source,
+                decision.role,
+                decision.allowed,
+                decision.reason,
+                result
+            ).joinToString("|")
+        }
+        if (logged.size > 128) logged.clear()
         if (logged.add(key)) {
             Log.i("Diagnostic: ${decision.structuredLog()} result=$result")
         }

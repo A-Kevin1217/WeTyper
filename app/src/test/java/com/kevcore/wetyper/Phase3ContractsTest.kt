@@ -14,7 +14,7 @@ class Phase3B2RuntimeContractTest {
     private val overlay = File("src/main/java/com/kevcore/wetyper/ModernMoveSelectOverlay.kt").readText()
     private val executor = File("src/main/java/com/kmodules/wxswipe/ActionExecutor.java").readText()
     private val locator = File("src/main/java/com/kmodules/wxswipe/LayoutKeyLocator.java").readText()
-    private val resources = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val resources = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val labels = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
     @Test fun selectionRuntimeUsesVirtualAnchorAndNeverSentinelTextInsertion() {
         assertTrue(swipe.contains("ModernMoveSelectOverlay.activateWithPointer"))
@@ -93,10 +93,10 @@ class Phase3CConfigContractTest {
     private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
     private val modernEntry = File("src/main/java/com/kevcore/wetyper/ModernModuleEntry.kt").readText()
     private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
-    private val updateHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeUpdateHooks.kt").readText()
+    private val updateHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperUpdateHooks.kt").readText()
     private val settingsActivity = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-    private val weTypeSettings = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
-    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val weTypeSettings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val modernActionSettings = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
     private val buildGradle = File("build.gradle").readText()
     private val sourcePrecedencePreferences = File("src/main/java/com/kmodules/wxswipe/SourcePrecedenceSharedPreferences.java").readText()
@@ -277,8 +277,8 @@ class Phase3CConfigContractTest {
             configReloadHooks.contains("AUTOSAVE_COALESCE_MS")
         )
         assertTrue(
-            "Coalesce must be 180ms",
-            configReloadHooks.contains("180L")
+            "Autosave reload must coalesce within one frame",
+            configReloadHooks.contains("AUTOSAVE_COALESCE_MS = 16L")
         )
     }
     @Test fun coalescedReloadQueuesPendingIntent() {
@@ -311,7 +311,7 @@ class Phase3CConfigContractTest {
         )
         assertTrue(
             "Must call ActionConfig.forceReloadForHook",
-            configReloadHooks.contains("ActionConfig.forceReloadForHook()")
+            configReloadHooks.contains("ActionConfig.forceReloadForHook(preferenceContext)")
         )
         assertTrue(
             "Must call WeTypeSettings.reloadXposedPreferences",
@@ -563,14 +563,22 @@ class Phase3CConfigContractTest {
             resourceHooks.contains("lastResolvedFontTypeface")
         )
         assertTrue(
-            "refreshFontTypeface must update the resolver cache",
-            resourceHooks.contains("lastResolvedFontTypeface = runCatching")
+            "refreshFontTypeface must force a resolver refresh",
+            resourceHooks.contains("resolveFontTypeface(stateKey, force = true)")
         )
         assertTrue(
             "ModernKeyLabelHooks must invalidate observed views after font reload",
             File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
                 .contains("observedKeyboardViews.toList().forEach { it.postInvalidateOnAnimation() }")
         )
+    }
+    @Test fun fontCacheTracksRuntimeModeAndRebindsCandidateSurfaces() {
+        assertTrue(resourceHooks.contains("fontTypefaceStateKeyResolver"))
+        assertTrue(resourceHooks.contains("currentFontTypefaceStateKey()"))
+        assertTrue(resourceHooks.contains("fontTypefaceGeneration++"))
+        assertTrue(resourceHooks.contains("refreshBoundCandidateItems()"))
+        assertTrue(mainHook.contains("getReplacementTypefaceStateKey = ::weTypeFontTypefaceStateKey"))
+        assertTrue(mainHook.contains("systemFallback="))
     }
     @Test fun soundPlaceholderIsRemovedAndReloadOmitsSoundBoundary() {
         val placeholderName = "Modern" + "Sound" + "Feedback"
@@ -701,8 +709,8 @@ class Phase3DBSettingsSearchAndCompatibilityContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val swipe = File("src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt").readText()
     private val panel = File("src/main/java/com/kevcore/wetyper/ModernPanelHooks.kt").readText()
-    private val bridge = File("src/main/java/com/kevcore/wetyper/WeTypeClipboardHistoryBridge.kt").readText()
-    private val windowHooks = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val bridge = File("src/main/java/com/kevcore/wetyper/WetyperClipboardHistoryBridge.kt").readText()
+    private val windowHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     @Test fun settingsSearchNavigatesWithinFrozenFourPagesAndFocusesResults() {
         assertEquals(4, SettingsSearchIndexPolicy.PAGE_COUNT)
         assertTrue(settings.contains("TitlebarSearchAffordance("))
@@ -774,7 +782,7 @@ class Phase3DBSettingsSearchAndCompatibilityContractTest {
 
 // Source: Phase3DCPanelStateRegressionContractTest.kt
 class Phase3DCPanelStateRegressionContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
     @Test fun toolbarSettingsReleaseOwnedLeasesAndUseSiblingOnlyAlphaLease() {
@@ -838,7 +846,7 @@ class Phase3DCPanelStateRegressionContractTest {
 
 // Source: Phase3DCToolbarEditModeRegressionContractTest.kt
 class Phase3DCToolbarEditModeRegressionContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private val settingsPolicy = File("src/main/java/com/kevcore/wetyper/SettingsPageNavigationPolicy.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
@@ -884,7 +892,7 @@ class Phase3DCToolbarEditModeRegressionContractTest {
 
 // Source: Phase3DCTranslationOverlayIsolationContractTest.kt
 class Phase3DCTranslationOverlayIsolationContractTest {
-    private val source = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeAppearanceHooks.kt").readText()
+    private val source = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
     private val panelPolicy = File("src/main/java/com/kevcore/wetyper/PanelLayerIsolationPolicy.kt").readText()
     private fun block(start: String, end: String) =
         source.substring(source.indexOf(start), source.indexOf(end, source.indexOf(start)))

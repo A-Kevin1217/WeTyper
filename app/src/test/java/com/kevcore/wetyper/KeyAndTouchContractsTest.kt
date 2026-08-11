@@ -191,13 +191,22 @@ class KeySurfaceOwnershipPolicyTest {
 // Source: AppearanceSettingPropagationContractTest.kt
 class AppearanceSettingPropagationContractTest {
     private val root = File("src/main/java")
-    private fun source(path: String) = File(root, path).readText()
+    private fun source(path: String): String {
+        val direct = File(root, path)
+        if (direct.exists()) return direct.readText()
+        return File(
+            root,
+            path
+                .replace("com/xposed/wetypehook/wetype/hook/WeType", "com/xposed/wetypehook/wetyper/hook/Wetyper")
+                .replace("com/xposed/wetypehook/wetype/settings/WeType", "com/xposed/wetypehook/wetyper/settings/Wetyper")
+        ).readText()
+    }
 
     @Test
     fun pressedKeyColorSettingsAreRegisteredAndUsedByRuntimeRoles() {
-        val groups = source("com/xposed/wetypehook/wetype/settings/WeTypeAppearanceColorGroups.kt")
+        val groups = source("com/xposed/wetypehook/wetyper/settings/WetyperAppearanceColorGroups.kt")
         val settings = source("com/kmodules/wxswipe/SettingsActivity.kt")
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         val runtime = source("com/kevcore/wetyper/ImeActionKeyColorRuntime.kt")
 
         listOf(
@@ -233,34 +242,142 @@ class AppearanceSettingPropagationContractTest {
     }
 
     @Test
-    fun keyCornerAndOpacitySettingsHaveRuntimeFallbacks() {
-        val hooks = source("com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt")
+    fun keyCornerAndOpacitySettingsUseReferenceProjectOwners() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
         val runtime = source("com/kevcore/wetyper/ImeActionKeyColorRuntime.kt")
-        val settings = source("com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt")
+        val settings = source("com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt")
 
-        listOf(
-            "hookAllConstructors(keyDataClass)",
-            "applyKeyboardKeyCornerField(param.thisObject)",
-            "method.name == \"setBgCorner\"",
-            "findKeyDataBgCornerField"
-        ).forEach { assertTrue(hooks.contains(it)) }
+        val cornerHook = hooks.substringAfter("fun hookKeyboardKeyCorner()")
+            .substringBefore("fun hookFloatingKeyPopupCorner()")
+        assertTrue(cornerHook.contains("resolveKeyDataBgCornerGetter()"))
+        assertTrue(cornerHook.contains("bgCornerGetter.hookAfter"))
+        assertTrue(cornerHook.contains("resolveKeyboardKeyCornerDesignRadius()"))
+        assertTrue(cornerHook.contains("hookT9SymbolRailFinalCorner()"))
+        assertTrue(cornerHook.contains("method.name == \"getBgCorner\""))
+        assertTrue(cornerHook.contains("method.name == \"j\""))
+        assertTrue(cornerHook.contains("findT9SymbolRailOwner"))
+        assertTrue(cornerHook.contains("param.result = resolveKeyboardKeyCornerPx()"))
+        assertTrue(hooks.contains("t9SymbolRailButtonCache"))
+        assertTrue(hooks.contains("cachedKeyboardKeyCornerPx"))
+        assertTrue(hooks.contains("cachedKeyboardKeyCornerPx = UNRESOLVED_KEY_CORNER_PX"))
+        assertTrue(hooks.contains("if (id != \"symbol\") return null"))
+        assertTrue(hooks.contains("T9_SYMBOL_RAIL_OWNER_CLASSES"))
+        assertTrue(hooks.contains("S1ChineseT9Keyboard"))
+        assertTrue(hooks.contains("S7StrokeT9Keyboard"))
+        assertTrue(hooks.contains("private fun resolveKeyDataBgCornerGetter(): Method?"))
+        assertTrue(hooks.contains("resolveKotlinPropertyGetter(this, \"bgCorner\")"))
+        assertTrue(hooks.contains("hostDexClassNames(\"\$WETYPE_KEYBOARD_SELFDRAW_PREFIX\")"))
+        assertFalse(cornerHook.contains("hookAllConstructors"))
+        assertFalse(cornerHook.contains("setBgCorner"))
+        assertFalse(hooks.contains("findKeyDataBgCornerField"))
 
         assertTrue(runtime.contains("WeTypeSettings.resolveKeyFillAlphaXposed()"))
         assertTrue(settings.contains("fun resolveKeyFillAlphaXposed()"))
         assertTrue(settings.contains("KEY_TOOLBAR_ICON_BG_OPACITY_UI"))
         assertTrue(settings.contains("resolveLegacyToolbarBackgroundAlphaXposed()"))
-        assertTrue(settings.contains("configuredAlpha * opacity / 255f"))
+        assertTrue(settings.contains("Color.alpha(color) * opacity / 255f"))
+    }
+
+    @Test
+    fun keyColorsCoverThemeResolutionAndFinalImeButtonCacheThenReloadViews() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        val reload = source("com/kevcore/wetyper/ModernConfigReloadHooks.kt")
+        val colorHook = hooks.substringAfter("fun hookSelfDrawKeyColors()")
+            .substringBefore("/** Verified single-int border funnel")
+
+        assertTrue(colorHook.contains("Resources.Theme::class.java.getMethod("))
+        assertTrue(colorHook.contains("\"resolveAttribute\""))
+        assertTrue(colorHook.contains("resolveKeyReplacement(theme.resources, role)"))
+        assertTrue(colorHook.contains("applyColorToTypedValue(outValue, replacement)"))
+        assertTrue(colorHook.contains("hookFinalImeButtonFillColor()"))
+        assertTrue(colorHook.contains("private fun hookFinalImeButtonFillColor()"))
+        assertTrue(colorHook.contains("resolveSelfDrawButtonClass()"))
+        assertTrue(colorHook.contains("getter=\${bgColorGetter.name}"))
+        assertTrue(colorHook.contains("setter=\${bgColorSetter?.name ?: \"none\"}"))
+        assertTrue(colorHook.contains("imeButtonFillRoleCache"))
+        assertTrue(colorHook.contains("resolveImeButtonFillRole("))
+        assertTrue(colorHook.contains("private fun refreshImeButtonFillRole("))
+        assertTrue(colorHook.contains("imeButtonFillRoleCache[button] = ImeButtonFillRoleSnapshot(role)"))
+        assertTrue(colorHook.contains("method.name in setOf(\"setBgColor\", \"w0\")"))
+        assertTrue(colorHook.contains("bgColorSetter?.hookAfter"))
+        assertTrue(colorHook.contains("if (originalColor == Color.TRANSPARENT) return@hookAfter"))
+        assertTrue(colorHook.contains("recordImeButtonFillDiagnostic("))
+        assertTrue(colorHook.contains("resolveKeyReplacement(resources, role)"))
+        assertTrue(colorHook.contains("\"white\" in semantic -> KeyAttrRole.NormalFill"))
+        assertTrue(colorHook.contains("\"grey\" in semantic || \"gray\" in semantic"))
+        assertFalse(colorHook.contains("ImeButtonFillRoleSnapshot(val role: KeyAttrRole?)"))
+        assertFalse(hooks.contains("hookKeyColorValueAccess"))
+        assertFalse(hooks.contains("hookKeyThemeStyledAttributes"))
+        assertFalse(hooks.contains("FinalKeyRole"))
+        assertTrue(reload.contains("WeTypeResourceHooks.refreshImeActionKeyColors"))
+        assertTrue(reload.contains("registeredService?.window?.window?.decorView"))
+    }
+
+    @Test
+    fun everySelfDrawFillRoleUsesConfiguredKeyOpacity() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        val resolver = hooks.substringAfter("private fun resolveKeyColor(resources: Resources, role: KeyAttrRole)")
+            .substringBefore("private fun resolvePressedKeyFillColor")
+        assertTrue(resolver.contains("KeyAttrRole.NormalFill"))
+        assertTrue(resolver.contains("KeyAttrRole.FunctionFill"))
+        assertTrue(resolver.contains("KeyAttrRole.SendFill"))
+        assertTrue(resolver.contains("ImeActionKeyColorRuntime.applyConfiguredFillAlpha(resolved)"))
+    }
+
+    @Test
+    fun staticSendResourcesRemainOnDedicatedSendColorInsteadOfEditorActionFallback() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        val colorHook = hooks.substringAfter("fun hookSelfDrawKeyColors()")
+            .substringBefore("/** Verified single-int border funnel")
+
+        assertTrue(colorHook.contains("\"ime_color_btn_white_bg\" to KeyAttrRole.NormalFill"))
+        assertTrue(colorHook.contains("\"ime_color_btn_grey_bg\" to KeyAttrRole.FunctionFill"))
+        assertTrue(colorHook.contains("\"ime_color_btn_send_bg\" to KeyAttrRole.SendFill"))
+        assertTrue(colorHook.contains("\"ime_key_send_color\" to KeyAttrRole.SendFill"))
+        assertFalse(colorHook.contains("\"ime_color_btn_send_bg\" to KeyAttrRole.ActionFill"))
+        assertFalse(colorHook.contains("\"ime_key_send_color\" to KeyAttrRole.ActionFill"))
+        assertTrue(hooks.contains("listOf(\"green\", \"brand\", \"theme\", \"send\")"))
+        assertFalse(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.SendFill"))
+        assertTrue(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.FunctionFill"))
+        assertFalse(hooks.contains("\"send\" in semantic -> KeyAttrRole.ActionFill"))
+    }
+
+    @Test
+    fun selfDrawButtonUsesCachedStructuralResolutionAcrossHostVersions() {
+        val hooks = source("com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt")
+        val resolver = hooks.substringAfter("private fun resolveSelfDrawButtonClass()")
+            .substringBefore("fun refreshImeActionKeyColors(")
+        assertTrue(hooks.contains("private var selfDrawButtonClassResolutionAttempted = false"))
+        assertTrue(hooks.contains("private var resolvedSelfDrawButtonClass: Class<*>? = null"))
+        assertTrue(resolver.contains("if (selfDrawButtonClassResolutionAttempted) return resolvedSelfDrawButtonClass"))
+        assertTrue(resolver.contains("findSelfDrawButtonClassByFeature"))
+        assertTrue(resolver.contains("WETYPE_KEYBOARD_SELFDRAW_PREFIX"))
+        assertTrue(resolver.contains("loadClassOrNull(KEY_DATA_CLASS, classLoader)"))
+        assertTrue(resolver.contains("keyDataClass.isAssignableFrom(it.returnType)"))
+        assertTrue(resolver.contains("View::class.java.isAssignableFrom(it.returnType)"))
+        assertTrue(resolver.contains("it.returnType == String::class.java"))
+        assertTrue(resolver.contains("intGetters.size >= 8"))
+        assertTrue(resolver.contains("colorGetterEvidence >= 3"))
+        assertTrue(resolver.contains("Ambiguous known ImeButton classes"))
+        assertTrue(resolver.contains("Ambiguous structural ImeButton classes"))
+        assertFalse(resolver.contains("versionName"))
+        assertFalse(resolver.contains("versionCode"))
+        assertTrue(
+            hooks.substringAfter("private fun hookImeButtonFloatTextAndLongPressByFeature()")
+                .substringBefore("private fun hookUpperSlidePreviewTextByFeature")
+                .contains("resolveSelfDrawButtonClass()")
+        )
     }
 }
 
 // Source: KeySurfaceSingleOwnerContractTest.kt
 class KeySurfaceSingleOwnerContractTest {
-    private val hookSource = File("src/main/java/com/xposed/wetypehook/wetype/hook/WeTypeResourceHooks.kt").readText()
+    private val hookSource = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
     private val settingsSource = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test
     fun normalFillUsesHostColorLayerWithoutSecondBackgroundDrawable() {
         val resolver = hookSource.substringAfter("private fun resolveKeyReplacement(")
-            .substringBefore("private fun normalizeTransparentKeyColorForHost(")
+            .substringBefore("private fun isDarkMode(")
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Fill"))
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.PressedFill"))
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Shadow"))
@@ -270,6 +387,8 @@ class KeySurfaceSingleOwnerContractTest {
         assertTrue(resolver.contains("KeySurfaceOwnershipPolicy.Layer.Border"))
         assertTrue(resolver.contains("layer == KeySurfaceOwnershipPolicy.Layer.Shadow -> resolveKeyShadowColor(resources, role)"))
         assertTrue(resolver.contains("resolveKeyColor(resources, role)"))
+        assertTrue(resolver.contains("return resolved"))
+        assertFalse(hookSource.contains("normalizeTransparentKeyColorForHost"))
     }
     @Test
     fun settingsDoNotOfferASecondKeyFillOrPressedBackgroundOwner() {
@@ -318,7 +437,7 @@ class KeySurfaceSingleOwnerContractTest {
     }
     @Test
     fun hostDefaultMergePreservesConfiguredKeyFillAlpha() {
-        val settings = File("src/main/java/com/xposed/wetypehook/wetype/settings/WeTypeSettings.kt").readText()
+        val settings = File("src/main/java/com/xposed/wetypehook/wetyper/settings/WetyperSettings.kt").readText()
         val merge = settings.substringAfter("private fun applyHostOriginalDefaults(snapshot: Snapshot): Snapshot")
             .substringBefore("return snapshot.copy(")
         assertTrue(merge.contains("replaceKeyFillDefaultButPreserveCustomAlpha"))
@@ -328,25 +447,14 @@ class KeySurfaceSingleOwnerContractTest {
         assertTrue(merge.contains("DARK_SEND_KEY_COLOR_GROUP_ID"))
     }
     @Test
-    fun transparentKeyDrawSkipIsBoundToSelfDrawButtonScope() {
+    fun transparentKeyColorsRemainOwnedByHostAttributePipeline() {
         val keyColorHook = hookSource.substringAfter("fun hookSelfDrawKeyColors()")
             .substringBefore("/** Verified single-int border funnel")
-        assertTrue(keyColorHook.contains("hookSelfDrawButtonCanvasScope()"))
-        assertTrue(keyColorHook.contains("hookTransparentKeyBackgroundDrawSkip()"))
-
-        val scopeHook = hookSource.substringAfter("private fun hookSelfDrawButtonCanvasScope()")
-            .substringBefore("private fun hookTransparentKeyBackgroundDrawSkip()")
-        assertTrue(scopeHook.contains("selfDrawButtonScopeHookInstalled"))
-        assertTrue(scopeHook.contains("FontLayoutCoveragePolicy.selfDrawTextDrawerSimpleNames"))
-        assertTrue(scopeHook.contains("method.parameterTypes[0] == Canvas::class.java"))
-        assertTrue(scopeHook.contains("selfDrawButtonDepth.set((selfDrawButtonDepth.get() ?: 0) + 1)"))
-        assertTrue(scopeHook.contains("selfDrawButtonDepth.remove()"))
-
-        val skipHook = hookSource.substringAfter("private fun shouldSkipTransparentKeyShapeDraw(paint: Paint): Boolean")
-            .substringBefore("private fun hookKeyThemeStyledAttributes")
-        assertTrue(skipHook.contains("if (!WeTypeSettings.isAppearanceEnabledXposed()) return false"))
-        assertTrue(skipHook.contains("if ((selfDrawButtonDepth.get() ?: 0) <= 0) return false"))
-        assertTrue(skipHook.contains("Color.alpha(paint.color) > KEY_NEAR_TRANSPARENT_ALPHA"))
+        assertTrue(keyColorHook.contains("applyColorToTypedValue(outValue, replacement)"))
+        assertFalse(hookSource.contains("hookSelfDrawButtonCanvasScope"))
+        assertFalse(hookSource.contains("hookTransparentKeyBackgroundDrawSkip"))
+        assertFalse(hookSource.contains("KEY_NEAR_TRANSPARENT_ALPHA"))
+        assertFalse(hookSource.contains("Canvas::class.java.getMethod(\"drawRect\""))
     }
 }
 

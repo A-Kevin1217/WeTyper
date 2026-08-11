@@ -57,6 +57,7 @@ object WeTypeAppearanceColorGroups {
             id = "theme_color",
             displayName = "品牌强调色",
             defaultColor = 0x9F3D85FE.toInt(),
+            colorMode = WeTypeAppearanceColorMode.HueShift,
             colorResourceNames = setOf(
                 "Brand", "Brand_100", "Brand_100_CARE", "Brand_120", "Brand_170",
                 "Brand_80", "Brand_80_CARE", "Brand_90", "Brand_90_CARE",
@@ -70,9 +71,27 @@ object WeTypeAppearanceColorGroups {
                 "LightGreen_170", "LightGreen_80", "LightGreen_80_CARE",
                 "LightGreen_90", "LightGreen_90_CARE", "LightGreen_BG_100",
                 "LightGreen_BG_110", "LightGreen_BG_130", "LightGreen_BG_90",
-                "btn_green_text_color",
+                "abc_search_url_text_normal", "btn_green_text_color",
+                "ime_candidate_content_select_bg_color_dark",
+                "ime_candidate_content_select_bg_color_light",
+                "ime_candidate_syllable_select_bg_color_dark",
+                "ime_candidate_syllable_select_bg_color_light",
+                "ime_color_14_Alpha_10", "ime_color_14_Alpha_10_light",
+                "ime_color_14_Alpha_20", "ime_color_14_Alpha_20_light",
+                "ime_color_14_Alpha_30", "ime_color_14_Alpha_30_light",
+                "ime_color_14_Alpha_50_dark", "ime_color_14_Alpha_50_light",
+                "ime_color_14_dark", "ime_color_14_light",
+                "ime_skin_candidate_content_select_bg_color",
+                "ime_skin_color_14", "ime_skin_color_14_Alpha_20",
+                "ime_skin_color_14_Alpha_50", "ime_skin_color_19",
+                "ime_skin_color_btn_white_text", "ime_skin_color_btn_white_text_pressed",
+                "ime_skin_color_divider", "ime_skin_color_emoji_enter_btn_bg_disabled",
+                "ime_skin_dark_Brand_90", "ime_skin_dark_candidate_content_select_bg_color",
+                "ime_skin_dark_color_14", "ime_skin_dark_color_14_Alpha_20",
+                "ime_skin_dark_color_14_Alpha_50",
+                "ime_skin_dark_color_emoji_enter_btn_bg_disabled",
                 "level_best_color", "level_middle_color", "level_normal_color",
-                "material_deep_teal_500"
+                "material_deep_teal_500", "toasterro"
             )
         ),
         WeTypeAppearanceColorGroup(

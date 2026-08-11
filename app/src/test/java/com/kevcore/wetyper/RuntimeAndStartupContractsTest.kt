@@ -582,6 +582,39 @@ class RemoteConfigSyncCoordinatorTest {
         private companion object { val REMOVED = Any() }
     }
 }
+
+// Source: Api102RemoteConfigLifecycleContractTest.kt
+class Api102RemoteConfigLifecycleContractTest {
+    @Test fun applicationBindsOnlySupportedRemoteServiceAndRequestsStaleHotReload() {
+        val application = File("src/main/java/com/kevcore/wetyper/WeTyperApplication.kt").readText()
+        val coordinator = File("src/main/java/com/kevcore/wetyper/RemoteConfigSyncCoordinator.kt").readText()
+        assertTrue(application.contains("RemoteConfigSyncCoordinator.bind(service)"))
+        assertTrue(application.contains("RemoteConfigSyncCoordinator.unbind(service)"))
+        assertTrue(application.contains("reloadStaleTargets(service)"))
+        assertTrue(application.contains("HookedTarget.State.STALE"))
+        assertTrue(application.contains("service.hotReloadModule(target, null)"))
+        assertTrue(coordinator.contains("XposedService.API_102"))
+        assertTrue(coordinator.contains("XposedService.PROP_CAP_REMOTE"))
+    }
+
+    @Test fun settingsSyncsRemoteStateBeforeSendingReloadBroadcast() {
+        val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+        val broadcastStart = settings.indexOf("fun broadcast(\n")
+        val broadcastEnd = settings.indexOf("\n    fun setWallpaperLocalState", broadcastStart)
+        val broadcast = settings.substring(broadcastStart, broadcastEnd)
+        assertTrue(broadcast.indexOf("RemoteConfigSyncCoordinator.sync(context, revision, requestId)") <
+            broadcast.indexOf("context.sendBroadcast"))
+        assertTrue(settings.contains("RemoteConfigSyncCoordinator.sync(\n            this,"))
+    }
+
+    @Test fun coordinatorUsesDeltaPreferencesAndResourceFingerprints() {
+        val coordinator = File("src/main/java/com/kevcore/wetyper/RemoteConfigSyncCoordinator.kt").readText()
+        assertTrue(coordinator.contains("preferenceValuesEqual"))
+        assertTrue(coordinator.contains("resourceFingerprints"))
+        assertTrue(coordinator.contains("syncRemoteResources(context, remote)"))
+        assertTrue(coordinator.contains("output.fd.sync()"))
+    }
+}
 // Source: SilentBackgroundPreferenceTest.kt
 class SilentBackgroundPreferenceTest {
     @Test fun readDefaultsToSilentBackgroundEnabledAndWriteStoresTimestamp() {

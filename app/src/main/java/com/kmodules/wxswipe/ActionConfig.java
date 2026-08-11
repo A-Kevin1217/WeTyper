@@ -36,6 +36,7 @@ final class ActionConfig {
     static final String EXTRA_EXTERNAL_RESTART_OWNER = "com.kevcore.wetyper.extra.EXTERNAL_RESTART_OWNER";
     static final String EXTRA_RELOAD_REQUEST_ELAPSED = "com.kevcore.wetyper.extra.RELOAD_REQUEST_ELAPSED";
     static final String EXTRA_CONFIG_REVISION = "com.kevcore.wetyper.extra.CONFIG_REVISION";
+    static final String EXTRA_MODULE_PACKAGE_STAMP = "com.kevcore.wetyper.extra.MODULE_PACKAGE_STAMP";
     static final String EXTRA_RELOAD_SUCCESS = "com.kevcore.wetyper.extra.RELOAD_SUCCESS";
     static final String EXTRA_RELOAD_MESSAGE = "com.kevcore.wetyper.extra.RELOAD_MESSAGE";
     static final String EXTRA_PERSONALIZATION_BUNDLE = "com.kevcore.wetyper.extra.PERSONALIZATION_BUNDLE";
@@ -49,10 +50,22 @@ final class ActionConfig {
     static final String KEY_DEBUG_LOG_MAX_MB = "debug_log_max_mb";
     static final int DEFAULT_DEBUG_LOG_MAX_MB = 64;
     static final String KEY_UI_APPEARANCE_ENABLED = "ui_appearance_enabled";
+    static final String KEY_UI_APPEARANCE_WINDOW_ENABLED = "ui_appearance_window_enabled";
+    static final String KEY_UI_APPEARANCE_BACKGROUND_ENABLED = "ui_appearance_background_enabled";
+    static final String KEY_UI_APPEARANCE_CANDIDATE_ENABLED = "ui_appearance_candidate_enabled";
+    static final String KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED = "ui_appearance_expanded_candidate_enabled";
+    static final String KEY_UI_APPEARANCE_POPUP_ENABLED = "ui_appearance_popup_enabled";
+    static final String KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED = "ui_appearance_toolbar_icon_enabled";
+    static final String KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED = "ui_appearance_bottom_bar_enabled";
+    static final String KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED = "ui_appearance_key_toolbar_enabled";
+    static final String KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED = "ui_appearance_color_border_enabled";
+    static final String KEY_UI_APPEARANCE_LOGO_FONT_ENABLED = "ui_appearance_logo_font_enabled";
     static final String KEY_UI_BRAND_COLOR = "ui_brand_color";
     static final String KEY_UI_BRAND_COLOR_DIRECT = "ui_brand_color_direct";
     static final String KEY_UI_CANDIDATE_COLOR_LIGHT = "ui_candidate_color_light";
     static final String KEY_UI_CANDIDATE_COLOR_DARK = "ui_candidate_color_dark";
+    static final String KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT = "ui_normal_candidate_color_light";
+    static final String KEY_UI_NORMAL_CANDIDATE_COLOR_DARK = "ui_normal_candidate_color_dark";
     static final String KEY_UI_LIGHT_BG_COLOR = "ui_light_bg_color";
     static final String KEY_UI_DARK_BG_COLOR = "ui_dark_bg_color";
     static final String KEY_UI_LIGHT_BG_ALPHA = "ui_light_bg_alpha";
@@ -108,10 +121,6 @@ final class ActionConfig {
     static final String KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK = "ui_toolbar_icon_bg_color_dark";
     static final String KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT = "ui_toolbar_icon_bg_alpha_light";
     static final String KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK = "ui_toolbar_icon_bg_alpha_dark";
-    static final String KEY_UI_TOOLBAR_ICON_FG_COLOR_LIGHT = "ui_toolbar_icon_fg_color_light";
-    static final String KEY_UI_TOOLBAR_ICON_FG_COLOR_DARK = "ui_toolbar_icon_fg_color_dark";
-    static final String KEY_UI_TOOLBAR_ICON_FG_ALPHA_LIGHT = "ui_toolbar_icon_fg_alpha_light";
-    static final String KEY_UI_TOOLBAR_ICON_FG_ALPHA_DARK = "ui_toolbar_icon_fg_alpha_dark";
     static final String KEY_UI_LIGHT_KEY_PRESSED_COLOR = "ui_light_key_pressed_color";
     static final String KEY_UI_DARK_KEY_PRESSED_COLOR = "ui_dark_key_pressed_color";
     static final String KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR = "ui_light_function_key_pressed_color";
@@ -135,6 +144,12 @@ final class ActionConfig {
     static final String KEY_UI_CANDIDATE_BG_COLOR_DARK = "ui_candidate_bg_color_dark";
     static final String KEY_UI_CANDIDATE_BG_CORNER = "ui_candidate_bg_corner";
     static final String KEY_UI_CANDIDATE_BG_LEFT_MARGIN = "ui_candidate_bg_left_margin";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT = "ui_normal_candidate_bg_alpha_light";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK = "ui_normal_candidate_bg_alpha_dark";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT = "ui_normal_candidate_bg_color_light";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK = "ui_normal_candidate_bg_color_dark";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_CORNER = "ui_normal_candidate_bg_corner";
+    static final String KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN = "ui_normal_candidate_bg_left_margin";
     static final String KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN = "ui_candidate_pinyin_left_margin";
     static final String KEY_UI_CANDIDATE_PINYIN_TOP_PADDING = "ui_candidate_pinyin_top_padding";
     static final String KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING = "ui_candidate_pinyin_bottom_padding";
@@ -245,10 +260,22 @@ final class ActionConfig {
     static final boolean DEFAULT_MODULE_USER_ENABLED = true;
     static final boolean DEFAULT_DEBUG_LOG_ENABLED = false;
     static final boolean DEFAULT_UI_APPEARANCE_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_WINDOW_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_POPUP_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED = true;
     static final int DEFAULT_UI_BRAND_COLOR = 0x9F3D85FE;
     static final boolean DEFAULT_UI_BRAND_COLOR_DIRECT = true;
     static final int DEFAULT_UI_CANDIDATE_COLOR_LIGHT = 0xFF000000;
     static final int DEFAULT_UI_CANDIDATE_COLOR_DARK = 0xFFFFFFFF;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_COLOR_LIGHT = DEFAULT_UI_CANDIDATE_COLOR_LIGHT;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_COLOR_DARK = DEFAULT_UI_CANDIDATE_COLOR_DARK;
     static final int DEFAULT_UI_LIGHT_BG_COLOR = 0xFFDEDFE3;
     static final int DEFAULT_UI_DARK_BG_COLOR = 0xFF1F1F1F;
     static final int DEFAULT_UI_LIGHT_BG_ALPHA = 150;
@@ -307,6 +334,12 @@ final class ActionConfig {
     static final int DEFAULT_UI_CANDIDATE_BG_COLOR_DARK = 0xFF1F1F1F;
     static final int DEFAULT_UI_CANDIDATE_BG_CORNER = 60;
     static final int DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN = 3;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT = DEFAULT_UI_CANDIDATE_BG_ALPHA_LIGHT;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK = DEFAULT_UI_CANDIDATE_BG_ALPHA_DARK;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT = DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_COLOR_DARK = DEFAULT_UI_CANDIDATE_BG_COLOR_DARK;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_CORNER = DEFAULT_UI_CANDIDATE_BG_CORNER;
+    static final int DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN = DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN;
     static final int DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN = 9;
     static final int DEFAULT_UI_CANDIDATE_PINYIN_TOP_PADDING = 0;
     static final int DEFAULT_UI_CANDIDATE_PINYIN_BOTTOM_PADDING = 0;
@@ -634,12 +667,12 @@ final class ActionConfig {
         return FACTORY_DOWN_DEFAULTS.containsKey(keyId);
     }
 
-    private static volatile SharedPreferences hookPrefs;
-    private static volatile SharedPreferences runtimeBroadcastPrefs;
+    static volatile SharedPreferences hookPrefs;
+    static volatile SharedPreferences runtimeBroadcastPrefs;
     private static volatile Context directHookContext;
     private static volatile Context hookContext;
-    private static long lastSeenVersion = Long.MIN_VALUE;
-    private static long lastVersionCheckMs;
+    static long lastSeenVersion = Long.MIN_VALUE;
+    static long lastVersionCheckMs;
     private static final Set<String> DEVICE_PROTECTED_MIGRATIONS =
             Collections.synchronizedSet(new HashSet<String>());
 
@@ -709,12 +742,6 @@ final class ActionConfig {
     }
 
     static boolean pollConfigVersionForHook() {
-        long now = System.currentTimeMillis();
-        if (now - lastVersionCheckMs < 5000L) {
-            return false;
-        }
-        lastVersionCheckMs = now;
-
         Long version = null;
         if (hasDirectHookConfig(KEY_CONFIG_VERSION)) {
             version = getDirectLongForHook(KEY_CONFIG_VERSION, 0L);
@@ -846,12 +873,10 @@ final class ActionConfig {
 
     static int getIntForHook(String key, int defaultValue) {
         if (hasDirectHookConfig(key)) {
-            int value = getDirectIntForHook(key, defaultValue);
-            return resolveDefaultIntForHook(key, value, defaultValue);
+            return getDirectIntForHook(key, defaultValue);
         }
         if (hasModuleConfigForHook(key)) {
-            int value = getModuleIntForHook(key, defaultValue);
-            return resolveDefaultIntForHook(key, value, defaultValue);
+            return getModuleIntForHook(key, defaultValue);
         }
         return dynamicIntDefaultForHook(key, defaultValue);
     }
@@ -866,66 +891,6 @@ final class ActionConfig {
         return defaultValue;
     }
 
-    private static int resolveDefaultIntForHook(String key, int value, int staticDefault) {
-        if (!isStaticDefaultInt(key, value, staticDefault)) {
-            return value;
-        }
-        return dynamicIntDefaultForHook(key, staticDefault);
-    }
-
-    private static boolean isStaticDefaultInt(String key, int value, int staticDefault) {
-        if (value == staticDefault) {
-            return true;
-        }
-        if (KEY_UI_BRAND_COLOR.equals(key) || KEY_UI_LOGO_COLOR.equals(key)) {
-            return value == 0x9F3D85FE || value == 0xFF23C891 || value == 0xFF006A4E;
-        }
-        if (KEY_UI_CANDIDATE_COLOR_LIGHT.equals(key)) {
-            return value == 0xFF000000 || value == 0xE6000000;
-        }
-        if (KEY_UI_CANDIDATE_COLOR_DARK.equals(key)) {
-            return value == 0xFFFFFFFF || value == 0xE6FFFFFF;
-        }
-        if (KEY_UI_LIGHT_BG_COLOR.equals(key) || KEY_UI_LIGHT_BG_COLOR_2.equals(key) || KEY_UI_LIGHT_BG_COLOR_3.equals(key)) {
-            return value == 0xFFD4D4D4 || value == 0xDDD4D4D4 || value == 0xBDD4D4D4
-                    || value == 0xFFDFDFE0 || value == 0xFFDEDFE3;
-        }
-        if (KEY_UI_DARK_BG_COLOR.equals(key) || KEY_UI_DARK_BG_COLOR_2.equals(key) || KEY_UI_DARK_BG_COLOR_3.equals(key)) {
-            return value == 0xFF000000 || value == 0x80000000 || value == 0x40000000
-                    || value == 0xFF2E2C28 || value == 0xFF1F1F1F;
-        }
-        if (KEY_UI_LIGHT_BG_ALPHA.equals(key)) {
-            return value == 94 || value == 221 || value == 255;
-        }
-        if (KEY_UI_DARK_BG_ALPHA.equals(key)) {
-            return value == 94 || value == 128 || value == 255;
-        }
-        if (KEY_UI_LIGHT_KEY_COLOR.equals(key) || KEY_UI_LIGHT_FUNCTION_KEY_COLOR.equals(key)) {
-            return value == 0xCDFFFFFF || value == 0xABFFFFFF || value == 0xFFFDFCFC || value == 0xFFFCFCFE;
-        }
-        if (KEY_UI_DARK_KEY_COLOR.equals(key) || KEY_UI_DARK_FUNCTION_KEY_COLOR.equals(key)) {
-            return value == 0xCD474747 || value == 0x2BEDEDED || value == 0xFF434343 || value == 0xFF707070;
-        }
-        if (KEY_UI_LIGHT_SEND_KEY_COLOR.equals(key) || KEY_UI_DARK_SEND_KEY_COLOR.equals(key)) {
-            return value == 0xCD23C891 || value == 0xFF23C891 || value == 0xFF00878D || value == 0xFF07C160;
-        }
-        if (KEY_UI_KEY_BG_ALPHA.equals(key)) {
-            return value == 205 || value == 255;
-        }
-        if (KEY_UI_CANDIDATE_BG_ALPHA.equals(key)
-                || KEY_UI_CANDIDATE_BG_ALPHA_LIGHT.equals(key)
-                || KEY_UI_CANDIDATE_BG_ALPHA_DARK.equals(key)) {
-            return value == 150 || value == 255;
-        }
-        if (KEY_UI_CANDIDATE_BG_COLOR_LIGHT.equals(key)) {
-            return value == 0x00FFFFFF || value == 0xFFDEDFE3 || value == 0xFFD4D4D4;
-        }
-        if (KEY_UI_CANDIDATE_BG_COLOR_DARK.equals(key)) {
-            return value == 0x00FFFFFF || value == 0xFF1F1F1F || value == 0xFF000000;
-        }
-        return false;
-    }
-
     private static int dynamicIntDefaultForHook(String key, int fallback) {
         if (KEY_UI_BRAND_COLOR.equals(key) || KEY_UI_LOGO_COLOR.equals(key)) {
             return fallback;
@@ -934,6 +899,12 @@ final class ActionConfig {
             return fallback;
         }
         if (KEY_UI_CANDIDATE_COLOR_DARK.equals(key)) {
+            return fallback;
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT.equals(key)) {
+            return fallback;
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_COLOR_DARK.equals(key)) {
             return fallback;
         }
         if (KEY_UI_LIGHT_BG_COLOR.equals(key)) {
@@ -993,6 +964,18 @@ final class ActionConfig {
             return Math.max(
                     resolveHostColorAlpha(fallback, "ime_color_15_light"),
                     resolveHostColorAlpha(fallback, "ime_color_15_dark"));
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT.equals(key)) {
+            return resolveHostColorForMode(fallback, false, "ime_color_15_light");
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK.equals(key)) {
+            return resolveHostColorForMode(fallback, true, "ime_color_15_dark");
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT.equals(key)) {
+            return resolveHostColorAlpha(fallback, "ime_color_15_light");
+        }
+        if (KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK.equals(key)) {
+            return resolveHostColorAlpha(fallback, "ime_color_15_dark");
         }
         return fallback;
     }
@@ -1785,7 +1768,23 @@ final class ActionConfig {
         }
     }
 
-    static void forceReloadForHook() {
+    public static SharedPreferences effectiveHookPrefs() {
+        SharedPreferences runtime = runtimeBroadcastPrefs;
+        if (runtime != null) {
+            return runtime;
+        }
+        return hookPrefs;
+    }
+
+    public static void forceReloadForHook() {
+        forceReloadForHook(null);
+    }
+
+    public static void forceReloadForHook(Context context) {
         lastVersionCheckMs = 0L;
+        lastSeenVersion = Long.MIN_VALUE;
+        if (context != null) {
+            bindHookContext(context);
+        }
     }
 }
