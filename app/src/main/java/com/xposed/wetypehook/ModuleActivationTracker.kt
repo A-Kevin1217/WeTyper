@@ -22,15 +22,7 @@ object ModuleActivationTracker {
     private const val KEY_LAST_ACTIVE_TIME = "last_active_time"
     private const val KEY_LAST_ACTIVE_PACKAGE = "last_active_package"
     private const val KEY_LAST_ACTIVE_STAGE = "last_active_stage"
-
-    private val trustedSourcePackages = setOf(
-        "android",
-        "com.tencent.wetype",
-        "com.iflytek.inputmethod.miui",
-        "com.sohu.inputmethod.sogou.xiaomi",
-        "com.baidu.input_mi",
-        "com.miui.catcherpatch"
-    )
+    private const val STATUS_PREFS_NAME = "hook_status"
 
     data class ActivationStatus(
         val isActive: Boolean,
@@ -85,12 +77,20 @@ object ModuleActivationTracker {
     fun readStatus(context: Context): ActivationStatus {
         val prefs = preferences(context)
         val lastActivatedAt = prefs.getLong(KEY_LAST_ACTIVATED_AT, 0L)
+        val statusPrefs = statusPreferences(context)
+        val lastHookActiveAt = statusPrefs.getLong(KEY_LAST_ACTIVE_TIME, 0L)
+        val statusIsNewer = lastHookActiveAt > lastActivatedAt
+        val sourcePackage = if (statusIsNewer) {
+            statusPrefs.getString(KEY_LAST_ACTIVE_PACKAGE, null)
+        } else {
+            prefs.getString(KEY_LAST_SOURCE_PACKAGE, null)
+        }
         val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         return ActivationStatus(
-            isActive = lastActivatedAt >= bootEpoch - 5_000L,
-            sourcePackage = prefs.getString(KEY_LAST_SOURCE_PACKAGE, null),
+            isActive = maxOf(lastActivatedAt, lastHookActiveAt) >= bootEpoch - 5_000L,
+            sourcePackage = sourcePackage,
             sourceProcess = prefs.getString(KEY_LAST_SOURCE_PROCESS, null),
-            lastActivatedAt = lastActivatedAt
+            lastActivatedAt = maxOf(lastActivatedAt, lastHookActiveAt)
         )
     }
 
@@ -124,7 +124,7 @@ object ModuleActivationTracker {
         sourcePackage: String,
         sourceProcess: String?
     ) {
-        if (sourcePackage !in trustedSourcePackages) return
+        if (sourcePackage.isBlank()) return
         preferences(context)
             .edit()
             .putLong(KEY_LAST_ACTIVATED_AT, System.currentTimeMillis())
@@ -137,6 +137,11 @@ object ModuleActivationTracker {
     private fun preferences(context: Context): SharedPreferences {
         val appContext = context.applicationContext ?: context
         return appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun statusPreferences(context: Context): SharedPreferences {
+        val appContext = context.applicationContext ?: context
+        return appContext.getSharedPreferences(STATUS_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     private fun resolveProcessName(context: Context): String? = runCatching {

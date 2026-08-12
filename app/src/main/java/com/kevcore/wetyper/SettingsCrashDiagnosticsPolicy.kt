@@ -171,7 +171,7 @@ internal object SettingsCrashDiagnosticsPolicy {
         line(out, "circuitBreaker", "recovered=${state.recoveredByCircuitBreaker} reason=${state.recoveredReason.orEmpty()}")
         line(out, "palette", state.paletteKind)
         line(out, "background", "present=${state.backgroundPresent}")
-        line(out, "card", "glass=${state.cardGlassEnabled} solidOpacity=${state.cardSolidOpacity.coerceIn(32, 255)}")
+        line(out, "card", "glass=${state.cardGlassEnabled} solidOpacity=${state.cardSolidOpacity.coerceIn(0, 255)}")
         line(out, "bottomBar", "effect=${SettingsSurfaceMaterialPolicy.sanitize(state.bottomBarEffect)}")
         line(out, "renderQuality", state.renderQuality.coerceIn(0, 2).toString())
         val perf = state.performance

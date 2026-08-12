@@ -237,18 +237,24 @@ object ModernConfigReloadHooks {
         val appearanceAfter = ModernActionSettings.isAppearanceEnabled()
         val activatedAfter = ModernActionSettings.isModuleActivated()
         if (activatedAfter) {
-            WeTypeResourceHooks.refreshFontTypeface()
-            ModernKeyLabelHooks.onFontConfigReload()
+            if (ModernActionSettings.isLogoFontAppearanceEnabled()) {
+                WeTypeResourceHooks.refreshFontTypeface()
+                ModernKeyLabelHooks.onFontConfigReload()
+            } else {
+                WeTypeResourceHooks.onDisabledAppearanceSectionsReloaded()
+            }
         }
         if (appearanceAfter) {
             WeTypeResourceHooks.onAppearanceRuntimeReloaded()
             reloadHandler.post {
-                if (!ModernActionSettings.isAppearanceEnabled()) return@post
+                if (!ModernActionSettings.isKeyToolbarAppearanceEnabled()) return@post
                 WeTypeResourceHooks.refreshImeActionKeyColors(
                     registeredService?.window?.window?.decorView
                 )
             }
-            ModernExpandedCandidateHooks.onThemeConfigReload()
+            if (ModernActionSettings.isExpandedCandidateAppearanceEnabled()) {
+                ModernExpandedCandidateHooks.onThemeConfigReload()
+            }
         } else {
             com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks.onAppearanceRuntimeDisabled()
             com.xposed.wetypehook.wetype.hook.WeTypeAppearanceHooks.onAppearanceRuntimeDisabled()

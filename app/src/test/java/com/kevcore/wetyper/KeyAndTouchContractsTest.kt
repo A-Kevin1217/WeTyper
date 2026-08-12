@@ -338,7 +338,8 @@ class AppearanceSettingPropagationContractTest {
         assertFalse(colorHook.contains("\"ime_key_send_color\" to KeyAttrRole.ActionFill"))
         assertTrue(hooks.contains("listOf(\"green\", \"brand\", \"theme\", \"send\")"))
         assertFalse(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.SendFill"))
-        assertTrue(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.FunctionFill"))
+        assertFalse(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.FunctionFill"))
+        assertTrue(hooks.contains("\"ime_color_btn_enter_bg\" to KeyAttrRole.ActionFill"))
         assertFalse(hooks.contains("\"send\" in semantic -> KeyAttrRole.ActionFill"))
     }
 
@@ -394,13 +395,24 @@ class KeySurfaceSingleOwnerContractTest {
     fun settingsDoNotOfferASecondKeyFillOrPressedBackgroundOwner() {
         val group = settingsSource.substringAfter("title = \"键帽色彩与边框\"")
             .substringBefore("title = \"候选栏\"")
-        assertTrue(group.contains("ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR"))
-        assertTrue(group.contains("ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR"))
-        assertFalse(group.contains("title = \"普通键背景\""))
-        assertFalse(group.contains("title = \"功能键背景\""))
-        assertFalse(group.contains("title = \"发送键背景\""))
-        assertFalse(group.contains("title = \"按下反馈色\""))
-        assertFalse(group.contains("title = \"按键阴影\""))
+        listOf(
+            "ActionConfig.KEY_UI_LIGHT_KEY_COLOR, \"普通键背景\"",
+            "ActionConfig.KEY_UI_DARK_KEY_COLOR, \"普通键背景\"",
+            "ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, \"功能键背景\"",
+            "ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, \"功能键背景\"",
+            "ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, \"搜索/发送键背景\"",
+            "ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, \"搜索/发送键背景\"",
+            "ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, \"普通键按下色\"",
+            "ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, \"普通键按下色\"",
+            "ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, \"键帽边框\"",
+            "ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, \"键帽边框\"",
+            "ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, \"普通键阴影\"",
+            "ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, \"普通键阴影\""
+        ).forEach { assertTrue("missing key color setting: $it", group.contains(it)) }
+        assertFalse(group.contains("普通键前景"))
+        assertFalse(group.contains("功能键前景"))
+        assertFalse(group.contains("发送/回车前景"))
+        assertFalse(group.contains("按键文字与图标"))
     }
     @Test
     fun keyToolbarGroupExposesKeyOpacityWithoutMergingItIntoToolbarOpacity() {

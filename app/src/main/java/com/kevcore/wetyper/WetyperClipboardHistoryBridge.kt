@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.xposed.wetypehook.ModuleActivationTracker
 import com.xposed.wetypehook.xposed.Log
 import dalvik.system.DexFile
 import java.lang.reflect.Field
@@ -84,16 +85,30 @@ internal object WeTypeClipboardHistoryClient {
             PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE
         )
         val request = Intent(WeTypeClipboardHistoryProtocol.ACTION_REQUEST)
-            .setPackage(WeTypeClipboardHistoryProtocol.HOST_PACKAGE)
             .putExtra(WeTypeClipboardHistoryProtocol.EXTRA_PROTOCOL_VERSION, WeTypeClipboardHistoryProtocol.PROTOCOL_VERSION)
             .putExtra(WeTypeClipboardHistoryProtocol.EXTRA_CAPABILITY, WeTypeClipboardHistoryProtocol.CAPABILITY_HISTORY_EXPORT)
             .putExtra(WeTypeClipboardHistoryProtocol.EXTRA_REQUEST_ID, requestId)
             .putExtra(WeTypeClipboardHistoryProtocol.EXTRA_REPLY, callback)
-        runCatching { appContext.sendBroadcast(request) }
+        runCatching {
+            clipboardHostPackages(appContext).forEach { hostPackage ->
+                appContext.sendBroadcast(Intent(request).setPackage(hostPackage))
+            }
+        }
             .onFailure { finish(WeTypeClipboardHistoryResult.Failure(WeTypeClipboardHistoryProtocol.experimentalStatus("无法向微信输入法发送安全请求"))) }
         handler.postDelayed({
             pending[requestId]?.finish?.invoke(WeTypeClipboardHistoryResult.Failure(WeTypeClipboardHistoryProtocol.experimentalStatus("读取微信输入法剪贴板历史超时")))
         }, WeTypeClipboardHistoryProtocol.TIMEOUT_MS)
+    }
+
+    private fun clipboardHostPackages(context: Context): List<String> {
+        val packages = linkedSetOf<String>()
+        runCatching {
+            ModuleActivationTracker.readStatus(context).sourcePackage
+                ?.takeIf { it.isNotBlank() }
+                ?.let(packages::add)
+        }
+        packages += WeTypeClipboardHistoryProtocol.HOST_PACKAGE
+        return packages.toList()
     }
 
     fun receive(intent: Intent) {

@@ -170,7 +170,7 @@ internal object SettingsCrashDiagnostics {
             paletteKind = if (dynamicPalette) "dynamic spec=$colorSpec" else "static style=$paletteStyle spec=$colorSpec",
             backgroundPresent = p?.getString("settings_page_background_path", "").orEmpty().isNotBlank(),
             cardGlassEnabled = p?.getBoolean("settings_card_glass_enabled", false) ?: false,
-            cardSolidOpacity = p?.getInt("settings_card_solid_opacity", 255)?.coerceIn(32, 255) ?: 255,
+            cardSolidOpacity = p?.getInt("settings_card_solid_opacity", 255)?.coerceIn(0, 255) ?: 255,
             bottomBarEffect = p?.getInt("settings_bottom_bar_effect", SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID) ?: SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID,
             renderQuality = p?.getInt("settings_render_quality", 1)?.coerceIn(0, 2) ?: 1,
             recentEvents = eventRing.snapshot(),

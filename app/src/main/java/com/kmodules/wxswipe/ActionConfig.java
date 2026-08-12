@@ -671,6 +671,14 @@ final class ActionConfig {
     static volatile SharedPreferences runtimeBroadcastPrefs;
     private static volatile Context directHookContext;
     private static volatile Context hookContext;
+    private static final String[] WETYPE_RUNTIME_MARKERS = new String[]{
+            "com.tencent.wetype.plugin.hld.WxHldService",
+            "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+            "com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView",
+            "com.tencent.wetype.plugin.hld.emoji.w",
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.S1ChineseT9Keyboard",
+            "com.tencent.wetype.plugin.hld.keyboard.selfdraw.keyboard.S2ChineseQwertyKeyboard"
+    };
     static long lastSeenVersion = Long.MIN_VALUE;
     static long lastVersionCheckMs;
     private static final Set<String> DEVICE_PROTECTED_MIGRATIONS =
@@ -938,10 +946,10 @@ final class ActionConfig {
             return resolveHostColorForMode(fallback, true, "ime_color_13_dark");
         }
         if (KEY_UI_LIGHT_SEND_KEY_COLOR.equals(key)) {
-            return fallback;
+            return resolveHostColorForMode(resolveBrandColorForHook(fallback), false, "ime_color_14_light", "Brand");
         }
         if (KEY_UI_DARK_SEND_KEY_COLOR.equals(key)) {
-            return fallback;
+            return resolveHostColorForMode(resolveBrandColorForHook(fallback), true, "ime_color_14_dark", "Brand");
         }
         if (KEY_UI_KEY_BG_ALPHA.equals(key)) {
             return Math.max(
@@ -978,6 +986,16 @@ final class ActionConfig {
             return resolveHostColorAlpha(fallback, "ime_color_15_dark");
         }
         return fallback;
+    }
+
+    private static int resolveBrandColorForHook(int fallback) {
+        if (hasDirectHookConfig(KEY_UI_BRAND_COLOR)) {
+            return getDirectIntForHook(KEY_UI_BRAND_COLOR, fallback);
+        }
+        if (hasModuleConfigForHook(KEY_UI_BRAND_COLOR)) {
+            return getModuleIntForHook(KEY_UI_BRAND_COLOR, fallback);
+        }
+        return resolveHostColor(fallback, "Brand");
     }
 
     private static int resolveHostColorAlpha(int fallback, String... colorNames) {
@@ -1614,7 +1632,7 @@ final class ActionConfig {
     }
 
     static void bindHookContext(Context context) {
-        if (context == null || !TARGET_PACKAGE.equals(context.getPackageName())) {
+        if (context == null || !isWeTypeRuntimeContext(context)) {
             return;
         }
         directHookContext = context;
@@ -1622,6 +1640,27 @@ final class ActionConfig {
         hookContext = appContext;
         runtimeBroadcastPrefs = prefs(appContext);
         hookPrefs = runtimeBroadcastPrefs;
+    }
+
+    private static boolean isWeTypeRuntimeContext(Context context) {
+        if (context == null) {
+            return false;
+        }
+        if (TARGET_PACKAGE.equals(context.getPackageName())) {
+            return true;
+        }
+        ClassLoader loader = context.getClassLoader();
+        if (loader == null) {
+            return false;
+        }
+        for (String marker : WETYPE_RUNTIME_MARKERS) {
+            try {
+                Class.forName(marker, false, loader);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     static boolean hasDirectHookConfig() {

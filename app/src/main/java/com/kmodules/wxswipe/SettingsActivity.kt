@@ -11,9 +11,13 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.graphics.Matrix
 import android.graphics.Paint as AndroidPaint
 import android.graphics.PathMeasure
 import android.graphics.Path as AndroidPath
+import android.graphics.SurfaceTexture
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -25,6 +29,8 @@ import android.os.Vibrator
 import android.util.Base64
 import android.util.Log
 import android.view.HapticFeedbackConstants
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import kotlinx.coroutines.android.awaitFrame
 import androidx.activity.ComponentActivity
@@ -32,6 +38,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.xposed.wetypehook.ModuleActivationTracker
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -237,6 +244,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
@@ -302,6 +310,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
@@ -439,7 +448,9 @@ class SettingsActivity : ComponentActivity() {
             .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp())
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(this))
-        sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
+        wetypeReloadTargetPackages().forEach { targetPackage ->
+            sendBroadcast(Intent(intent).setPackage(targetPackage))
+        }
     }
 
     private fun modulePackageStamp(): String {
@@ -1354,9 +1365,14 @@ private const val KEY_SETTINGS_MOTION_SPEED = "settings_motion_speed"
 private const val MODULE_RELOAD_RESULT_TIMEOUT_MS = 15_000L
 private const val KEY_SETTINGS_CARD_SOLID_OPACITY = "settings_card_solid_opacity"
 private const val KEY_SETTINGS_BOTTOM_BAR_EFFECT = "settings_bottom_bar_effect"
+private const val KEY_SETTINGS_THEME_MODE = "settings_theme_mode"
+private const val SETTINGS_THEME_MODE_SYSTEM = 0
+private const val SETTINGS_THEME_MODE_LIGHT = 1
+private const val SETTINGS_THEME_MODE_DARK = 2
 private const val KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED = "settings_interface_effect_migrated_v267"
 private const val KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT = "settings_background_blur_amount"
 private const val KEY_SETTINGS_BACKGROUND_BRIGHTNESS = "settings_background_brightness"
+private const val KEY_SETTINGS_BACKGROUND_SCALE_MODE = "settings_background_scale_mode"
 private const val KEY_SETTINGS_BACKGROUND_CARD_EXPANDED = "settings_background_card_expanded_v265"
 private const val KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED = "settings_interface_effect_strength_expanded_v268"
 private const val KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED = "settings_experimental_features_expanded_v266"
@@ -1436,6 +1452,33 @@ private const val SETTINGS_BOTTOM_BAR_FROSTED_GLASS = SETTINGS_INTERFACE_EFFECT_
 
 private val SETTINGS_RENDER_QUALITY_SUMMARIES = listOf("效率 · 降低模糊与折射", "均衡 · 保持默认视觉", "精致 · 提升玻璃与光效")
 private val SETTINGS_MOTION_SPEED_SUMMARIES = listOf("快速 · 缩短过渡", "均衡 · 默认节奏", "优雅 · 延长动效")
+private const val SETTINGS_BACKGROUND_SCALE_STRETCH = 0
+private const val SETTINGS_BACKGROUND_SCALE_CROP = 1
+private const val SETTINGS_BACKGROUND_SCALE_ORIGINAL = 2
+private const val SETTINGS_BACKGROUND_SCALE_AUTO = 3
+private const val DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE = SETTINGS_BACKGROUND_SCALE_ORIGINAL
+private val SETTINGS_BACKGROUND_SCALE_LABELS = listOf("拉伸", "裁剪", "原始", "自动")
+private val SETTINGS_BACKGROUND_SCALE_SUMMARIES = listOf(
+    "铺满容器，可能改变比例",
+    "铺满容器，保持比例并裁掉边缘",
+    "按资源原始尺寸居中显示",
+    "等比例完整显示"
+)
+
+private fun sanitizeSettingsBackgroundScaleMode(mode: Int): Int = when (mode) {
+    SETTINGS_BACKGROUND_SCALE_STRETCH,
+    SETTINGS_BACKGROUND_SCALE_CROP,
+    SETTINGS_BACKGROUND_SCALE_ORIGINAL,
+    SETTINGS_BACKGROUND_SCALE_AUTO -> mode
+    else -> DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE
+}
+
+private fun settingsWallpaperContentScale(mode: Int): ContentScale = when (sanitizeSettingsBackgroundScaleMode(mode)) {
+    SETTINGS_BACKGROUND_SCALE_STRETCH -> ContentScale.FillBounds
+    SETTINGS_BACKGROUND_SCALE_CROP -> ContentScale.Crop
+    SETTINGS_BACKGROUND_SCALE_ORIGINAL -> ContentScale.None
+    else -> ContentScale.Fit
+}
 
 private fun settingsRenderQualityScale(quality: Int): Float = when (quality.coerceIn(0, 2)) {
     0 -> 0.55f
@@ -1557,11 +1600,13 @@ internal fun WeTyperSettingsApp(
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "settings_color_spec" || key == "settings_palette_style" ||
                 key == "settings_ui_engine" || key == "settings_page_background_path" ||
+                key == "settings_page_background_name" ||
                 key == "settings_background_blur_preset" || key == "settings_card_glass_enabled" ||
                 key == KEY_SETTINGS_CARD_SOLID_OPACITY || key == KEY_SETTINGS_CARD_BLUR_AMOUNT ||
                 key == KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT || key == KEY_SETTINGS_BACKGROUND_BRIGHTNESS ||
+                key == KEY_SETTINGS_BACKGROUND_SCALE_MODE ||
                 key == KEY_SETTINGS_RENDER_QUALITY || key == KEY_SETTINGS_MOTION_SPEED ||
-                key == KEY_SETTINGS_BOTTOM_BAR_EFFECT
+                key == KEY_SETTINGS_BOTTOM_BAR_EFFECT || key == KEY_SETTINGS_THEME_MODE
             ) {
                 themeRevision++
             }
@@ -1570,15 +1615,26 @@ internal fun WeTyperSettingsApp(
         onDispose { settingsPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val backgroundPath = settingsPrefs.getString("settings_page_background_path", "").orEmpty()
-    val backgroundBitmap = remember(backgroundPath) {
-        backgroundPath.takeIf { it.isNotBlank() }?.let { path ->
-            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+    val backgroundIsVideo = remember(backgroundPath) { isVideoResourcePath(backgroundPath) }
+    val backgroundBitmap = remember(backgroundPath, backgroundIsVideo) {
+        if (backgroundIsVideo) {
+            null
+        } else {
+            backgroundPath.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
         }
     }
     val wallpaperSeed = remember(backgroundPath) {
         backgroundPath.takeIf(String::isNotBlank)?.let(::extractSettingsWallpaperSeed)
     }
-    val effectiveDark = wallpaperSeed?.let { it.luminance() < 0.46f } ?: systemDark
+    val settingsThemeMode = settingsPrefs.getInt(KEY_SETTINGS_THEME_MODE, SETTINGS_THEME_MODE_SYSTEM)
+        .coerceIn(SETTINGS_THEME_MODE_SYSTEM, SETTINGS_THEME_MODE_DARK)
+    val effectiveDark = when (settingsThemeMode) {
+        SETTINGS_THEME_MODE_LIGHT -> false
+        SETTINGS_THEME_MODE_DARK -> true
+        else -> wallpaperSeed?.let { it.luminance() < 0.46f } ?: systemDark
+    }
     val colorScheme = remember(context, effectiveDark, wallpaperSeed, themeRevision) {
         wallpaperSeed?.let { wallpaperSettingsColorScheme(it, effectiveDark) }
             ?: settingsColorScheme(context, effectiveDark, settingsPrefs)
@@ -1599,6 +1655,9 @@ internal fun WeTyperSettingsApp(
         )
     )
     val backgroundBrightness = settingsPrefs.getInt(KEY_SETTINGS_BACKGROUND_BRIGHTNESS, 50).coerceIn(0, 100)
+    val backgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
+        settingsPrefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
+    )
     var settingsBottomBarEffect by remember(settingsPrefs) {
         mutableIntStateOf(migrateAndPersistSettingsMaterialSettings(prefs))
     }
@@ -1630,7 +1689,7 @@ internal fun WeTyperSettingsApp(
     // The legacy boolean remains persisted only for migration/recovery. The visible selector is
     // canonical; card and bottom-bar renderers consume the same value through separate policies.
     val cardGlassEnabled = settingsBottomBarEffect != SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID
-    val cardSolidOpacity = settingsPrefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(32, 255)
+    val cardSolidOpacity = settingsPrefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(0, 255)
     val uiEngine = settingsPrefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
     val renderQuality = settingsPrefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2)
     val motionSpeed = settingsPrefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2)
@@ -1638,15 +1697,15 @@ internal fun WeTyperSettingsApp(
         HazeStyle(
             backgroundColor = colorScheme.background,
             tint = HazeTint(
-                colorScheme.surface.copy(
-                    alpha = (0.08f + 0.18f * (backgroundBlurAmount / 100f)).coerceIn(0.08f, 0.26f)
+                colorScheme.surfaceVariant.copy(
+                    alpha = (0.035f + 0.105f * (backgroundBlurAmount / 100f)).coerceIn(0.035f, 0.14f)
                 )
             ),
             blurRadius = SettingsBlurPreferencePolicy.materialBlurDp(20, backgroundBlurAmount, renderQuality).dp,
             noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality) * if (backgroundBlurAmount <= 0) 0f else 1f)
                 .coerceIn(0.0f, 0.08f),
             fallbackTint = HazeTint(
-                colorScheme.surface.copy(alpha = 0.74f)
+                colorScheme.surfaceVariant.copy(alpha = 0.42f)
             )
         )
     }
@@ -1670,7 +1729,7 @@ internal fun WeTyperSettingsApp(
             LocalSettingsBackdrop provides pristineSettingsBackdrop,
             LocalSettingsHazeState provides hazeState,
             LocalSettingsUiEngine provides uiEngine,
-            LocalSettingsBackgroundEnabled provides (backgroundBitmap != null),
+            LocalSettingsBackgroundEnabled provides (backgroundBitmap != null || backgroundIsVideo),
             LocalSettingsCardBlurPercent provides cardBlurPercent,
             LocalSettingsInterfaceEffect provides settingsBottomBarEffect,
             LocalSettingsInterfaceEffectSetter provides { effect ->
@@ -1717,21 +1776,30 @@ internal fun WeTyperSettingsApp(
                             }
                     )
                 }
-                if (backgroundBitmap != null) {
+                if (backgroundBitmap != null || backgroundIsVideo) {
                     // This private Haze source contains only the pristine wallpaper. It is placed
                     // before every card/dialog/bar and never receives composed UI, preventing the
                     // page blur slider from feeding material consumers back into their own source.
                     Box(Modifier.fillMaxSize()) {
-                        Image(
-                            bitmap = backgroundBitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .hazeSource(state = hazeState, zIndex = 0f)
-                        )
-                        if (SettingsBackgroundSamplingPolicy.shouldRenderPageBlur(backgroundBlurAmount, true)) {
-                            key(backgroundPath, backgroundBlurAmount, renderQuality) {
+                        val wallpaperHazeModifier = Modifier
+                            .fillMaxSize()
+                            .hazeSource(state = hazeState, zIndex = 0f)
+                        if (backgroundBitmap != null) {
+                            Image(
+                                bitmap = backgroundBitmap,
+                                contentDescription = null,
+                                contentScale = settingsWallpaperContentScale(backgroundScaleMode),
+                                modifier = wallpaperHazeModifier
+                            )
+                        } else {
+                            SettingsVideoBackground(
+                                path = backgroundPath,
+                                scaleMode = backgroundScaleMode,
+                                modifier = wallpaperHazeModifier
+                            )
+                        }
+                        if (backgroundBitmap != null && SettingsBackgroundSamplingPolicy.shouldRenderPageBlur(backgroundBlurAmount, true)) {
+                            key(backgroundPath, backgroundBlurAmount, renderQuality, backgroundScaleMode) {
                                 Box(
                                     Modifier
                                         .fillMaxSize()
@@ -1767,6 +1835,7 @@ internal fun WeTyperSettingsApp(
 }
 
 private fun extractSettingsWallpaperSeed(path: String): Color? = runCatching {
+    if (isVideoResourcePath(path)) return@runCatching null
     val options = BitmapFactory.Options().apply { inSampleSize = 8 }
     val bitmap = BitmapFactory.decodeFile(path, options) ?: return@runCatching null
     try {
@@ -1803,6 +1872,257 @@ private fun extractSettingsWallpaperSeed(path: String): Color? = runCatching {
         bitmap.recycle()
     }
 }.getOrNull()
+
+@Composable
+private fun SettingsVideoBackground(
+    path: String,
+    scaleMode: Int,
+    modifier: Modifier = Modifier
+) {
+    var preview by remember(path) {
+        mutableStateOf(settingsVideoPreviewCache[path])
+    }
+    val fallbackColor = MaterialTheme.colorScheme.surfaceVariant
+    LaunchedEffect(path) {
+        if (preview == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                loadSettingsVideoPreview(path)
+            }
+            if (loaded != null) {
+                settingsVideoPreviewCache[path] = loaded
+                preview = loaded
+            }
+        }
+    }
+    Box(modifier = modifier.background(fallbackColor)) {
+        preview?.let { image ->
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                contentScale = settingsWallpaperContentScale(scaleMode),
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                SettingsWallpaperVideoView(context)
+            },
+            update = { view ->
+                view.play(path, scaleMode)
+            }
+        )
+    }
+}
+
+private val settingsVideoPreviewCache = Collections.synchronizedMap(
+    object : LinkedHashMap<String, ImageBitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
+            size > 3
+    }
+)
+
+private fun loadSettingsVideoPreview(path: String): ImageBitmap? = runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(path)
+        val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+        val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+        val maxSide = 1280
+        val frame = if (width != null && height != null) {
+            val scale = minOf(1f, maxSide.toFloat() / maxOf(width, height))
+            retriever.getScaledFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                (width * scale).roundToInt().coerceAtLeast(1),
+                (height * scale).roundToInt().coerceAtLeast(1)
+            )
+        } else {
+            null
+        }
+        (frame ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC))
+            ?.asImageBitmap()
+    } finally {
+        runCatching { retriever.release() }
+    }
+}.getOrNull()
+
+private data class SettingsVideoSize(
+    val width: Int,
+    val height: Int
+)
+
+private fun settingsVideoScaleMatrix(
+    viewWidth: Int,
+    viewHeight: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    scaleMode: Int
+): Matrix {
+    val matrix = Matrix()
+    if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0) return matrix
+    if (sanitizeSettingsBackgroundScaleMode(scaleMode) == SETTINGS_BACKGROUND_SCALE_STRETCH) return matrix
+    val viewRatio = viewWidth.toFloat() / viewHeight.toFloat()
+    val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
+    val (scaleX, scaleY) = when (sanitizeSettingsBackgroundScaleMode(scaleMode)) {
+        SETTINGS_BACKGROUND_SCALE_CROP -> if (videoRatio > viewRatio) {
+            videoRatio / viewRatio to 1f
+        } else {
+            1f to viewRatio / videoRatio
+        }
+        SETTINGS_BACKGROUND_SCALE_ORIGINAL ->
+            videoWidth.toFloat() / viewWidth.toFloat() to videoHeight.toFloat() / viewHeight.toFloat()
+        else -> if (videoRatio > viewRatio) {
+            1f to viewRatio / videoRatio
+        } else {
+            videoRatio / viewRatio to 1f
+        }
+    }
+    matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+    return matrix
+}
+
+private class SettingsWallpaperVideoView(context: Context) : TextureView(context),
+    TextureView.SurfaceTextureListener {
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaSurface: Surface? = null
+    private var pendingPath: String? = null
+    private var preparedPath: String? = null
+    private var videoSize: SettingsVideoSize? = null
+    private var scaleMode: Int = DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE
+    private var generation = 0
+    private var videoReady = false
+
+    init {
+        surfaceTextureListener = this
+        isOpaque = false
+        alpha = 0f
+    }
+
+    fun play(path: String, requestedScaleMode: Int) {
+        val nextScaleMode = sanitizeSettingsBackgroundScaleMode(requestedScaleMode)
+        val scaleChanged = nextScaleMode != scaleMode
+        scaleMode = nextScaleMode
+        if (pendingPath == path && preparedPath == path) {
+            if (scaleChanged) updateScaleTransform()
+            mediaPlayer?.takeUnless { it.isPlaying }?.let { runCatching { it.start() } }
+            return
+        }
+        pendingPath = path
+        preparedPath = null
+        videoSize = null
+        videoReady = false
+        animate().cancel()
+        alpha = 0f
+        if (isAvailable) preparePlayer(path)
+    }
+
+    private fun preparePlayer(path: String) {
+        val texture = surfaceTexture ?: return
+        releasePlayer()
+        generation += 1
+        val currentGeneration = generation
+        val surface = mediaSurface ?: Surface(texture).also { mediaSurface = it }
+        runCatching {
+            MediaPlayer().also { player ->
+                mediaPlayer = player
+                player.setSurface(surface)
+                player.setDataSource(path)
+                player.isLooping = true
+                player.setVolume(0f, 0f)
+                player.setOnInfoListener { mp, what, _ ->
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                        revealWhenCurrent(mp, path, currentGeneration)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                player.setOnPreparedListener { mp ->
+                    if (pendingPath != path || currentGeneration != generation) return@setOnPreparedListener
+                    preparedPath = path
+                    videoSize = SettingsVideoSize(mp.videoWidth, mp.videoHeight)
+                    updateScaleTransform()
+                    runCatching { mp.start() }
+                    postDelayed({ revealWhenCurrent(mp, path, currentGeneration) }, 220L)
+                }
+                player.setOnErrorListener { mp, _, _ ->
+                    if (mp === mediaPlayer) {
+                        preparedPath = null
+                        videoReady = false
+                        alpha = 0f
+                    }
+                    true
+                }
+                player.prepareAsync()
+            }
+        }.onFailure {
+            preparedPath = null
+            videoReady = false
+            alpha = 0f
+        }
+    }
+
+    private fun revealWhenCurrent(player: MediaPlayer, path: String, playerGeneration: Int) {
+        if (videoReady ||
+            player !== mediaPlayer ||
+            pendingPath != path ||
+            playerGeneration != generation
+        ) return
+        videoReady = true
+        animate().alpha(1f).setDuration(140L).start()
+    }
+
+    private fun releasePlayer() {
+        mediaPlayer?.let { player ->
+            runCatching { player.setOnPreparedListener(null) }
+            runCatching { player.setOnInfoListener(null) }
+            runCatching { player.setOnErrorListener(null) }
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        mediaPlayer = null
+    }
+
+    private fun updateScaleTransform() {
+        val size = videoSize ?: return
+        setTransform(settingsVideoScaleMatrix(width, height, size.width, size.height, scaleMode))
+    }
+
+    private fun releaseAll() {
+        releasePlayer()
+        mediaSurface?.release()
+        mediaSurface = null
+        preparedPath = null
+        videoSize = null
+        videoReady = false
+        alpha = 0f
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        pendingPath?.let(::preparePlayer)
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        updateScaleTransform()
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        releaseAll()
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+    override fun onDetachedFromWindow() {
+        releaseAll()
+        super.onDetachedFromWindow()
+    }
+}
 
 private fun wallpaperSettingsColorScheme(seed: Color, dark: Boolean): ColorScheme {
     val base = if (dark) blueFallbackPalette(true) else blueFallbackPalette(false)
@@ -2434,6 +2754,12 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var settingsUiEngine by remember {
         mutableIntStateOf(prefs.getInt("settings_ui_engine", 0).coerceIn(0, 1))
     }
+    var settingsThemeMode by remember {
+        mutableIntStateOf(
+            prefs.getInt(KEY_SETTINGS_THEME_MODE, SETTINGS_THEME_MODE_SYSTEM)
+                .coerceIn(SETTINGS_THEME_MODE_SYSTEM, SETTINGS_THEME_MODE_DARK)
+        )
+    }
     var settingsRenderQuality by remember {
         mutableIntStateOf(prefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2))
     }
@@ -2449,11 +2775,18 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var settingsBackgroundName by remember {
         mutableStateOf(prefs.getString("settings_page_background_name", "").orEmpty())
     }
+    var settingsBackgroundScaleMode by remember {
+        mutableIntStateOf(
+            sanitizeSettingsBackgroundScaleMode(
+                prefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
+            )
+        )
+    }
     var settingsCardBlurPercent by remember {
         mutableIntStateOf(readAndMigrateSettingsCardBlurPercent(prefs))
     }
     var settingsCardSolidOpacity by remember {
-        mutableIntStateOf(prefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(32, 255))
+        mutableIntStateOf(prefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(0, 255))
     }
     var settingsBackgroundBlurAmount by remember {
         mutableIntStateOf(
@@ -2734,7 +3067,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp(context))
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(context))
-        context.sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))
+        context.wetypeReloadTargetPackages().forEach { targetPackage ->
+            context.sendBroadcast(Intent(intent).setPackage(targetPackage))
+        }
         return requestId
     }
 
@@ -3316,10 +3651,15 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         settingsColorSpec = prefs.getInt("settings_color_spec", 1).coerceIn(0, 1)
         settingsPaletteStyle = prefs.getInt("settings_palette_style", 0).coerceIn(0, 8)
         settingsUiEngine = prefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
+        settingsThemeMode = prefs.getInt(KEY_SETTINGS_THEME_MODE, SETTINGS_THEME_MODE_SYSTEM)
+            .coerceIn(SETTINGS_THEME_MODE_SYSTEM, SETTINGS_THEME_MODE_DARK)
         settingsRenderQuality = prefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2)
         settingsMotionSpeed = prefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2)
         settingsBackgroundPath = prefs.getString("settings_page_background_path", "").orEmpty()
         settingsBackgroundName = prefs.getString("settings_page_background_name", "").orEmpty()
+        settingsBackgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
+            prefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
+        )
         settingsCardBlurPercent = readAndMigrateSettingsCardBlurPercent(prefs)
         settingsBottomBarEffect = migrateAndPersistSettingsMaterialSettings(prefs)
         settingsBackgroundBlurAmount = SettingsBackgroundSamplingPolicy.sanitizeBlurPercent(
@@ -3503,12 +3843,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         if (uri == null) return@rememberLauncherForActivityResult
         if (!requireActivated()) return@rememberLauncherForActivityResult
         val target = pendingWallpaperTarget
-        val copied = copyWallpaperToInternalStorage(context, uri, target)
-        if (copied == null) {
-            publishTopbarStatus("壁纸导入失败")
-            return@rememberLauncherForActivityResult
+        scope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                copyWallpaperToInternalStorage(context, uri, target)
+            }
+            if (copied == null) {
+                publishTopbarStatus("壁纸导入失败，请选择 png/jpg/webp/gif")
+                return@launch
+            }
+            applyWallpaperImport(target, copied)
         }
-        applyWallpaperImport(target, copied)
     }
 
     val logoPickerLauncher = rememberLauncherForActivityResult(
@@ -3681,7 +4025,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     value = wallpaperUrlInput,
                     onValueChange = { wallpaperUrlInput = it },
                     singleLine = true,
-                    placeholder = { M3Text("https://example.com/wallpaper.jpg", colors.onSurfaceVariant, 14) }
+                    placeholder = { M3Text("https://example.com/wallpaper.gif", colors.onSurfaceVariant, 14) }
                 )
             },
             confirmButton = {
@@ -4414,7 +4758,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     onImportLocal = {
                                         if (requireActivated()) {
                                             pendingWallpaperTarget = target
-                                            wallpaperPickerLauncher.launch(arrayOf("image/*"))
+                                            wallpaperPickerLauncher.launch(arrayOf("image/*", "image/gif"))
                                         }
                                     },
                                     onImportUrl = {
@@ -4540,7 +4884,25 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                                 }
                                 M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, "普通键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, "功能键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, "搜索/发送键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, "普通键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, "功能键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, "搜索/发送键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, "普通键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, "功能键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, "搜索/发送键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             } else {
                                 if (backgroundColorCount == 1) {
                                     BackgroundColorPrefRow(
@@ -4570,7 +4932,25 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                                 }
                                 M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_COLOR, "普通键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, "功能键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, "搜索/发送键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, "普通键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, "功能键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, "搜索/发送键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, "普通键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, "功能键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
+                                M3Divider(colors)
+                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, "搜索/发送键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             }
                         }
                             ExpandableSettingsGroup(
@@ -5098,12 +5478,21 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     ColorSystemPreferenceCard(
                         modifier = Modifier.searchCardAnchor("settings-ui").searchHighlight("settings-ui"),
                         uiEngine = settingsUiEngine,
+                        themeMode = settingsThemeMode,
                         colorSpec = settingsColorSpec,
                         paletteStyle = settingsPaletteStyle,
                         colors = colors,
                         onUiEngineSelect = { index ->
                             settingsUiEngine = index.coerceIn(0, 1)
                             prefs.edit().putInt("settings_ui_engine", settingsUiEngine).apply()
+                        },
+                        onThemeModeSelect = { index ->
+                            settingsThemeMode = when (index.coerceIn(0, 2)) {
+                                0 -> SETTINGS_THEME_MODE_LIGHT
+                                1 -> SETTINGS_THEME_MODE_DARK
+                                else -> SETTINGS_THEME_MODE_SYSTEM
+                            }
+                            prefs.edit().putInt(KEY_SETTINGS_THEME_MODE, settingsThemeMode).apply()
                         },
                         onColorSpecSelect = { index ->
                             settingsColorSpec = if (index == 1 && settingsPaletteStyle in 4..8) 0 else index.coerceIn(0, 1)
@@ -5138,13 +5527,14 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         expanded = settingsBackgroundCardExpanded,
                         blurAmount = settingsBackgroundBlurAmount,
                         brightness = settingsBackgroundBrightness,
+                        scaleMode = settingsBackgroundScaleMode,
                         colors = colors,
                         onExpandedChange = { expanded ->
                             settingsBackgroundCardExpanded = expanded
                             prefs.edit().putBoolean(KEY_SETTINGS_BACKGROUND_CARD_EXPANDED, expanded).apply()
                         },
                         onChoose = {
-                            if (requireActivated()) settingsBackgroundPickerLauncher.launch(arrayOf("image/*"))
+                            if (requireActivated()) settingsBackgroundPickerLauncher.launch(arrayOf("image/*", "video/*"))
                         },
                         onClear = {
                             if (requireActivated() && settingsBackgroundPath.isNotBlank()) {
@@ -5164,6 +5554,13 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         onBrightnessChange = { settingsBackgroundBrightness = it },
                         onBrightnessDragEnd = {
                             prefs.edit().putInt(KEY_SETTINGS_BACKGROUND_BRIGHTNESS, settingsBackgroundBrightness).apply()
+                        },
+                        onScaleModeSelect = { index ->
+                            val next = sanitizeSettingsBackgroundScaleMode(index)
+                            if (next != settingsBackgroundScaleMode) {
+                                settingsBackgroundScaleMode = next
+                                prefs.edit().putInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, next).apply()
+                            }
                         }
                     )
                     M3Divider(colors)
@@ -5219,7 +5616,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         onCardBlurDragEnd = {
                             prefs.edit().putInt(KEY_SETTINGS_CARD_BLUR_AMOUNT, settingsCardBlurPercent).apply()
                         },
-                        onSolidOpacityChange = { settingsCardSolidOpacity = it.coerceIn(32, 255) },
+                        onSolidOpacityChange = { settingsCardSolidOpacity = it.coerceIn(0, 255) },
                         onSolidOpacityDragEnd = {
                             prefs.edit().putInt(KEY_SETTINGS_CARD_SOLID_OPACITY, settingsCardSolidOpacity).apply()
                         },
@@ -5498,6 +5895,10 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
 
 
 @Composable
+private fun settingsCardOpacityFactor(): Float =
+    LocalSettingsCardSolidOpacity.current.coerceIn(0, 255) / 255f
+
+@Composable
 private fun Modifier.settingsSceneMaterial(
     scene: SettingsSurfaceMaterialPolicy.Scene,
     containerColor: Color,
@@ -5555,13 +5956,26 @@ private fun Modifier.settingsSceneMaterial(
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceTintColor = MaterialTheme.colorScheme.surfaceTint
     val sharedBackdrop = LocalSettingsBackdrop.current
+    val opacityFactor = when (scene) {
+        SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
+        SettingsSurfaceMaterialPolicy.Scene.ExpandableCard,
+        SettingsSurfaceMaterialPolicy.Scene.SearchResult,
+        SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
+        SettingsSurfaceMaterialPolicy.Scene.TopbarCapsule,
+        SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface -> settingsCardOpacityFactor()
+        SettingsSurfaceMaterialPolicy.Scene.PageBackground,
+        SettingsSurfaceMaterialPolicy.Scene.FloatingBottomBar,
+        SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
+        SettingsSurfaceMaterialPolicy.Scene.OperationFeedback -> 1f
+    }
+    val effectiveFallbackAlpha = modifierFallbackAlpha * opacityFactor
     val fallback = when (renderer) {
-        SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> containerColor.copy(alpha = modifierFallbackAlpha)
+        SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> containerColor.copy(alpha = effectiveFallbackAlpha)
         SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow -> if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) {
-            containerColor.copy(alpha = glowModel.secondaryTintAlpha * modifierFallbackAlpha)
+            containerColor.copy(alpha = glowModel.secondaryTintAlpha * effectiveFallbackAlpha)
         } else Color.Transparent
         SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
-        SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass -> containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * modifierFallbackAlpha)
+        SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass -> containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha)
     }
     val materialBase = clip(shape)
         .then(
@@ -5577,7 +5991,8 @@ private fun Modifier.settingsSceneMaterial(
                         highlight = { Highlight.Default.copy(alpha = tokens.highlightAlpha.coerceAtLeast(0.20f)) },
                         innerShadow = { InnerShadow(radius = 4.dp, alpha = if (isLight) 0.14f else 0.20f) },
                         onDrawSurface = {
-                            drawRect(containerColor.copy(alpha = if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.16f else 0.10f))
+                            val neutralSurface = if (isLight) Color.White else Color.Black
+                            drawRect(neutralSurface.copy(alpha = (if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.10f else 0.075f) * opacityFactor))
                         }
                     )
                 }
@@ -5589,9 +6004,10 @@ private fun Modifier.settingsSceneMaterial(
                         highlight = { Highlight.Default.copy(alpha = tokens.highlightAlpha.coerceAtLeast(0.14f)) },
                         innerShadow = { InnerShadow(radius = 3.dp, alpha = if (isLight) 0.10f else 0.16f) },
                         onDrawSurface = {
+                            val neutralSurface = if (isLight) Color.White else Color.Black
                             drawRect(
-                                containerColor.copy(
-                                    alpha = if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.30f else 0.22f
+                                neutralSurface.copy(
+                                    alpha = (if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.12f else 0.095f) * opacityFactor
                                 )
                             )
                         }
@@ -7271,6 +7687,7 @@ private fun TopbarActionCluster(
     val glassChrome = LocalSettingsBackgroundEnabled.current &&
         LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
     val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    val opacityFactor = settingsCardOpacityFactor()
     Row(
         modifier = modifier
             .heightIn(min = 44.dp)
@@ -7288,10 +7705,10 @@ private fun TopbarActionCluster(
                         state = LocalSettingsHazeState.current,
                         style = HazeStyle(
                             backgroundColor = colors.surface,
-                            tint = HazeTint(colors.surface.copy(alpha = if (miuix) 0.28f else 0.42f)),
+                            tint = HazeTint(colors.surface.copy(alpha = (if (miuix) 0.28f else 0.42f) * opacityFactor)),
                             blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(if (miuix) 18 else 24, renderQuality).dp,
                             noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
-                            fallbackTint = HazeTint(colors.surface.copy(alpha = if (miuix) 0.88f else 0.94f))
+                            fallbackTint = HazeTint(colors.surface.copy(alpha = (if (miuix) 0.88f else 0.94f) * opacityFactor))
                         )
                     )
                 } else {
@@ -7564,6 +7981,7 @@ private fun ModuleMenuAnchor(
     val buttonShape = SettingsSceneShapeTokens.Capsule
     val renderQuality = LocalSettingsRenderQuality.current
     val useStandaloneGlass = !embedded && LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
+    val opacityFactor = settingsCardOpacityFactor()
     Box(
         modifier = Modifier
             .size(44.dp)
@@ -7576,10 +7994,10 @@ private fun ModuleMenuAnchor(
                             state = LocalSettingsHazeState.current,
                             style = HazeStyle(
                                 backgroundColor = colors.surface,
-                                tint = HazeTint(colors.surface.copy(alpha = 0.34f)),
+                                tint = HazeTint(colors.surface.copy(alpha = 0.34f * opacityFactor)),
                                 blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(22, renderQuality).dp,
                                 noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
-                                fallbackTint = HazeTint(colors.surface.copy(alpha = 0.86f))
+                                fallbackTint = HazeTint(colors.surface.copy(alpha = 0.86f * opacityFactor))
                             )
                         )
                         .border(1.dp, Color.White.copy(alpha = 0.13f), buttonShape)
@@ -9873,6 +10291,18 @@ private fun Modifier.searchTargetHighlight(
     }.clip(shape)
 })
 
+private fun Modifier.settingsNoRippleClickable(
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = composed {
+    clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        role = role,
+        onClick = onClick
+    )
+}
+
 @Composable
 private fun SearchResultRow(
     entry: SettingsSearchIndexPolicy.Entry,
@@ -9922,9 +10352,10 @@ private fun SearchResultRow(
 
 @Composable
 private fun SearchPageChip(label: String, colors: M3Palette) {
+    val opacityFactor = settingsCardOpacityFactor()
     Surface(
         shape = SettingsSceneShapeTokens.Capsule,
-        color = colors.surfaceVariant.copy(alpha = 0.75f),
+        color = colors.surfaceVariant.copy(alpha = (0.75f * opacityFactor).coerceAtLeast(0.12f)),
         border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.08f))
     ) {
         M3Text(label, colors.onSurfaceVariant, 11, FontWeight.Medium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -9971,28 +10402,29 @@ private fun SoundFeedbackSettingsSection(
         title = "按键音效",
         modifier = modifier,
         colors = colors,
-        index = 1,
-        trailing = {
-            CompactTitleBarSwitchControls(
-                checked = soundEnabled,
-                colors = colors,
-                contentDescription = "按键音效总开关",
-                onCheckedChange = { enabled ->
-                    if (enabled != soundEnabled) {
-                        soundEnabled = enabled
-                        prefs.edit().putBoolean(ActionConfig.KEY_SOUND_ENABLED, enabled).apply()
-                        onReloadChanged()
-                    }
-                }
-            )
-        }
+        index = 1
     ) {
         ExpandableSettingsGroup(
             title = "槽位配置",
             summary = "选择音频、导入文件并调节音量",
             expanded = expanded,
             colors = colors,
-            onToggle = { onExpandedChange(!expanded) }
+            contentEnabled = soundEnabled,
+            onToggle = { onExpandedChange(!expanded) },
+            trailingContent = {
+                CompactTitleBarSwitchControls(
+                    checked = soundEnabled,
+                    colors = colors,
+                    contentDescription = "按键音效总开关",
+                    onCheckedChange = { enabled ->
+                        if (enabled != soundEnabled) {
+                            soundEnabled = enabled
+                            prefs.edit().putBoolean(ActionConfig.KEY_SOUND_ENABLED, enabled).apply()
+                            onReloadChanged()
+                        }
+                    }
+                )
+            }
         ) {
             SegmentedPreferenceRow(
                 title = "音效槽位",
@@ -10126,30 +10558,30 @@ private fun SlotHapticSettingsSection(
         title = "按键震动",
         modifier = modifier,
         colors = colors,
-        index = 2,
-        trailing = {
-            CompactTitleBarSwitchControls(
-                checked = hapticEnabled,
-                colors = colors,
-                contentDescription = "按键震动总开关",
-                onCheckedChange = { enabled ->
-                    if (enabled != hapticEnabled) {
-                        // prefs.edit().putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, enabled).commit()
-                        prefs.edit().putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, enabled).apply()
-                        hapticEnabled = enabled
-                        onMasterEnabledChange(enabled)
-                        onChanged()
-                    }
-                }
-            )
-        }
+        index = 2
     ) {
         ExpandableSettingsGroup(
             title = "槽位与阶段",
             summary = "选择波形、系统触感或固定震动",
             expanded = expanded,
             colors = colors,
-            onToggle = { onExpandedChange(!expanded) }
+            contentEnabled = hapticEnabled,
+            onToggle = { onExpandedChange(!expanded) },
+            trailingContent = {
+                CompactTitleBarSwitchControls(
+                    checked = hapticEnabled,
+                    colors = colors,
+                    contentDescription = "按键震动总开关",
+                    onCheckedChange = { enabled ->
+                        if (enabled != hapticEnabled) {
+                            prefs.edit().putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, enabled).apply()
+                            hapticEnabled = enabled
+                            onMasterEnabledChange(enabled)
+                            onChanged()
+                        }
+                    }
+                )
+            }
         ) {
             SegmentedPreferenceRow(
                 title = "震动槽位",
@@ -10562,7 +10994,7 @@ private fun ExpandableSettingsGroup(
                 headlineContent = {
                     Column(
                         modifier = Modifier
-                            .clickable(role = Role.Button, onClick = onToggle)
+                            .settingsNoRippleClickable(role = Role.Button, onClick = onToggle)
                             .padding(vertical = 2.dp)
                     ) {
                         M3Text(
@@ -10630,11 +11062,7 @@ private fun ExpandableSettingsGroup(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {}
-                                )
+                                .settingsNoRippleClickable(onClick = {})
                         )
                     }
                 }
@@ -10663,7 +11091,7 @@ private fun LockedSettingsGroup(
                     .padding(horizontal = 12.dp)
                     .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
                     .background(colors.background.copy(alpha = 0.82f))
-                    .clickable(onClick = onLockedClick),
+                    .settingsNoRippleClickable(onClick = onLockedClick),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
@@ -10758,7 +11186,7 @@ private fun ToolboxItemSurface(
     val hazeState = LocalSettingsHazeState.current
     val glassPrimary = materialTokens.allowBlur
     val hazeActive = glassPrimary && backgroundEnabled && hazeState != null
-    val solidOpacity = LocalSettingsCardSolidOpacity.current.coerceIn(32, 255) / 255f
+    val solidOpacity = settingsCardOpacityFactor()
     val hazeStyle = rememberSettingsCardHazeStyle(colors, token)
     val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)
     val scene = if (effectiveSoft) {
@@ -10787,7 +11215,7 @@ private fun ToolboxItemSurface(
                 } else if (hazeActive) Modifier.hazeEffect(state = hazeState, style = hazeStyle)
                 else Modifier
             )
-            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
+            .then(if (onClick == null) Modifier else Modifier.settingsNoRippleClickable(onClick = onClick)),
         shape = cardShape,
         color = when {
             sharedBackdropMaterial -> Color.Transparent
@@ -11151,6 +11579,7 @@ private fun SettingsBackgroundImageCard(
     expanded: Boolean,
     blurAmount: Int,
     brightness: Int,
+    scaleMode: Int,
     colors: M3Palette,
     onExpandedChange: (Boolean) -> Unit,
     onChoose: () -> Unit,
@@ -11158,7 +11587,8 @@ private fun SettingsBackgroundImageCard(
     onBlurChange: (Int) -> Unit,
     onBlurDragEnd: () -> Unit,
     onBrightnessChange: (Int) -> Unit,
-    onBrightnessDragEnd: () -> Unit
+    onBrightnessDragEnd: () -> Unit,
+    onScaleModeSelect: (Int) -> Unit
 ) {
     val motionSpeed = LocalSettingsMotionSpeed.current
     val iconRotation by animateFloatAsState(
@@ -11189,10 +11619,10 @@ private fun SettingsBackgroundImageCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    M3Text("自定义背景图片", colors.onSurface, 16, FontWeight.SemiBold)
+                    M3Text("自定义背景壁纸", colors.onSurface, 16, FontWeight.SemiBold)
                     Spacer(Modifier.height(3.dp))
                     M3Text(
-                        if (hasBackground) "已设置 · ${backgroundName.ifBlank { "背景图片" }}" else "未设置",
+                        if (hasBackground) "已设置 · ${backgroundName.ifBlank { "背景壁纸" }}" else "未设置",
                         colors.onSurfaceVariant,
                         12,
                         maxLines = 1
@@ -11201,7 +11631,7 @@ private fun SettingsBackgroundImageCard(
                 Spacer(Modifier.width(12.dp))
                 Image(
                     painter = painterResource(R.drawable.ic_expand_line),
-                    contentDescription = if (expanded) "收起自定义背景图片" else "展开自定义背景图片",
+                    contentDescription = if (expanded) "收起自定义背景壁纸" else "展开自定义背景壁纸",
                     colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                     modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
                 )
@@ -11229,8 +11659,20 @@ private fun SettingsBackgroundImageCard(
                     M3Divider(colors)
                     Spacer(Modifier.height(12.dp))
                     ResponsiveActionGroup(
-                        first = { FilledButton(if (hasBackground) "更换图片" else "选择图片", colors, onChoose) },
+                        first = { FilledButton(if (hasBackground) "更换壁纸" else "选择图片/视频", colors, onChoose) },
                         second = if (hasBackground) ({ TextButton("清除", colors, onClear) }) else null
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SettingsInlineSegmentedControl(
+                        title = "显示比例",
+                        summary = SETTINGS_BACKGROUND_SCALE_SUMMARIES[
+                            sanitizeSettingsBackgroundScaleMode(scaleMode)
+                        ],
+                        labels = SETTINGS_BACKGROUND_SCALE_LABELS,
+                        selectedIndex = sanitizeSettingsBackgroundScaleMode(scaleMode),
+                        colors = colors,
+                        modifier = Modifier.fillMaxWidth(),
+                        onSelect = onScaleModeSelect
                     )
                     Spacer(Modifier.height(12.dp))
                     M3Text("背景模糊程度 · $blurAmount%", colors.onSurface, 14, FontWeight.Medium)
@@ -11430,7 +11872,7 @@ private fun SettingsInterfaceEffectCard(
                                     Spacer(Modifier.height(6.dp))
                                     UnifiedSliderTrack(
                                         value = solidOpacity,
-                                        min = 32,
+                                        min = 0,
                                         max = 255,
                                         colors = colors,
                                         modifier = Modifier.fillMaxWidth(),
@@ -11578,7 +12020,7 @@ private fun CompactPreferenceTile(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.035f))
             .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
-            .clickable(onClick = onClick)
+            .settingsNoRippleClickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -11713,7 +12155,7 @@ private fun TaskSwitchLine(
         modifier = Modifier
             .fillMaxWidth()
             .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-            .clickable { onCheckedChange(!checked) }
+            .settingsNoRippleClickable { onCheckedChange(!checked) }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -11892,7 +12334,7 @@ private fun TaskActionButton(
             .clip(shape)
             .background(colors.surfaceVariant.copy(alpha = 0.20f))
             .border(1.dp, colors.outline.copy(alpha = 0.11f), shape)
-            .clickable(onClick = onClick)
+            .settingsNoRippleClickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -12765,10 +13207,12 @@ private fun PairedSliderPrefRow(
 private fun ColorSystemPreferenceCard(
     modifier: Modifier = Modifier,
     uiEngine: Int,
+    themeMode: Int,
     colorSpec: Int,
     paletteStyle: Int,
     colors: M3Palette,
     onUiEngineSelect: (Int) -> Unit,
+    onThemeModeSelect: (Int) -> Unit,
     onColorSpecSelect: (Int) -> Unit,
     onPaletteClick: () -> Unit
 ) {
@@ -12776,13 +13220,23 @@ private fun ColorSystemPreferenceCard(
         "Tonal Spot", "Neutral", "Vibrant", "Expressive", "Rainbow",
         "Fruit Salad", "Monochrome", "Fidelity", "Content"
     )[paletteStyle.coerceIn(0, 8)]
+    val themeModeLabel = when (themeMode) {
+        SETTINGS_THEME_MODE_LIGHT -> "浅色"
+        SETTINGS_THEME_MODE_DARK -> "深色"
+        else -> "跟随系统"
+    }
+    val themeModeTab = when (themeMode) {
+        SETTINGS_THEME_MODE_LIGHT -> 0
+        SETTINGS_THEME_MODE_DARK -> 1
+        else -> 2
+    }
     ToolboxItemSurface(colors = colors, modifier = modifier) {
         Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                 M3Text("主题与色彩系统", colors.onSurface, 16, FontWeight.Medium)
                 Spacer(Modifier.height(3.dp))
                 M3Text(
-                    "${settingsUiEngineLabel(uiEngine)} · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
+                    "${settingsUiEngineLabel(uiEngine)} · $themeModeLabel · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
                     colors.onSurfaceVariant,
                     13,
                     maxLines = 3
@@ -12795,6 +13249,15 @@ private fun ColorSystemPreferenceCard(
                     selectedIndex = uiEngine.coerceIn(0, 1),
                     colors = colors,
                     onSelect = onUiEngineSelect
+                )
+                Spacer(Modifier.height(12.dp))
+                M3Text("主题模式", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                InlineSegmentedTabs(
+                    labels = listOf("浅色", "深色", "跟随系统"),
+                    selectedIndex = themeModeTab,
+                    colors = colors,
+                    onSelect = onThemeModeSelect
                 )
                 Spacer(Modifier.height(12.dp))
                 M3Text("色彩规格", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
@@ -12811,7 +13274,7 @@ private fun ColorSystemPreferenceCard(
                 headlineContent = { M3Text("调色板样式", colors.onSurface, 15, FontWeight.Medium) },
                 supportingContent = { M3Text(paletteLabel, colors.onSurfaceVariant, 13) },
                 trailingContent = { M3Text("›", colors.primary, 24) },
-                modifier = Modifier.clickable(onClick = onPaletteClick),
+                modifier = Modifier.settingsNoRippleClickable(onClick = onPaletteClick),
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
             )
         }
@@ -13469,7 +13932,7 @@ private fun ShadowColorChip(
             .clip(shape)
             .background(colors.surfaceContainer.copy(alpha = 0.72f))
             .border(1.dp, colors.outline.copy(alpha = 0.16f), shape)
-            .clickable(onClick = onClick)
+            .settingsNoRippleClickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -14326,6 +14789,22 @@ private fun modulePackageStamp(context: Context): String {
     }.getOrDefault("unavailable")
 }
 
+private fun Context.wetypeReloadTargetPackages(): List<String> {
+    val targets = linkedSetOf<String>()
+    runCatching {
+        ModuleActivationTracker.readStatus(this).sourcePackage
+            ?.takeIf { it.isNotBlank() }
+            ?.let(targets::add)
+    }
+    runCatching {
+        ActionConfig.statusPrefs(this).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(targets::add)
+    }
+    targets += ActionConfig.TARGET_PACKAGE
+    return targets.toList()
+}
+
 private fun defaultIntForPref(key: String): Int =
     when (key) {
         ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS
@@ -14578,6 +15057,7 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR)
         .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED)
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
+        .putInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         .putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
         .commit()
     resetAppearance(prefs)
@@ -14658,6 +15138,7 @@ private fun clearToolbarIconAppearanceMode(prefs: SharedPreferences, dark: Boole
 private fun resetAppearance(prefs: SharedPreferences) {
     prefs.edit()
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
+        .putInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED)
@@ -14875,8 +15356,14 @@ private fun syncPersonalizationPrefs(
     val darkKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR), keyBgAlpha)
     val lightFunctionKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR), keyBgAlpha)
     val darkFunctionKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR), keyBgAlpha)
-    val lightSendKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR), keyBgAlpha)
-    val darkSendKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR), keyBgAlpha)
+    fun resolveSendKeyColor(key: String, defaultValue: Int): Int {
+        val stored = prefs.getInt(key, defaultValue)
+        val expression = prefs.getString(DynamicColorExpression.expressionKey(key), null)
+        val shouldFollowBrand = expression.isNullOrBlank() && (!prefs.contains(key) || stored == defaultValue)
+        return withAlpha(if (shouldFollowBrand) brandColor else stored, keyBgAlpha)
+    }
+    val lightSendKeyColor = resolveSendKeyColor(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
+    val darkSendKeyColor = resolveSendKeyColor(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
     val lightKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR)
     val darkKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR)
     val lightFunctionKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR)
@@ -15465,6 +15952,31 @@ private fun resourceExtension(name: String, allowedXml: Boolean, mime: String?):
     }
 }
 
+private fun settingsBackgroundExtension(name: String, mime: String?): String? =
+    resourceExtension(name, allowedXml = false, mime = mime)
+        ?: videoResourceExtension(name, mime)
+
+private fun videoResourceExtension(name: String, mime: String?): String? {
+    val lower = name.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
+    val normalizedMime = mime?.lowercase(Locale.ROOT).orEmpty()
+    return when {
+        lower.endsWith(".mp4") -> ".mp4"
+        lower.endsWith(".webm") -> ".webm"
+        lower.endsWith(".mkv") -> ".mkv"
+        lower.endsWith(".mov") -> ".mov"
+        lower.endsWith(".m4v") -> ".m4v"
+        normalizedMime == "video/mp4" -> ".mp4"
+        normalizedMime == "video/webm" -> ".webm"
+        normalizedMime == "video/x-matroska" -> ".mkv"
+        normalizedMime == "video/quicktime" -> ".mov"
+        normalizedMime == "video/x-m4v" -> ".m4v"
+        else -> null
+    }
+}
+
+private fun isVideoResourcePath(path: String): Boolean =
+    videoResourceExtension(path.substringAfterLast('/'), null) != null
+
 private fun isAllowedResourceExtension(extension: String, allowedXml: Boolean): Boolean {
     val lower = extension.lowercase(Locale.ROOT).let { if (it.startsWith(".")) it else ".$it" }
     return lower in setOf(".png", ".jpg", ".jpeg", ".webp", ".gif") || (allowedXml && lower == ".xml")
@@ -15474,6 +15986,16 @@ private fun cleanupSiblingResources(dir: File, output: File, filePrefix: String,
     dir.listFiles()?.forEach { file ->
         if (file == output || !file.name.startsWith(filePrefix)) return@forEach
         if (isAllowedResourceExtension(file.extension, allowedXml)) {
+            runCatching { file.delete() }
+        }
+    }
+}
+
+private fun cleanupSettingsBackgroundResources(dir: File, output: File) {
+    dir.listFiles()?.forEach { file ->
+        if (file == output || !file.name.startsWith("settings_background")) return@forEach
+        val extension = ".${file.extension.lowercase(Locale.ROOT)}"
+        if (isAllowedResourceExtension(extension, allowedXml = false) || videoResourceExtension(extension, null) != null) {
             runCatching { file.delete() }
         }
     }
@@ -15515,18 +16037,20 @@ private fun copySettingsBackgroundToInternalStorage(context: Context, uri: Uri):
             if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
         } ?: "settings_background.jpg"
         val safeName = displayName.substringAfterLast('/').ifBlank { "settings_background.jpg" }
-        val extension = resourceExtension(safeName, allowedXml = false, mime = resolver.getType(uri))
+        val mime = resolver.getType(uri)
+        val extension = settingsBackgroundExtension(safeName, mime)
             ?: return@runCatching null
         val dir = File(context.filesDir, "settings_backgrounds").apply { if (!exists()) mkdirs() }
         val output = File(dir, "settings_background_${System.currentTimeMillis()}$extension")
         resolver.openInputStream(uri)?.use { input ->
             FileOutputStream(output, false).use { out -> input.copyTo(out) }
         } ?: return@runCatching null
-        if (!output.isFile || output.length() <= 0L || BitmapFactory.decodeFile(output.absolutePath) == null) {
+        val video = videoResourceExtension(output.name, mime) != null
+        if (!output.isFile || output.length() <= 0L || (!video && BitmapFactory.decodeFile(output.absolutePath) == null)) {
             runCatching { output.delete() }
             return@runCatching null
         }
-        cleanupSiblingResources(dir, output, "settings_background", allowedXml = false)
+        cleanupSettingsBackgroundResources(dir, output)
         makeResourceReadable(context, dir, output)
         Pair(safeName, output.absolutePath)
     }.getOrNull()

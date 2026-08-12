@@ -376,8 +376,8 @@ internal object SettingsSurfaceMaterialPolicy {
             shadowDp = if (variant == Variant.SecondaryOverlay || variant == Variant.PageBackground) 0 else theme.cardShadowDp,
             fallbackSurfaceAlpha = when (renderer) {
                 Renderer.FollowSolid -> 1.00f
-                Renderer.FrostedGlass -> if (variant == Variant.SecondaryOverlay) 0.86f else theme.glassFallbackAlpha
-                Renderer.LiquidGlass -> if (variant == Variant.SecondaryOverlay) 0.86f else theme.glassFallbackAlpha
+                Renderer.FrostedGlass -> if (variant == Variant.SecondaryOverlay) minOf(0.46f, theme.glassFallbackAlpha) else theme.glassFallbackAlpha
+                Renderer.LiquidGlass -> if (variant == Variant.SecondaryOverlay) minOf(0.46f, theme.glassFallbackAlpha) else theme.glassFallbackAlpha
                 Renderer.DynamicGlow -> 1.00f
             }.coerceIn(0f, 1f),
             blurRadiusDp = blurRadiusDp,

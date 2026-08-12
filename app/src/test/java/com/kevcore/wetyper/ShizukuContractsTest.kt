@@ -69,12 +69,19 @@ class ShizukuAuthorizationEventPolicyTest {
 
 // Source: ShizukuImeRestartPolicyTest.kt
 class ShizukuImeRestartPolicyTest {
-    @Test fun onlyWechatImeIsAcceptedAndCommandIsFixed() {
-        val plan = ShizukuImeRestartPolicy.plan("com.tencent.wetype/com.tencent.wetype.plugin.hld.WxHldService")
+    @Test fun restartTargetPackageIsResolvedDynamically() {
+        val plan = ShizukuImeRestartPolicy.plan("com.repacked.wetype/com.tencent.wetype.plugin.hld.WxHldService")
         assertTrue(plan.allowed)
-        assertEquals(listOf("/system/bin/am", "force-stop", "com.tencent.wetype"), plan.command)
-        assertFalse(ShizukuImeRestartPolicy.plan("com.android.inputmethod/.Ime").allowed)
-        assertFalse(ShizukuImeRestartPolicy.plan("com.tencent.wetype.evil/.Ime").allowed)
+        assertEquals(listOf("/system/bin/am", "force-stop", "com.repacked.wetype"), plan.command)
+        assertEquals(
+            "com.dynamic.host",
+            ShizukuImeRestartPolicy.resolveTargetPackage("", "com.dynamic.host")
+        )
+        assertEquals(
+            listOf("/system/bin/am", "force-stop", "com.dynamic.host"),
+            ShizukuImeRestartPolicy.plan("", "com.dynamic.host").command
+        )
+        assertFalse(ShizukuImeRestartPolicy.plan("", "bad package").allowed)
     }
     @Test fun permissionStatesFailClosed() {
         assertEquals("Shizuku 未运行或服务未连接", ShizukuImeRestartPolicy.permissionState(false, false, false))
@@ -106,7 +113,10 @@ class ShizukuImeRestartPolicyTest {
         assertTrue(unavailable.message.contains("其他模块功能不受影响"))
         assertFalse(OptionalImeRestartPrivilegePolicy.mayExecute(false, true, OptionalImeRestartPrivilegePolicy.Backend.Root))
         assertFalse(OptionalImeRestartPrivilegePolicy.mayExecute(true, false, OptionalImeRestartPrivilegePolicy.Backend.Shizuku))
-        assertTrue(OptionalImeRestartPrivilegePolicy.confirmationText(OptionalImeRestartPrivilegePolicy.Backend.Shizuku).contains("com.tencent.wetype"))
+        assertTrue(OptionalImeRestartPrivilegePolicy.confirmationText(
+            OptionalImeRestartPrivilegePolicy.Backend.Shizuku,
+            "com.dynamic.host"
+        ).contains("com.dynamic.host"))
     }
     @Test fun manifestAndDependenciesExposeOptionalShizukuOnly() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
@@ -129,7 +139,7 @@ class ShizukuImeRestartPolicyTest {
         assertTrue(controller.contains("backendAfterRoot"))
         assertTrue(controller.contains("Root 已执行进程重载；请重新打开微信输入法以应用配置"))
         assertTrue(controller.contains("Shizuku 已执行进程重载；请重新打开微信输入法以应用配置"))
-        assertTrue(controller.contains("channel=shizuku-preferred authorized=true"))
+        assertTrue(controller.contains("channel=shizuku-preferred target=${'$'}targetPackage"))
         assertTrue(controller.contains("Shizuku.bindUserService"))
         assertFalse(controller.contains("requestPermissionExplicitly() // auto"))
     }

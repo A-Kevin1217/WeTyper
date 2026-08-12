@@ -165,6 +165,28 @@ class MainHook {
     @Volatile
     private var activatedWeTypeFeatureHooksInstalled = false
 
+    private enum class WeTypeFeatureHookGroup {
+        ClipboardLimit,
+        Swipe,
+        FeedbackClick,
+        Panel,
+        Voice,
+        ExpandedCandidate,
+        KeyLabel,
+        Font,
+        ResourceFallback,
+        KeyboardPreloadFastFail,
+        BackgroundResources,
+        KeyColors,
+        KeyCorners,
+        Popup,
+        Candidate,
+        WindowLifecycle,
+        WindowCorner,
+        Logo,
+        ToolbarIcon
+    }
+
     private data class HomeModuleEntryTracker(
         val root: FrameLayout,
         val listener: ViewTreeObserver.OnPreDrawListener,
@@ -326,20 +348,33 @@ class MainHook {
 
         Log.i("miuiime is supported and enabled")
         val isNonCustomize = target.requiresGenericMiuiCompatibility
+        val unlockSupportEnabled = ModernActionSettings.isMiuiUnlockSupportEnabled()
+        val preventRemoveEnabled = ModernActionSettings.isMiuiPreventRemoveEnabled()
+        val disableXiaoAiEnabled = ModernActionSettings.isMiuiDisableXiaoAiEnabled()
+        val colorEnabled = ModernActionSettings.isMiuiColorEnabled()
+        val loadDexEnabled = ModernActionSettings.isMiuiLoadDexEnabled()
         installBaseImeHooks(
-            unlockSupport = true,
-            disableXiaoAi = true,
-            customizeColor = false
+            unlockSupport = unlockSupportEnabled,
+            disableXiaoAi = disableXiaoAiEnabled,
+            customizeColor = colorEnabled
         )
-        hookDeleteNotSupportIme(
-            "android.inputmethodservice.InputMethodServiceInjector\$MiuiSwitchInputMethodListener",
-            classLoader
+        if (preventRemoveEnabled) {
+            hookDeleteNotSupportIme(
+                "android.inputmethodservice.InputMethodServiceInjector\$MiuiSwitchInputMethodListener",
+                classLoader
+            )
+        }
+        hookInputMethodModuleManager(
+            isNonCustomize = isNonCustomize,
+            unlockSupport = unlockSupportEnabled,
+            preventRemove = preventRemoveEnabled,
+            disableXiaoAi = disableXiaoAiEnabled,
+            loadDex = loadDexEnabled
         )
-        hookInputMethodModuleManager(isNonCustomize)
         Log.i("Success: Install activation-independent MIUI/HyperOS IME unlock hooks")
         if (!ModernActionSettings.isModuleActivated()) return
 
-        if (isNonCustomize && !target.isWeTypeHost) {
+        if (colorEnabled && isNonCustomize && !target.isWeTypeHost) {
             val injectorClass = loadClassOrNull("android.inputmethodservice.InputMethodServiceInjector")
                 ?: loadClassOrNull("android.inputmethodservice.InputMethodServiceStubImpl")
             injectorClass?.let { setPhraseBgColor(it, false) }
@@ -381,8 +416,8 @@ class MainHook {
         processName: String,
         reason: String
     ) {
-        if (activatedWeTypeFeatureHooksInstalled) return
         if (!processName.endsWith(":hld")) return
+        WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)
         if (!ModernActionSettings.isModuleActivated()) {
             Log.i("Skip: WeTyper feature hooks disabled because module is not activated reason=$reason")
             return
@@ -403,35 +438,121 @@ class MainHook {
         }
 
         val classLoader = HookEnvironment.resolveClassLoader(null) ?: return
-        WeTypeClipboardLimitHooks.install(classLoader)
-        ModernSwipeHooks.install(classLoader)
-        ModernPanelHooks.install(classLoader)
-        ModernExpandedCandidateHooks.install(classLoader)
-        ModernVoiceUiHooks.install(classLoader)
-        ModernKeyLabelHooks.install()
-        hookWeTypeFont()
-        WeTypeResourceHooks.hookZeroResourceIdColorFallback()
-        WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
-        hookWeTypeTransparentColors()
-        hookWeTypeXmlDrawables()
-        hookWeTypeSelfDrawKeyColors()
-        hookWeTypeKeyboardKeyCorner()
-        hookWeTypeFloatingKeyPopupCorner()
-        hookWeTypeCandidateSpecialTextColor()
-        hookWeTypeCandidateBackgroundAlpha()
-        hookWeTypeCandidateBackgroundLeftMargin()
-        hookWeTypeCandidateBackgroundCorner()
-        hookWeTypeCandidatePinyinLeftMargin()
-        hookWeTypeWindowBlur()
-        hookWeTypeWindowCorner()
-        WeTypeResourceHooks.hookKeyboardLogo()
-        WeTypeResourceHooks.hookToolbarIconBackground()
+        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ClipboardLimit) {
+            WeTypeClipboardLimitHooks.install(classLoader)
+        }
+        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Swipe) {
+            ModernSwipeHooks.install(classLoader)
+        }
+        if (ModernActionSettings.isHapticFeedbackEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.FeedbackClick) {
+                ModernSwipeHooks.installClickFeedbackHook()
+            }
+        }
+        if (ModernActionSettings.isPanelBehaviorEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Panel) {
+                ModernPanelHooks.install(classLoader)
+            }
+        }
+        if (ModernActionSettings.shouldInstallVoiceUiObserver()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Voice) {
+                ModernVoiceUiHooks.install(classLoader)
+            }
+        }
+        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ResourceFallback) {
+            WeTypeResourceHooks.hookZeroResourceIdColorFallback()
+        }
+        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyboardPreloadFastFail) {
+            WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
+        }
+
+        if (ModernActionSettings.isExpandedCandidateAppearanceEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ExpandedCandidate) {
+                ModernExpandedCandidateHooks.install(classLoader)
+            }
+        }
+        if (ModernActionSettings.isLogoFontAppearanceEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Font) {
+                hookWeTypeFont()
+            }
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Logo) {
+                WeTypeResourceHooks.hookKeyboardLogo()
+            }
+        }
+        if (ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+            ModernActionSettings.isColorBorderAppearanceEnabled()
+        ) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyColors) {
+                hookWeTypeSelfDrawKeyColors()
+            }
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyCorners) {
+                hookWeTypeKeyboardKeyCorner()
+            }
+        }
+        if (ModernActionSettings.isPopupAppearanceEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Popup) {
+                hookWeTypeFloatingKeyPopupCorner()
+            }
+        }
+        if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+            installDeferredCandidateHooks(
+                sourcePackage = sourcePackage,
+                processName = processName,
+                classLoader = classLoader
+            )
+        }
+        if (ModernActionSettings.isWindowAppearanceEnabled() ||
+            ModernActionSettings.isBackgroundAppearanceEnabled()
+        ) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.BackgroundResources) {
+                hookWeTypeTransparentColors()
+                hookWeTypeXmlDrawables()
+            }
+        }
+        if (ModernActionSettings.isWindowAppearanceEnabled() ||
+            ModernActionSettings.isBackgroundAppearanceEnabled()
+        ) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.WindowLifecycle) {
+                hookWeTypeWindowBlur()
+            }
+        }
+        if (ModernActionSettings.isWindowAppearanceEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.WindowCorner) {
+                hookWeTypeWindowCorner()
+            }
+        }
+        if (ModernActionSettings.isToolbarIconAppearanceEnabled()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ToolbarIcon) {
+                WeTypeResourceHooks.hookToolbarIconBackground()
+            }
+        }
+        if (ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+            ModernActionSettings.isPopupAppearanceEnabled() ||
+            ModernActionSettings.isLogoFontAppearanceEnabled() ||
+            ModernActionSettings.isSwipeLabelEnabled()
+        ) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyLabel) {
+                ModernKeyLabelHooks.install()
+            }
+        }
         activatedWeTypeFeatureHooksInstalled = true
         ModernConfigReloadHooks.setFeatureHooksInstalled(true)
         Log.i(
             "Diagnostic: WeTyper activated native API feature set " +
                 "package=$sourcePackage process=$processName imeProcess=true reason=$reason"
         )
+    }
+
+    private fun installWeTypeFeatureHookGroup(group: WeTypeFeatureHookGroup, install: () -> Unit) {
+        val token = "wetypeFeature:${group.name}"
+        if (!installedHookTokens.add(token)) return
+        runCatching {
+            install()
+        }.onFailure {
+            installedHookTokens.remove(token)
+            Log.i("Failed: Install WeTyper feature hook group=$group")
+            Log.i(it)
+        }
     }
 
     private fun installOppoTransparentNavigationBarHookIfEnabled() {
@@ -549,6 +670,14 @@ class MainHook {
         iconProvider: OppoBottomBarIconProvider,
         failureLogger: (String, Throwable?) -> Unit
     ) {
+        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
+        if (!OppoBottomBarPolicy.shouldInstall(
+                moduleActivated = ModernActionSettings.isModuleActivated(),
+                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
+                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
+                oppoFamily = oppoFamily
+            )
+        ) return
         runCatching { replaceOppoBottomBarIconIfTarget(root, iconProvider) }
             .onFailure { failureLogger("scan root failed class=${root.javaClass.name}", it) }
         if (root is ViewGroup) {
@@ -648,7 +777,13 @@ class MainHook {
         } ?: Log.e("Failed:Class not found: InputMethodServiceInjector")
     }
 
-    private fun hookInputMethodModuleManager(isNonCustomize: Boolean) {
+    private fun hookInputMethodModuleManager(
+        isNonCustomize: Boolean,
+        unlockSupport: Boolean,
+        preventRemove: Boolean,
+        disableXiaoAi: Boolean,
+        loadDex: Boolean
+    ) {
         runCatching {
             findMethod("android.inputmethodservice.InputMethodModuleManager") {
                 name == "loadDex" && parameterTypes.sameAs(ClassLoader::class.java, String::class.java)
@@ -658,10 +793,16 @@ class MainHook {
                     val dexPath = param.args[1] as? String ?: return@runCatching
                     if (targetClassLoader !is BaseDexClassLoader) return@runCatching
 
-                    if (!isBottomManagerLoaded(targetClassLoader)) {
+                    if (loadDex && !isBottomManagerLoaded(targetClassLoader)) {
                         targetClassLoader.invokeMethodAs<Any?>("addDexPath", dexPath)
                     }
-                    installBottomManagerHooks(targetClassLoader, isNonCustomize)
+                    installBottomManagerHooks(
+                        classLoader = targetClassLoader,
+                        isNonCustomize = isNonCustomize,
+                        unlockSupport = unlockSupport,
+                        preventRemove = preventRemove,
+                        disableXiaoAi = disableXiaoAi
+                    )
                     param.result = null
                 }.onFailure {
                     Log.e("Failed:Handle InputMethodModuleManager.loadDex")
@@ -679,19 +820,27 @@ class MainHook {
             Class.forName(INPUT_METHOD_BOTTOM_MANAGER, true, classLoader)
         }.isSuccess
 
-    private fun installBottomManagerHooks(classLoader: ClassLoader, isNonCustomize: Boolean) {
-        hookDeleteNotSupportIme(
-            "$INPUT_METHOD_BOTTOM_MANAGER\$MiuiSwitchInputMethodListener",
-            classLoader
-        )
+    private fun installBottomManagerHooks(
+        classLoader: ClassLoader,
+        isNonCustomize: Boolean,
+        unlockSupport: Boolean,
+        preventRemove: Boolean,
+        disableXiaoAi: Boolean
+    ) {
+        if (preventRemove) {
+            hookDeleteNotSupportIme(
+                "$INPUT_METHOD_BOTTOM_MANAGER\$MiuiSwitchInputMethodListener",
+                classLoader
+            )
+        }
         val bottomManagerClass = loadClassOrNull(INPUT_METHOD_BOTTOM_MANAGER, classLoader) ?: run {
             Log.e("Failed:Class not found: $INPUT_METHOD_BOTTOM_MANAGER")
             return
         }
 
         if (isNonCustomize) {
-            hookSIsImeSupport(bottomManagerClass)
-            hookIsXiaoAiEnable(bottomManagerClass)
+            if (unlockSupport) hookSIsImeSupport(bottomManagerClass)
+            if (disableXiaoAi) hookIsXiaoAiEnable(bottomManagerClass)
         }
         hookMiuiBottomInsetCompatibility(bottomManagerClass)
         hookSupportImeList(bottomManagerClass)
@@ -906,7 +1055,7 @@ class MainHook {
                 runCatching {
                     context.sendBroadcast(
                         android.content.Intent("com.kevcore.wetyper.action.RESTART_IME")
-                            .setPackage(WETYPE_PACKAGE)
+                            .setPackage(sourcePackage)
                             .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND)
                     )
                 }
@@ -961,13 +1110,24 @@ class MainHook {
                 installActivatedWeTypeFeatureHooks(sourcePackage, processName, "onStartInputView")
                 WeTypeSettings.configureHostOriginalDefaults(service)
                 WeTypeSettings.ensureHostSnapshot(service)
-                installDeferredCandidateHooks()
+                installDeferredCandidateHooks(
+                    sourcePackage = sourcePackage,
+                    processName = processName,
+                    classLoader = HookEnvironment.resolveClassLoader(null)
+                )
             }
             notifyActivationHeartbeat(service, sourcePackage)
         }
     }
 
-    private fun installDeferredCandidateHooks() {
+    private fun installDeferredCandidateHooks(
+        sourcePackage: String,
+        processName: String,
+        classLoader: ClassLoader?
+    ) {
+        if (!ModernActionSettings.isModuleActivated() ||
+            !ModernActionSettings.isCandidateAppearanceEnabled()
+        ) return
         val candidateReady =
             loadClassOrNull("com.tencent.wetype.plugin.hld.candidate.ImeCandidateView") != null ||
                 loadClassOrNull(
@@ -978,7 +1138,14 @@ class MainHook {
             return
         }
 
-        val token = "$WETYPE_PACKAGE:deferredCandidateHooks"
+        val token = buildString {
+            append(sourcePackage)
+            append(':')
+            append(processName)
+            append('@')
+            append(System.identityHashCode(classLoader))
+            append(":deferredCandidateHooks")
+        }
         if (!installedHookTokens.add(token)) return
         runCatching {
             hookWeTypeCandidateSpecialTextColor()
@@ -986,7 +1153,7 @@ class MainHook {
             hookWeTypeCandidateBackgroundLeftMargin()
             hookWeTypeCandidateBackgroundCorner()
             hookWeTypeCandidatePinyinLeftMargin()
-            Log.i("Success: Install deferred candidate hooks after input view ready")
+            Log.i("Success: Install deferred candidate hooks after input view ready token=$token")
         }.onFailure {
             installedHookTokens.remove(token)
             Log.i("Failed: Install deferred candidate hooks")

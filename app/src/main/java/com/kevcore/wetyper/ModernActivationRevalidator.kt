@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.xposed.wetypehook.ModuleActivationTracker
 import com.xposed.wetypehook.xposed.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,9 +84,21 @@ object ModernActivationRevalidator {
         ActivationService.clearActivation(context)
         ActivationService.syncActivationToHookConfig(context, false)
         val intent = Intent(ActionConfig.ACTION_RESTART_IME)
-            .setPackage(ActionConfig.TARGET_PACKAGE)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-        runCatching { context.sendBroadcast(intent) }
+        restartTargetPackages(context).forEach { targetPackage ->
+            runCatching { context.sendBroadcast(Intent(intent).setPackage(targetPackage)) }
+        }
         Log.i("Success: Revoke old-device activation after cloud binding changed reason=$reason")
+    }
+
+    private fun restartTargetPackages(context: Context): List<String> {
+        val targets = linkedSetOf<String>()
+        runCatching {
+            ModuleActivationTracker.readStatus(context).sourcePackage
+                ?.takeIf { it.isNotBlank() }
+                ?.let(targets::add)
+        }
+        targets += ActionConfig.TARGET_PACKAGE
+        return targets.toList()
     }
 }

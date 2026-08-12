@@ -26,13 +26,13 @@ class ModuleDisableAndHapticGateTest {
         val swipe = File("src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt").readText()
         assertTrue(feedback.contains("if (!masterEnabled) return false"))
         assertTrue(feedback.contains("if (!hasNewType && explicitSlotConfig && !perSlotEnabled) return false"))
-        assertTrue(settings.contains("isModuleUserEnabled() && ActionConfig.getBooleanForHook"))
-        assertTrue(reload.contains("Module disabled — runtime gates closed"))
-        assertTrue(reload.contains("host originals restored"))
+        assertTrue(settings.contains("fun isModuleActivated(): Boolean = isModuleUserEnabled() && runtimeModuleActivated"))
+        assertTrue(reload.contains("if (!activatedAfter)"))
+        assertTrue(reload.contains("restored host originals"))
         assertTrue(swipe.contains("fun onModuleDisabled()"))
         val panels = File("src/main/java/com/kevcore/wetyper/ModernPanelHooks.kt").readText()
         val labels = File("src/main/java/com/kevcore/wetyper/ModernKeyLabelHooks.kt").readText()
-        assertTrue(panels.contains("if (!ModernActionSettings.isModuleActivated()) return@hookAfter"))
+        assertTrue(panels.contains("if (!ModernActionSettings.isPanelBehaviorEnabled()) return@hookAfter"))
         assertTrue(labels.contains("if (!ModernActionSettings.isModuleActivated() ||"))
     }
 }
@@ -154,24 +154,27 @@ class ModuleEnablementRuntimeIntegrationContractTest {
         listOf(
             "ModernFeedbackRuntime.release()",
             "ModernSwipeHooks.onModuleDisabled()",
-            "ModernPanelHooks.bindImeService(null)",
+            "ModernPanelHooks.bindImeService(null)"
+        ).forEach { assertTrue("missing disable cleanup: $it", disabled.contains(it)) }
+        listOf(
             "ModernExpandedCandidateHooks.onThemeConfigReload()",
             "ModernKeyLabelHooks.onFontConfigReload()",
             "WeTypeResourceHooks.onAppearanceRuntimeDisabled()",
             "WeTypeAppearanceHooks.onAppearanceRuntimeDisabled()",
             "AppearanceMutationGate.restoreAllHostOriginals()"
-        ).forEach { assertTrue("missing disable cleanup: $it", disabled.contains(it)) }
+        ).forEach { assertTrue("missing appearance cleanup: $it", reload.contains(it)) }
         assertTrue(expanded.contains("if (!ModernActionSettings.isModuleActivated())"))
         assertTrue(expanded.contains("restoreRootVisualLeases(root, \"module_disabled\")"))
     }
     @Test fun transportPrefersAuthorizedShizukuThenFallsBackToRoot() {
         val block = restart.substringAfter("fun restart(").substringBefore("private fun probeShizuku")
         val shizuku = block.indexOf("val shizukuFirst = probeShizuku()")
-        val preferred = block.indexOf("channel=shizuku-preferred authorized=true")
+        val preferred = block.indexOf("channel=shizuku-preferred target=")
         val root = block.indexOf("val root = runRoot(plan.command)")
         assertTrue(shizuku >= 0 && preferred > shizuku && root > preferred)
         assertTrue(block.contains("if (allowShizukuFallback && shizukuFirst.usable) return@Thread"))
-        assertTrue(block.contains("bindAndRun(currentImeId, diagnosticId)"))
+        assertTrue(block.contains("bindAndRun(currentImeId, targetPackage, diagnosticId)"))
+        assertTrue(block.indexOf("val targetPackage = resolveRestartTargetPackage(currentImeId)") in 0 until shizuku)
         assertTrue(restart.contains("exit=${'$'}{root.exitCode ?: -1}"))
         assertTrue(restart.contains("output=${'$'}{root.output.take(96)}"))
     }
@@ -194,8 +197,8 @@ class ModuleEnablementRuntimeIntegrationContractTest {
         assertTrue(main.contains("Skip: WeTyper feature hooks disabled because module is not activated"))
         val action = source("com/kevcore/wetyper/ModernActionSettings.kt")
         assertTrue(action.contains("fun isModuleActivated(): Boolean = isModuleUserEnabled() &&"))
-        assertTrue(action.contains("if (!isModuleActivated()) return false"))
-        assertTrue(reload.contains("ActionConfig.forceReloadForHook()"))
+        assertTrue(action.contains("fun isPanelBehaviorEnabled(): Boolean = isModuleActivated() &&"))
+        assertTrue(reload.contains("ActionConfig.forceReloadForHook(preferenceContext)"))
         assertTrue(reload.contains("WeTypeSettings.reloadXposedPreferences()"))
     }
 }

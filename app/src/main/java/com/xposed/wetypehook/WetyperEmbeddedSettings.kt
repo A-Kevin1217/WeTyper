@@ -282,6 +282,9 @@ object WeTypeEmbeddedSettings {
             .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, userEnabled)
             .putLong(ActionConfig.KEY_CONFIG_VERSION, version)
             .commit()
+        if (hostActive && userEnabled) {
+            ActivationService.syncEmbeddedHostActivation(context, true)
+        }
         ActionConfig.makePrefsReadable(context)
         ModuleActivationTracker.syncActivationFromUiContext(context)
         Log.i(
@@ -296,7 +299,6 @@ object WeTypeEmbeddedSettings {
         ActivationService.syncActivationToHookConfig(context, activatedForHook)
         val requestedAt = SystemClock.elapsedRealtime()
         val intent = Intent(ActionConfig.ACTION_RELOAD)
-            .setPackage(ActionConfig.TARGET_PACKAGE)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, "$requestedAt-${UUID.randomUUID()}")
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ELAPSED, requestedAt)
@@ -306,8 +308,26 @@ object WeTypeEmbeddedSettings {
             )
         ActionConfig.putConfigExtras(intent, ActionConfig.prefs(context))
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(context))
-        runCatching { context.sendBroadcast(intent) }
+        embeddedReloadTargetPackages(context).forEach { targetPackage ->
+            runCatching { context.sendBroadcast(Intent(intent).setPackage(targetPackage)) }
+        }
         Log.i("Success: Refresh embedded activation gate reason=$reason activated=$activatedForHook")
+    }
+
+    private fun embeddedReloadTargetPackages(context: Context): List<String> {
+        val targets = linkedSetOf<String>()
+        runCatching {
+            ModuleActivationTracker.readStatus(context).sourcePackage
+                ?.takeIf { it.isNotBlank() }
+                ?.let(targets::add)
+        }
+        runCatching {
+            ActionConfig.statusPrefs(context).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(targets::add)
+        }
+        targets += ActionConfig.TARGET_PACKAGE
+        return targets.toList()
     }
 
     fun dispatchActivityResult(

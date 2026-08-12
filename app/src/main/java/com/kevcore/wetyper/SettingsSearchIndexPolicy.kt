@@ -111,8 +111,8 @@ internal object SettingsSearchIndexPolicy {
 
         cardEntry(3, "颜色系统", "设置 UI 引擎、Material 规范与动态调色板", Destination.SettingsUi,
             "界面呈现", "settings-ui", "颜色系统", "UI 引擎", "Material 3", "MIUI X", "调色板", "主题", "动态取色", "Material 2021", "Material 2025"),
-        cardEntry(3, "自定义背景图片", "选择设置页背景并调整模糊程度和明暗程度", Destination.SettingsUi,
-            "界面呈现", "settings-ui-background", "设置页背景", "自定义背景图片", "选择图片", "清除背景", "背景模糊程度", "背景明暗程度", "原图"),
+        cardEntry(3, "自定义背景图片", "选择设置页背景并调整比例、模糊程度和明暗程度", Destination.SettingsUi,
+            "界面呈现", "settings-ui-background", "设置页背景", "自定义背景图片", "选择图片", "清除背景", "显示比例", "拉伸", "裁剪", "原始", "自动", "等比例缩放", "背景模糊程度", "背景明暗程度", "原图"),
         detailedEntry(3, "导出配置", "选择分类并导出本地 JSON 配置", Destination.ModuleBehavior,
             group = "配置导入导出与云同步", relatedActions = "导入配置 · WebDAV 备份与恢复",
             "导出", "导出配置", "备份", "json", "配置备份"),

@@ -120,6 +120,9 @@ object ActivationManager {
 
         val licenseKey = ActivationService.getLicenseKey(context)?.trim()
         if (licenseKey.isNullOrBlank()) {
+            if (ActivationService.isEmbeddedHostActivationActive(context)) {
+                return ActivationResult.Success("已通过输入法宿主激活")
+            }
             ActivationService.clearActivation(context)
             return ActivationResult.Invalid("本地激活信息缺少激活码")
         }

@@ -133,8 +133,9 @@ class ImeRestartFallbackNoticePolicyTest {
         val restart = controller.substringAfter("fun restart(").substringBefore("private fun probeShizuku")
         assertTrue(restart.contains("val shizukuFirst = probeShizuku()"))
         assertTrue(restart.contains("if (allowShizukuFallback && shizukuFirst.usable)"))
+        assertTrue(restart.contains("val targetPackage = resolveRestartTargetPackage(currentImeId)"))
         assertTrue(restart.contains("val root = runRoot(plan.command)"))
-        assertTrue(restart.contains("bindAndRun(currentImeId, diagnosticId)"))
+        assertTrue(restart.contains("bindAndRun(currentImeId, targetPackage, diagnosticId)"))
     }
     @Test fun rootAvailabilityResetsAcknowledgementAndUsesRootSuccessPath() {
         val decision = ImeRestartFallbackNoticePolicy.observe(

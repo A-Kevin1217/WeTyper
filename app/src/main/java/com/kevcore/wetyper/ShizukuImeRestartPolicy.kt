@@ -2,19 +2,39 @@ package com.kevcore.wetyper
 
 internal object ShizukuImeRestartPolicy {
     const val WETYPE_PACKAGE = "com.tencent.wetype"
-    private const val WETYPE_IME_PREFIX = "$WETYPE_PACKAGE/"
 
     data class Plan(val allowed: Boolean, val command: List<String>, val reason: String)
     enum class Backend { ROOT, SHIZUKU, NONE }
     data class BackendDecision(val backend: Backend, val message: String)
 
-    fun plan(currentImeId: String?): Plan {
-        val ime = currentImeId.orEmpty().trim()
-        if (!ime.startsWith(WETYPE_IME_PREFIX) || ime.length <= WETYPE_IME_PREFIX.length) {
-            return Plan(false, emptyList(), "当前默认输入法不是微信输入法；未执行任何操作")
-        }
-        return Plan(true, listOf("/system/bin/am", "force-stop", WETYPE_PACKAGE), "")
+    fun resolveTargetPackage(currentImeId: String?, dynamicHostPackage: String?): String {
+        val imePackage = currentImeId.orEmpty()
+            .trim()
+            .substringBefore('/', missingDelimiterValue = "")
+            .takeIf(::isRestartablePackageName)
+        if (!imePackage.isNullOrBlank()) return imePackage
+        val dynamicPackage = dynamicHostPackage.orEmpty().trim().takeIf(::isRestartablePackageName)
+        return dynamicPackage ?: WETYPE_PACKAGE
     }
+
+    fun plan(currentImeId: String?, targetPackage: String? = null): Plan {
+        val explicitTarget = targetPackage?.trim()
+        val resolvedTarget = when {
+            explicitTarget.isNullOrBlank() -> resolveTargetPackage(currentImeId, null)
+            isRestartablePackageName(explicitTarget) -> explicitTarget
+            else -> ""
+        }
+        if (!isRestartablePackageName(resolvedTarget)) {
+            return Plan(false, emptyList(), "未解析到可重载的输入法包名；未执行任何操作")
+        }
+        return Plan(true, listOf("/system/bin/am", "force-stop", resolvedTarget), "")
+    }
+
+    private fun isRestartablePackageName(packageName: String): Boolean =
+        packageName.isNotBlank() &&
+            packageName.indexOf('/') < 0 &&
+            packageName.indexOf(' ') < 0 &&
+            packageName.any { it == '.' }
 
     fun permissionState(binderReady: Boolean, granted: Boolean, deniedPermanently: Boolean): String = when {
         !binderReady -> "Shizuku 未运行或服务未连接"

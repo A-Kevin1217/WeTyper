@@ -270,7 +270,7 @@ class PanelInstanceHideRuntimeContractTest {
     @Test fun internalSettingOverlayReconcileUsesSingleImmediatePost() {
         val schedule = hooks.substringAfter("private fun scheduleInternalSettingOverlayReconcile(overlay: View)")
             .substringBefore("private fun reconcileInternalSettingPanelInstance(view: View?)")
-        assertTrue(schedule.contains("HookEnvironment.postTracked(overlay, reconcile)"))
+        assertTrue(schedule.contains("HookEnvironment.postTracked(overlay, action = reconcile)"))
         assertTrue(schedule.contains("reconcile()"))
         assertFalse(schedule.contains("48L"))
         assertFalse(schedule.contains("144L"))
@@ -348,9 +348,11 @@ class PanelOwnerCorrectiveContractTest {
         assertTrue(inactive.contains("restoreAllPanelInstanceUnderlays(clearTrackedOverlays = true)"))
         assertTrue(source.contains("private fun restoreAllPanelInstanceUnderlays(clearTrackedOverlays: Boolean)"))
         val restore = block("private fun restorePanelUnderlay", "private fun isTrackedKeyboardRoot")
-        assertTrue(restore.contains("if (view.visibility == View.INVISIBLE) view.visibility = original"))
+        assertTrue(restore.contains("isOverlayManagedVisibility(view)"))
+        assertTrue(restore.contains("setOverlayManagedVisibility(view, original)"))
         val settingRestore = block("private fun restoreInternalSettingUnderlay", "private fun containsDescendantClass")
-        assertTrue(settingRestore.contains("if (view.visibility == View.INVISIBLE) view.visibility = original"))
+        assertTrue(settingRestore.contains("isOverlayManagedVisibility(view)"))
+        assertTrue(settingRestore.contains("setOverlayManagedVisibility(view, original)"))
     }
     @Test fun internalSettingsUnderlaySupportsModernWrappersWithoutHidingOverlayBranches() {
         val resolver = block(

@@ -91,12 +91,11 @@ object ModernSwipeHooks {
             captureImeService(classLoader)
             val decision = resolveKeyboardTouchEntries(classLoader)
             touchEntryDecision = decision
-            val clickHookCount = installClickHapticHook()
             if (!decision.enabled) {
-                installed = clickHookCount > 0
+                installed = false
                 Log.i(
                     "Diagnostic: WeType 3.5.2 touch descriptor lookup fail-closed " +
-                        "reason=${decision.reason} ambiguous=${decision.ambiguous} clickHaptic=$clickHookCount"
+                        "reason=${decision.reason} ambiguous=${decision.ambiguous}"
                 )
                 Log.i("Skip: Modern swipe touch entry disabled reason=${decision.reason} ambiguous=${decision.ambiguous}")
                 return
@@ -235,7 +234,7 @@ object ModernSwipeHooks {
         }
     }
 
-    private fun installClickHapticHook(): Int {
+    fun installClickFeedbackHook(): Int {
         if (clickHapticHookInstalled) return 0
         return runCatching {
             val setOnClickListener = View::class.java.getDeclaredMethod(

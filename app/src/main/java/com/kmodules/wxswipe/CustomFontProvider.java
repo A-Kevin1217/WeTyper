@@ -57,6 +57,22 @@ public final class CustomFontProvider extends ContentProvider {
             return "application/octet-stream";
         }
         String segment = uri.getLastPathSegment();
+        Context context = getContext();
+        if (context != null) {
+            File file = null;
+            if ("wallpaper".equals(segment) || "wallpaper_main".equals(segment)) {
+                file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_PATH);
+            } else if ("wallpaper_clipboard".equals(segment)) {
+                file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_PATH);
+            } else if ("wallpaper_emoji".equals(segment)) {
+                file = resolveWallpaper(context, ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_PATH);
+            } else if ("toolbar_logo".equals(segment)) {
+                file = resolveToolbarLogo(context);
+            }
+            if (file != null) {
+                return mimeForImageName(file.getName());
+            }
+        }
         if ("wallpaper".equals(segment) || "wallpaper_main".equals(segment)
                 || "wallpaper_clipboard".equals(segment) || "wallpaper_emoji".equals(segment)
                 || "toolbar_logo".equals(segment)) {
@@ -232,6 +248,26 @@ public final class CustomFontProvider extends ContentProvider {
                 || lower.endsWith(".jpeg")
                 || lower.endsWith(".webp")
                 || lower.endsWith(".gif");
+    }
+
+    private static String mimeForImageName(String name) {
+        if (name == null) {
+            return "image/*";
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".gif")) {
+            return "image/gif";
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        return "image/*";
     }
 
 }

@@ -110,18 +110,61 @@ object ModernActionSettings {
         SilentBackgroundPreference.DEFAULT
     )
 
+    fun isPanelBehaviorEnabled(): Boolean = isModuleActivated() &&
+        (ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+            ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED
+        ) ||
+            ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
+                ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED
+            ) ||
+            ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
+                ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED
+            ))
+
+    fun isSwipeLabelEnabled(): Boolean = isModuleActivated() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_SWIPE_LABEL_ENABLED,
+            ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
+        )
+
+    fun isHapticFeedbackEnabled(): Boolean = isModuleActivated() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_HAPTIC_ENABLED,
+            ActionConfig.DEFAULT_HAPTIC_ENABLED
+        )
+
+    fun isSoundFeedbackEnabled(): Boolean = isModuleActivated() &&
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_SOUND_ENABLED,
+            ActionConfig.DEFAULT_SOUND_ENABLED
+        ) &&
+        KeyFeedbackSlot.entries.any { slot ->
+            ActionConfig.getBooleanForHook(slot.enabledKey(), false) &&
+                ActionConfig.getStringForHook(slot.pathKey(), "").orEmpty().isNotBlank()
+        }
+
+    fun isFeedbackEnabled(): Boolean = isHapticFeedbackEnabled() || isSoundFeedbackEnabled()
+
+    fun shouldInstallVoiceUiObserver(): Boolean = isModuleActivated() &&
+        (isSwipeLabelEnabled() ||
+            isPopupAppearanceEnabled() ||
+            isLogoFontAppearanceEnabled())
+
     fun isModuleUserEnabled(): Boolean = ActionConfig.getBooleanForHook(
         ActionConfig.KEY_MODULE_USER_ENABLED,
         ActionConfig.DEFAULT_MODULE_USER_ENABLED
     )
 
-    fun isModuleActivated(): Boolean = runtimeModuleActivated
+    fun isModuleActivated(): Boolean = isModuleUserEnabled() && runtimeModuleActivated
 
     /**
      * The swipe_actions value is authoritative. The copied wetype_settings value
      * is only a legacy fallback for installs that predate ui_appearance_enabled.
      */
-    fun isAppearanceEnabled(): Boolean = runtimeModuleActivated && runtimeAppearanceEnabled
+    fun isAppearanceEnabled(): Boolean = isModuleActivated() && runtimeAppearanceEnabled
 
     private fun isAppearanceSectionEnabled(key: String, defaultValue: Boolean): Boolean =
         isAppearanceEnabled() &&

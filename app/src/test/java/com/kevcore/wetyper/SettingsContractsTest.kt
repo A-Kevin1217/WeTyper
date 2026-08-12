@@ -36,7 +36,7 @@ class SettingsBackgroundSamplingPolicyTest {
         val source = app.indexOf(".layerBackdrop(pristineSettingsBackdrop)")
         val content = app.indexOf("WeTyperSettingsScreen(settingsPrefs, colors)")
         assertTrue(source >= 0 && content > source)
-        assertTrue(app.contains("key(backgroundPath, backgroundBlurAmount, renderQuality)"))
+        assertTrue(app.contains("key(backgroundPath, backgroundBlurAmount, renderQuality, backgroundScaleMode)"))
         assertTrue(app.contains("SettingsBackgroundSamplingPolicy.shouldRenderPageBlur"))
         assertEquals(1, Regex("hazeSource\\(state = hazeState").findAll(app).count())
         assertFalse(app.substring(content).contains("layerBackdrop(pristineSettingsBackdrop)"))

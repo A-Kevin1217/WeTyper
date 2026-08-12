@@ -14,7 +14,8 @@ object ImeActionKeyColorRuntime {
 
     fun update(editorInfo: EditorInfo?): Boolean {
         val old = currentEditorInfo
-        currentEditorInfo = editorInfo?.let { source ->
+        if (editorInfo == null) return false
+        currentEditorInfo = editorInfo.let { source ->
             EditorInfo().apply {
                 imeOptions = source.imeOptions
                 inputType = source.inputType

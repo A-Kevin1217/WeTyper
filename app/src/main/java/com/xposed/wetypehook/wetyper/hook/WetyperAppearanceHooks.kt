@@ -91,6 +91,9 @@ private const val WETYPE_PANEL_DIAG_TAG = "WeTyperDiag"
 private const val WETYPE_NUMERIC_OWNER_DIAG_LIMIT = 4
 private const val WETYPE_WINDOW_BLUR_REFRESH_DEDUP_MS = 120L
 private const val WETYPE_WINDOW_BLUR_COALESCE_DELAY_MS = 48L
+private const val WETYPE_OVERLAY_MANAGED_VISIBILITY_TAG_KEY = 0x57545901
+private const val WETYPE_KEYBOARD_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.keyboard."
+private const val WETYPE_TOOLBAR_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.toolbar."
 
 private val WETYPE_EXACT_CHROME_PANEL_ROOTS = setOf(
     "com.tencent.wetype.plugin.hld.keyboard.S15CustomPhraseAndClipboardKeyboard",
@@ -433,6 +436,13 @@ internal object WeTypeAppearanceHooks {
     private val wallpaperBitmapCache = mutableMapOf<String, Bitmap>()
     @Volatile
     private var wallpaperProviderRetryAfterUptimeMs: Long = 0L
+    @Volatile
+    private var runtimeHostPackageName: String? = null
+
+    fun configureRuntimeHostPackage(packageName: String) {
+        val normalized = packageName.trim().takeIf(String::isNotEmpty) ?: return
+        runtimeHostPackageName = normalized
+    }
 
     private data class WallpaperSource(
         val file: File,
@@ -611,6 +621,16 @@ internal object WeTypeAppearanceHooks {
         override fun initialValue(): Boolean = false
     }
 
+    private fun shouldRunWindowBackgroundRuntime(): Boolean =
+        WeTypeSettings.isAppearanceEnabledXposed() &&
+            (ModernActionSettings.isWindowAppearanceEnabled() ||
+                ModernActionSettings.isBackgroundAppearanceEnabled())
+
+    private fun shouldRunPanelUnderlayRuntime(): Boolean =
+        panelWindowVisible &&
+            panelHideEnabled &&
+            shouldRunWindowBackgroundRuntime()
+
     private fun hookPanelInstanceLifecycle() {
         val hookedMethods = mutableSetOf<java.lang.reflect.Method>()
         val externalPanels = WETYPE_TRANSPARENT_PANEL_CLASSES.mapNotNull { className ->
@@ -642,7 +662,11 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun reconcilePanelInstances(inputMethodService: Any) {
-        if (!panelWindowVisible || !panelHideEnabled) return
+        if (!shouldRunPanelUnderlayRuntime()) return
+        if (!isCompatibleWeTypeImeService(inputMethodService)) {
+            forgetIncompatibleImeService(inputMethodService, "panelReconcile")
+            return
+        }
         val root = resolveRootView(inputMethodService) ?: return
         fun visit(view: View) {
             when (view.javaClass.name) {
@@ -663,7 +687,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun reconcilePanelInstance(view: View?) {
-        if (!panelWindowVisible || !panelHideEnabled) return
+        if (!shouldRunPanelUnderlayRuntime()) return
         val panelRoot = view?.takeIf { it.javaClass.name in WETYPE_TRANSPARENT_PANEL_CLASSES } ?: return
         clearActivePanelBackgroundSurfaces(panelRoot)
         ensurePanelAttachListener(panelRoot)
@@ -682,6 +706,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun registerPanelRoot(container: ViewGroup, panelRoot: View) {
+        if (!shouldRunPanelUnderlayRuntime()) return
         synchronized(panelInstanceLock) {
             panelRootsByContainer.getOrPut(container) { WeakHashMap() }[panelRoot] = true
             panelContainerByRoot[panelRoot] = WeakReference(container)
@@ -737,6 +762,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun ensurePanelLayoutRegistration(container: ViewGroup) {
+        if (!shouldRunPanelUnderlayRuntime()) return
         val observer = container.viewTreeObserver
         if (!observer.isAlive) return
         var previous: PanelLayoutRegistration? = null
@@ -769,6 +795,11 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun schedulePanelUnderlaySync(container: ViewGroup) {
+        if (!shouldRunPanelUnderlayRuntime()) {
+            restorePanelUnderlay(container)
+            removePanelLayoutRegistration(container)
+            return
+        }
         ensurePanelLayoutRegistration(container)
         val shouldPost = synchronized(panelInstanceLock) {
             if (panelSyncPosted[container] == true) {
@@ -782,8 +813,10 @@ internal object WeTypeAppearanceHooks {
         val posted = HookEnvironment.postTracked(container) {
             synchronized(panelInstanceLock) { panelSyncPosted.remove(container) }
             syncPanelUnderlay(container)
-            HookEnvironment.postTracked(container, 48L) { syncPanelUnderlay(container) }
-            HookEnvironment.postTracked(container, 144L) { syncPanelUnderlay(container) }
+            if (shouldRunPanelUnderlayRuntime()) {
+                HookEnvironment.postTracked(container, 48L) { syncPanelUnderlay(container) }
+                HookEnvironment.postTracked(container, 144L) { syncPanelUnderlay(container) }
+            }
         }
         if (!posted) {
             synchronized(panelInstanceLock) { panelSyncPosted.remove(container) }
@@ -792,7 +825,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun syncPanelUnderlay(container: ViewGroup) {
-        if (!panelWindowVisible || !panelHideEnabled) {
+        if (!shouldRunPanelUnderlayRuntime()) {
             restorePanelUnderlay(container)
             removePanelLayoutRegistration(container)
             return
@@ -861,6 +894,7 @@ internal object WeTypeAppearanceHooks {
             }
             underlays.forEach { underlay ->
                 if (underlay !in visibleRoots &&
+                    !isRelatedToVisiblePanelRoot(underlay, visibleRoots) &&
                     underlay.visibility == View.VISIBLE &&
                     underlay.isShown
                 ) {
@@ -872,9 +906,11 @@ internal object WeTypeAppearanceHooks {
             }
         }
         rootsToRestore.forEach { (view, original) ->
-            if (view.visibility == View.INVISIBLE) view.visibility = original
+            if (view.visibility == View.INVISIBLE && isOverlayManagedVisibility(view)) {
+                setOverlayManagedVisibility(view, original)
+            }
         }
-        toHide.forEach { it.visibility = View.INVISIBLE }
+        toHide.forEach { setOverlayManagedVisibility(it, View.INVISIBLE) }
     }
 
     private fun resolvePanelUnderlays(container: ViewGroup): List<View> {
@@ -925,7 +961,9 @@ internal object WeTypeAppearanceHooks {
                 .orEmpty()
         }
         originals.forEach { (view, original) ->
-            if (view.visibility == View.INVISIBLE) view.visibility = original
+            if (view.visibility == View.INVISIBLE && isOverlayManagedVisibility(view)) {
+                setOverlayManagedVisibility(view, original)
+            }
         }
     }
 
@@ -978,7 +1016,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun registerInternalSettingPanel(view: View?) {
-        if (!panelWindowVisible || !panelHideEnabled) return
+        if (!shouldRunPanelUnderlayRuntime()) return
         val overlay = view?.takeIf {
             it.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES &&
                 hasAncestorClass(it, WETYPE_SETTINGS_KEYBOARD_CLASS)
@@ -995,6 +1033,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleInternalSettingOverlayReconcile(overlay: View) {
+        if (!shouldRunPanelUnderlayRuntime()) return
         val reconcile = {
             reconcileInternalSettingPanelInstance(overlay)
             Unit
@@ -1003,7 +1042,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun reconcileInternalSettingPanelInstance(view: View?) {
-        if (!panelWindowVisible || !panelHideEnabled) return
+        if (!shouldRunPanelUnderlayRuntime()) return
         val overlay = view?.takeIf {
             it.javaClass.name in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES
         } ?: return
@@ -1034,6 +1073,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun ensureInternalSettingLayoutRegistration(container: ViewGroup) {
+        if (!shouldRunPanelUnderlayRuntime()) return
         val observer = container.viewTreeObserver
         if (!observer.isAlive) return
         var previous: PanelLayoutRegistration? = null
@@ -1066,6 +1106,11 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleInternalSettingUnderlaySync(container: ViewGroup) {
+        if (!shouldRunPanelUnderlayRuntime()) {
+            restoreInternalSettingUnderlay(container)
+            removeInternalSettingLayoutRegistration(container)
+            return
+        }
         ensureInternalSettingLayoutRegistration(container)
         val shouldPost = synchronized(panelInstanceLock) {
             if (internalSettingSyncPosted[container] == true) {
@@ -1079,8 +1124,10 @@ internal object WeTypeAppearanceHooks {
         val posted = HookEnvironment.postTracked(container) {
             synchronized(panelInstanceLock) { internalSettingSyncPosted.remove(container) }
             syncInternalSettingUnderlay(container)
-            HookEnvironment.postTracked(container, 48L) { syncInternalSettingUnderlay(container) }
-            HookEnvironment.postTracked(container, 144L) { syncInternalSettingUnderlay(container) }
+            if (shouldRunPanelUnderlayRuntime()) {
+                HookEnvironment.postTracked(container, 48L) { syncInternalSettingUnderlay(container) }
+                HookEnvironment.postTracked(container, 144L) { syncInternalSettingUnderlay(container) }
+            }
         }
         if (!posted) {
             synchronized(panelInstanceLock) { internalSettingSyncPosted.remove(container) }
@@ -1089,7 +1136,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun syncInternalSettingUnderlay(container: ViewGroup) {
-        if (!panelWindowVisible || !panelHideEnabled) {
+        if (!shouldRunPanelUnderlayRuntime()) {
             restoreInternalSettingUnderlay(container)
             removeInternalSettingLayoutRegistration(container)
             return
@@ -1119,7 +1166,7 @@ internal object WeTypeAppearanceHooks {
                 true
             }
         }
-        toHide.forEach { it.visibility = View.INVISIBLE }
+        toHide.forEach { setOverlayManagedVisibility(it, View.INVISIBLE) }
     }
 
     private fun resolveInternalSettingUnderlays(container: ViewGroup): List<View> {
@@ -1212,7 +1259,9 @@ internal object WeTypeAppearanceHooks {
                 .orEmpty()
         }
         originals.forEach { (view, original) ->
-            if (view.visibility == View.INVISIBLE) view.visibility = original
+            if (view.visibility == View.INVISIBLE && isOverlayManagedVisibility(view)) {
+                setOverlayManagedVisibility(view, original)
+            }
         }
     }
 
@@ -1224,6 +1273,20 @@ internal object WeTypeAppearanceHooks {
         }
         return false
     }
+
+    private fun setOverlayManagedVisibility(view: View, visibility: Int) {
+        view.visibility = visibility
+        view.setTag(
+            WETYPE_OVERLAY_MANAGED_VISIBILITY_TAG_KEY,
+            if (visibility == View.INVISIBLE) true else null
+        )
+    }
+
+    private fun isOverlayManagedVisibility(view: View): Boolean =
+        view.getTag(WETYPE_OVERLAY_MANAGED_VISIBILITY_TAG_KEY) == true
+
+    private fun isRelatedToVisiblePanelRoot(view: View, visibleRoots: Set<View>): Boolean =
+        visibleRoots.any { root -> isViewInside(root, view) || isViewInside(view, root) }
 
     private fun hasAncestorClass(view: View, className: String): Boolean {
         var current = view.parent as? View
@@ -1482,13 +1545,17 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun onComputeInsets(inputMethodService: Any, insets: InputMethodService.Insets?) {
-                runCatching {
-                    if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
-                        onWindowInactive(inputMethodService, removeCarrier = true, reason = "appearanceDisabled")
-                        return@runCatching
-                    }
-                    val state = getWindowState(inputMethodService)
-                    val softInputWindow = inputMethodService.invokeMethodAs<Any>("getWindow") ?: return@runCatching
+        if (!isCompatibleWeTypeImeService(inputMethodService)) {
+            forgetIncompatibleImeService(inputMethodService, "computeInsets")
+            return
+        }
+        runCatching {
+            if (!shouldRunWindowBackgroundRuntime()) {
+                onWindowInactive(inputMethodService, removeCarrier = true, reason = "appearanceDisabled")
+                return@runCatching
+            }
+            val state = getWindowState(inputMethodService)
+            val softInputWindow = inputMethodService.invokeMethodAs<Any>("getWindow") ?: return@runCatching
             val window = softInputWindow.invokeMethodAs<Window>("getWindow") ?: return@runCatching
             val rootHeight = window.decorView.rootView?.height?.takeIf { it > 0 }
                 ?: window.decorView.height.takeIf { it > 0 }
@@ -1520,10 +1587,14 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun onWindowStage(inputMethodService: Any, stage: String) {
+        if (!isCompatibleWeTypeImeService(inputMethodService)) {
+            forgetIncompatibleImeService(inputMethodService, stage)
+            return
+        }
         if (stage == "onStartInputView") {
             ModernExpandedCandidateHooks.onImeLifecycleBoundary(stage)
         }
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
+        if (!shouldRunWindowBackgroundRuntime()) {
             onWindowInactive(inputMethodService, removeCarrier = true, reason = "appearanceDisabled")
             return
         }
@@ -1558,7 +1629,8 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleWindowBlur(inputMethodService: Any) {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
+        if (!shouldRunWindowBackgroundRuntime()) return
+        if (!isCompatibleWeTypeImeService(inputMethodService)) return
         val state = getWindowState(inputMethodService)
         if (!state.windowVisible) return
         val now = SystemClock.uptimeMillis()
@@ -1570,7 +1642,7 @@ internal object WeTypeAppearanceHooks {
                 val token = ++state.blurApplyToken
                 mainHandler.postDelayed(
                     {
-                        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return@postDelayed
+                        if (!shouldRunWindowBackgroundRuntime()) return@postDelayed
                         val latestState = getWindowState(inputMethodService)
                         latestState.windowBackgroundPending = false
                         applyWindowBlurWhenReady(inputMethodService, token, 0)
@@ -1593,14 +1665,18 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun applyWindowBlurWhenReady(inputMethodService: Any, token: Int, attempt: Int) {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
+        if (!shouldRunWindowBackgroundRuntime()) return
+        if (!isCompatibleWeTypeImeService(inputMethodService)) {
+            forgetIncompatibleImeService(inputMethodService, "blurReady")
+            return
+        }
         if (!isMainThread()) {
             mainHandler.post { applyWindowBlurWhenReady(inputMethodService, token, attempt) }
             return
         }
         runCatching {
             val state = getWindowState(inputMethodService)
-            if (!WeTypeSettings.isAppearanceEnabledXposed()) {
+            if (!shouldRunWindowBackgroundRuntime()) {
                 onWindowInactive(inputMethodService, removeCarrier = true, reason = "appearanceDisabled")
                 return
             }
@@ -1644,7 +1720,8 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun scheduleBackgroundSettle(inputMethodService: Any, token: Int, remaining: Int) {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
+        if (!shouldRunWindowBackgroundRuntime()) return
+        if (!isCompatibleWeTypeImeService(inputMethodService)) return
         if (remaining <= 0) return
         if (!isMainThread()) {
             mainHandler.post { scheduleBackgroundSettle(inputMethodService, token, remaining) }
@@ -1662,7 +1739,7 @@ internal object WeTypeAppearanceHooks {
 
             decorView.postDelayed({
                 runCatching {
-                    if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return@runCatching
+                    if (!shouldRunWindowBackgroundRuntime()) return@runCatching
                     val latestState = getWindowState(inputMethodService)
                     if (latestState.blurApplyToken != token) return@runCatching
                     if (!latestState.windowVisible || !latestState.blurEligible) return@runCatching
@@ -1694,7 +1771,8 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun applyWindowCorner(inputMethodService: Any) {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
+        if (!ModernActionSettings.isWindowAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
+        if (!isCompatibleWeTypeImeService(inputMethodService)) return
         if (!isMainThread()) {
             mainHandler.post { applyWindowCorner(inputMethodService) }
             return
@@ -1864,7 +1942,7 @@ internal object WeTypeAppearanceHooks {
         contentView: View,
         state: WeTypeWindowState
     ) {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
+        if (!ModernActionSettings.isWindowAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
             removeFloatKeyboardCarrier(state)
             return
         }
@@ -2326,7 +2404,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun shouldKeepKeyboardBackgroundsHidden(): Boolean {
-        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
+        if (!shouldRunWindowBackgroundRuntime()) {
             return false
         }
         return ModernActionSettings.isWindowBlurEnabled() ||
@@ -2355,6 +2433,74 @@ internal object WeTypeAppearanceHooks {
             if (containsFloatPackageView(group.getChildAt(index))) return true
         }
         return false
+    }
+
+    private fun isCompatibleWeTypeImeService(inputMethodService: Any): Boolean {
+        if (inputMethodService !is InputMethodService) return false
+        if (isConfiguredRuntimeHostPackage(inputMethodService)) return true
+        if (hasClassInHierarchy(inputMethodService, WETYPE_HLD_SERVICE_CLASS)) return true
+        val root = resolveRootView(inputMethodService) ?: return false
+        return containsWeTypeRuntimeView(root, maxDepth = 12)
+    }
+
+    private fun isConfiguredRuntimeHostPackage(inputMethodService: InputMethodService): Boolean {
+        val configured = runtimeHostPackageName?.takeIf(String::isNotBlank) ?: return false
+        if (inputMethodService.packageName == configured) return true
+        val contextPackage = (inputMethodService as? Context)?.packageName
+        if (contextPackage == configured) return true
+        return inputMethodService.applicationContext?.packageName == configured
+    }
+
+    private fun hasClassInHierarchy(instance: Any, className: String): Boolean {
+        var current: Class<*>? = instance.javaClass
+        while (current != null) {
+            if (current.name == className) return true
+            current = current.superclass
+        }
+        return false
+    }
+
+    private fun containsWeTypeRuntimeView(view: View, maxDepth: Int): Boolean {
+        val className = view.javaClass.name
+        if (isWeTypeRuntimeViewClass(className)) return true
+        if (maxDepth <= 0) return false
+        val group = view as? ViewGroup ?: return false
+        for (index in 0 until group.childCount) {
+            if (containsWeTypeRuntimeView(group.getChildAt(index), maxDepth - 1)) return true
+        }
+        return false
+    }
+
+    private fun isWeTypeRuntimeViewClass(className: String): Boolean =
+        className == WETYPE_IME_CANDIDATE_VIEW_CLASS ||
+            className in FLOAT_KEYBOARD_VIEW_CLASSES ||
+            className in WETYPE_TRANSPARENT_PANEL_CLASSES ||
+            className in WETYPE_INTERNAL_SETTING_OVERLAY_CLASSES ||
+            className.startsWith(WETYPE_KEYBOARD_PACKAGE_PREFIX) ||
+            className.startsWith(WETYPE_TOOLBAR_PACKAGE_PREFIX) ||
+            className.startsWith(WETYPE_FLOATVIEW_PACKAGE_PREFIX) ||
+            className.startsWith(WETYPE_TRANSLATION_PACKAGE_PREFIX)
+
+    private fun forgetIncompatibleImeService(inputMethodService: Any, reason: String) {
+        if (!isMainThread()) {
+            mainHandler.post { forgetIncompatibleImeService(inputMethodService, reason) }
+            return
+        }
+        val state = synchronized(weTypeWindowStates) {
+            weTypeWindowStates.remove(inputMethodService)
+        } ?: return
+        state.windowVisible = false
+        state.blurEligible = false
+        state.computedVisibleImeHeightPx = null
+        state.blurApplyToken++
+        hideBackgroundCarrier(state)
+        removeBackgroundCarrier(state)
+        removeFloatKeyboardCarrier(state)
+        restoreAllPanelInstanceUnderlays(clearTrackedOverlays = true)
+        if (currentInputMethodService === inputMethodService) {
+            currentInputMethodService = null
+        }
+        Log.i("Diagnostic: Skip incompatible IME service for WeType appearance reason=$reason class=${inputMethodService.javaClass.name}")
     }
 
     private fun getWindowState(inputMethodService: Any): WeTypeWindowState =

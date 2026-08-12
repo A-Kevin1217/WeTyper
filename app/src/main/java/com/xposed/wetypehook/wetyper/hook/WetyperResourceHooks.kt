@@ -112,7 +112,7 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 internal object WeTypeResourceHooks {
-    private const val WETYPE_RESOURCE_PACKAGE = "com.tencent.wetype"
+    private const val WETYPE_CANONICAL_RESOURCE_PACKAGE = "com.tencent.wetype"
     private const val WETYPE_DRAWABLE_R_CLASS = "com.tencent.wetype.plugin.hld.r"
     private const val WETYPE_COLOR_R_CLASS = "com.tencent.wetype.plugin.hld.p"
     private const val WETYPE_ATTR_R_CLASS = "com.tencent.wetype.plugin.hld.o"
@@ -665,17 +665,39 @@ internal object WeTypeResourceHooks {
         cachedAppearanceColorParams = emptyMap()
         cachedKeyboardKeyCornerPx = UNRESOLVED_KEY_CORNER_PX
         imeButtonFillRoleCache.clear()
-        candidateItemRootAppliedLeftPaddingPx.clear()
-        candidatePinyinAppliedPaddingPx.clear()
-        candidateAppliedCorners.clear()
-        candidateBackgroundStyles.clear()
-        candidateTextStyles.clear()
-        candidateStyleResources.clear()
-        refreshBoundCandidateItems()
-        refreshCandidatePinyinMargins()
-        refreshToolbarAppearance()
-        refreshToolbarLogos()
+        if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+            candidateItemRootAppliedLeftPaddingPx.clear()
+            candidatePinyinAppliedPaddingPx.clear()
+            candidateAppliedCorners.clear()
+            candidateBackgroundStyles.clear()
+            candidateTextStyles.clear()
+            candidateStyleResources.clear()
+            refreshBoundCandidateItems()
+            refreshCandidatePinyinMargins()
+        } else {
+            clearCandidateAppearanceForHotReload()
+        }
+        if (isToolbarIconRuntimeEnabled()) refreshToolbarAppearance()
+        if (isLogoFontRuntimeEnabled()) refreshToolbarLogos()
+        onDisabledAppearanceSectionsReloaded()
         Log.i("Success: WeType appearance runtime reload — appearance and candidate caches cleared")
+    }
+
+    fun onDisabledAppearanceSectionsReloaded() {
+        if (!ModernActionSettings.isCandidateAppearanceEnabled()) {
+            clearCandidateAppearanceForHotReload()
+        }
+        if (!isToolbarIconRuntimeEnabled()) {
+            refreshToolbarAppearance()
+        }
+        if (!isLogoFontRuntimeEnabled()) {
+            invalidateResolvedFontTypeface()
+            originalFloatTextsByKey.clear()
+            imeButtonMainTextCache.clear()
+            imeButtonFloatTextCache.clear()
+            imeButtonLastKeyIds.clear()
+            refreshToolbarLogos()
+        }
     }
 
     /**
@@ -1418,20 +1440,26 @@ internal object WeTypeResourceHooks {
             hostResourceFieldIdCache[cacheKey] = id
             return id
         }
-        val identifier = currentHostResources()?.let { resources ->
-            runCatching {
-                resources.getIdentifier(fieldName, expectedType, WETYPE_RESOURCE_PACKAGE)
-            }.getOrNull()
-        }?.takeIf { isCompatibleHostResourceId(it, expectedType) }
-        if (identifier != null) hostResourceFieldIdCache[cacheKey] = identifier
-        return identifier
+        val resources = currentHostResources()
+        currentHostResourcePackages().forEach { packageName ->
+            val identifier = resources?.let {
+                runCatching {
+                    it.getIdentifier(fieldName, expectedType, packageName)
+                }.getOrNull()
+            }?.takeIf { isCompatibleHostResourceId(it, expectedType) }
+            if (identifier != null) {
+                hostResourceFieldIdCache[cacheKey] = identifier
+                return identifier
+            }
+        }
+        return null
     }
 
     private fun isCompatibleHostResourceId(resId: Int, expectedType: String?): Boolean {
         if (resId == 0 || resId == View.NO_ID) return false
         val resources = currentHostResources() ?: return true
         return runCatching {
-            resources.getResourcePackageName(resId) == WETYPE_RESOURCE_PACKAGE &&
+            isWeTypeResourcePackage(resources.getResourcePackageName(resId)) &&
                 (expectedType == null || resources.getResourceTypeName(resId) == expectedType)
         }.getOrDefault(false)
     }
@@ -1441,6 +1469,23 @@ internal object WeTypeResourceHooks {
         val application = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
         application?.resources
     }.getOrNull()
+
+    private fun currentHostPackageName(): String? = runCatching {
+        val activityThread = Class.forName("android.app.ActivityThread")
+        val application = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
+        application?.packageName
+    }.getOrNull()
+
+    private fun currentHostResourcePackages(): Set<String> {
+        val packages = LinkedHashSet<String>()
+        packages += WETYPE_CANONICAL_RESOURCE_PACKAGE
+        currentHostPackageName()?.takeUnless(String::isBlank)?.let(packages::add)
+        return packages
+    }
+
+    private fun isWeTypeResourcePackage(packageName: String): Boolean =
+        packageName == WETYPE_CANONICAL_RESOURCE_PACKAGE ||
+            packageName == currentHostPackageName()
 
     /**
      * Finds obfuscated host R classes by structure once. Source field names survive shrinking, while
@@ -1456,10 +1501,10 @@ internal object WeTypeResourceHooks {
                 WETYPE_COLOR_R_CLASS,
                 WETYPE_DRAWABLE_R_CLASS,
                 WETYPE_ID_R_CLASS,
-                "$WETYPE_RESOURCE_PACKAGE.R\$attr",
-                "$WETYPE_RESOURCE_PACKAGE.R\$color",
-                "$WETYPE_RESOURCE_PACKAGE.R\$drawable",
-                "$WETYPE_RESOURCE_PACKAGE.R\$id"
+                "$WETYPE_CANONICAL_RESOURCE_PACKAGE.R\$attr",
+                "$WETYPE_CANONICAL_RESOURCE_PACKAGE.R\$color",
+                "$WETYPE_CANONICAL_RESOURCE_PACKAGE.R\$drawable",
+                "$WETYPE_CANONICAL_RESOURCE_PACKAGE.R\$id"
             )
             val discoveredNames = hostDexClassNames(HOST_RESOURCE_CLASS_PREFIX)
                 .asSequence()
@@ -1868,28 +1913,28 @@ internal object WeTypeResourceHooks {
                     "ime_color_btn_green_bg" to KeyAttrRole.SendFill,
                     "ime_color_btn_brand_bg" to KeyAttrRole.SendFill,
                     "ime_color_btn_theme_bg" to KeyAttrRole.SendFill,
-                    "ime_color_btn_enter_bg" to KeyAttrRole.FunctionFill,
+                    "ime_color_btn_enter_bg" to KeyAttrRole.ActionFill,
                     "ime_color_btn_send_bg" to KeyAttrRole.SendFill,
                     "ime_color_btn_white_press" to KeyAttrRole.NormalPressed,
                     "ime_color_btn_grey_press" to KeyAttrRole.FunctionPressed,
                     "ime_color_btn_green_press" to KeyAttrRole.ActionPressed,
                     "ime_color_btn_brand_press" to KeyAttrRole.ActionPressed,
                     "ime_color_btn_theme_press" to KeyAttrRole.ActionPressed,
-                    "ime_color_btn_enter_press" to KeyAttrRole.FunctionPressed,
+                    "ime_color_btn_enter_press" to KeyAttrRole.ActionPressed,
                     "ime_color_btn_send_press" to KeyAttrRole.ActionPressed,
                     "ime_key_white_pressed_mask_color" to KeyAttrRole.NormalPressed,
                     "ime_key_grey_pressed_mask_color" to KeyAttrRole.FunctionPressed,
                     "ime_key_green_pressed_mask_color" to KeyAttrRole.ActionPressed,
                     "ime_key_brand_pressed_mask_color" to KeyAttrRole.ActionPressed,
                     "ime_key_theme_pressed_mask_color" to KeyAttrRole.ActionPressed,
-                    "ime_key_enter_pressed_mask_color" to KeyAttrRole.FunctionPressed,
+                    "ime_key_enter_pressed_mask_color" to KeyAttrRole.ActionPressed,
                     "ime_key_send_pressed_mask_color" to KeyAttrRole.ActionPressed,
                     "ime_color_btn_white_shadow" to KeyAttrRole.NormalShadow,
                     "ime_color_btn_grey_shadow" to KeyAttrRole.FunctionShadow,
                     "ime_color_btn_green_shadow" to KeyAttrRole.SendShadow,
                     "ime_color_btn_brand_shadow" to KeyAttrRole.SendShadow,
                     "ime_color_btn_theme_shadow" to KeyAttrRole.SendShadow,
-                    "ime_color_btn_enter_shadow" to KeyAttrRole.FunctionShadow,
+                    "ime_color_btn_enter_shadow" to KeyAttrRole.ActionShadow,
                     "ime_color_btn_send_shadow" to KeyAttrRole.SendShadow,
                     // Dark-mode key shadow: the layout color arrays use this shared black-50%
                     // attribute as their dark slot for both white and grey keys. It is referenced
@@ -1910,28 +1955,28 @@ internal object WeTypeResourceHooks {
                     "ime_key_green_color" to KeyAttrRole.SendFill,
                     "ime_key_brand_color" to KeyAttrRole.SendFill,
                     "ime_key_theme_color" to KeyAttrRole.SendFill,
-                    "ime_key_enter_color" to KeyAttrRole.FunctionFill,
+                    "ime_key_enter_color" to KeyAttrRole.ActionFill,
                     "ime_key_send_color" to KeyAttrRole.SendFill,
                     "ime_key_white_press_color" to KeyAttrRole.NormalPressed,
                     "ime_key_grey_press_color" to KeyAttrRole.FunctionPressed,
                     "ime_key_green_press_color" to KeyAttrRole.ActionPressed,
                     "ime_key_brand_press_color" to KeyAttrRole.ActionPressed,
                     "ime_key_theme_press_color" to KeyAttrRole.ActionPressed,
-                    "ime_key_enter_press_color" to KeyAttrRole.FunctionPressed,
+                    "ime_key_enter_press_color" to KeyAttrRole.ActionPressed,
                     "ime_key_send_press_color" to KeyAttrRole.ActionPressed,
                     "ime_key_white_pressed_color" to KeyAttrRole.NormalPressed,
                     "ime_key_grey_pressed_color" to KeyAttrRole.FunctionPressed,
                     "ime_key_green_pressed_color" to KeyAttrRole.ActionPressed,
                     "ime_key_brand_pressed_color" to KeyAttrRole.ActionPressed,
                     "ime_key_theme_pressed_color" to KeyAttrRole.ActionPressed,
-                    "ime_key_enter_pressed_color" to KeyAttrRole.FunctionPressed,
+                    "ime_key_enter_pressed_color" to KeyAttrRole.ActionPressed,
                     "ime_key_send_pressed_color" to KeyAttrRole.ActionPressed,
                     "ime_key_white_shadow_color" to KeyAttrRole.NormalShadow,
                     "ime_key_grey_shadow_color" to KeyAttrRole.FunctionShadow,
                     "ime_key_green_shadow_color" to KeyAttrRole.SendShadow,
                     "ime_key_brand_shadow_color" to KeyAttrRole.SendShadow,
                     "ime_key_theme_shadow_color" to KeyAttrRole.SendShadow,
-                    "ime_key_enter_shadow_color" to KeyAttrRole.FunctionShadow,
+                    "ime_key_enter_shadow_color" to KeyAttrRole.ActionShadow,
                     "ime_key_send_shadow_color" to KeyAttrRole.SendShadow,
                     "ime_key_white_border_color" to KeyAttrRole.Border,
                     "ime_key_grey_border_color" to KeyAttrRole.Border,
@@ -1966,7 +2011,9 @@ internal object WeTypeResourceHooks {
                 val role = keyAttrRoles[attrResId] ?: return@hookAfter
                 val outValue = param.args[1] as? TypedValue ?: return@hookAfter
                 val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
-                if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
+                if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                    !WeTypeSettings.isAppearanceEnabledXposed()
+                ) return@hookAfter
                 val replacement = resolveKeyReplacement(theme.resources, role) ?: return@hookAfter
                 applyColorToTypedValue(outValue, replacement)
                 recordKeyThemeActualHit(role, attrResId)
@@ -2025,7 +2072,9 @@ internal object WeTypeResourceHooks {
         )
             .forEach { it.isAccessible = true }
         bgColorSetter?.hookAfter { param ->
-            if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
+            if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                !WeTypeSettings.isAppearanceEnabledXposed()
+            ) return@hookAfter
             val button = param.thisObject ?: return@hookAfter
             refreshImeButtonFillRole(
                 button,
@@ -2035,7 +2084,9 @@ internal object WeTypeResourceHooks {
             )
         }
         bgColorGetter.hookAfter { param ->
-            if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
+            if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                !WeTypeSettings.isAppearanceEnabledXposed()
+            ) return@hookAfter
             val button = param.thisObject ?: return@hookAfter
             val originalColor = param.result as? Int ?: return@hookAfter
             if (originalColor == Color.TRANSPARENT) return@hookAfter
@@ -2320,8 +2371,9 @@ internal object WeTypeResourceHooks {
             method.parameterTypes.any { it == Canvas::class.java }
 
     private fun applyT9SymbolDividerPaintColor(drawer: Any, keyboardHint: View? = null) {
-        if (!WeTypeSettings.isAppearanceEnabledXposed()) return
-        if (!ModernActionSettings.isColorBorderAppearanceEnabled()) return
+        if (!ModernActionSettings.isColorBorderAppearanceEnabled() ||
+            !WeTypeSettings.isAppearanceEnabledXposed()
+        ) return
         val verifiedDrawerType = KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(
             selfDrawDrawerType(drawer)
         )
@@ -2570,7 +2622,9 @@ internal object WeTypeResourceHooks {
             val bgCornerGetter = resolveKeyDataBgCornerGetter()
                 ?: error("Failed to resolve KeyData.bgCorner getter")
             bgCornerGetter.hookAfter { param ->
-                if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
+                if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                    !WeTypeSettings.isAppearanceEnabledXposed()
+                ) return@hookAfter
                 param.result = resolveKeyboardKeyCornerDesignRadius().toFloat()
             }
             hookT9SymbolRailFinalCorner()
@@ -2630,7 +2684,9 @@ internal object WeTypeResourceHooks {
         } ?: return
         cornerGetter.isAccessible = true
         cornerGetter.hookAfter { param ->
-            if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
+            if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                !WeTypeSettings.isAppearanceEnabledXposed()
+            ) return@hookAfter
             if (!isT9SymbolRailButton(param.thisObject ?: return@hookAfter)) return@hookAfter
             param.result = resolveKeyboardKeyCornerPx()
         }
@@ -4206,7 +4262,7 @@ internal object WeTypeResourceHooks {
                     HostKeyThemeAttrPolicy.Role.ActionPressed -> KeyAttrRole.ActionPressed
                     HostKeyThemeAttrPolicy.Role.NormalShadow -> KeyAttrRole.NormalShadow
                     HostKeyThemeAttrPolicy.Role.FunctionShadow -> KeyAttrRole.FunctionShadow
-                    HostKeyThemeAttrPolicy.Role.ActionShadow -> KeyAttrRole.SendShadow
+                    HostKeyThemeAttrPolicy.Role.ActionShadow -> KeyAttrRole.ActionShadow
                     HostKeyThemeAttrPolicy.Role.Border -> KeyAttrRole.Border
                     HostKeyThemeAttrPolicy.Role.Divider -> KeyAttrRole.Divider
                 }
@@ -4287,6 +4343,7 @@ internal object WeTypeResourceHooks {
                 ImeActionKeyRolePolicy.Role.SEND,
                 resources
             )
+            KeyAttrRole.ActionShadow -> ImeActionKeyColorRuntime.colors(resources).shadow
             else -> {
                 val groupId = if (isDarkMode) DARK_KEY_SHADOW_COLOR_GROUP_ID else LIGHT_KEY_SHADOW_COLOR_GROUP_ID
                 WeTypeSettings.getAppearanceColorXposed(groupId, resources)
@@ -4351,7 +4408,11 @@ internal object WeTypeResourceHooks {
         resources: Resources,
         observedHostColor: Int?
     ): Boolean {
-        val configDark = isDarkMode(resources)
+        val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val configDark = nightMode == Configuration.UI_MODE_NIGHT_YES
+        if (nightMode == Configuration.UI_MODE_NIGHT_YES ||
+            nightMode == Configuration.UI_MODE_NIGHT_NO
+        ) return configDark
         val color = observedHostColor ?: return configDark
         if (Color.alpha(color) == 0 && (color and 0x00FFFFFF) == 0) return configDark
         val luminance = (
@@ -4444,7 +4505,7 @@ internal object WeTypeResourceHooks {
                 ),
                 WeTypeSettings.getCandidateBackgroundAlphaXposed(darkMode, firstCandidate)
             ),
-            corner = WeTypeSettings.getCandidateBackgroundCornerXposed(firstCandidate).roundToInt()
+            corner = WeTypeSettings.getCandidateBackgroundCornerXposed(firstCandidate, resources).roundToInt()
         )
     }
 
@@ -4604,7 +4665,9 @@ internal object WeTypeResourceHooks {
 
     private fun resolveCandidateBackgroundColorResolvers(owner: Class<*>): List<Method> {
         val candidates = owner.declaredMethods.filter { method ->
-            Modifier.isPrivate(method.modifiers) &&
+            !Modifier.isStatic(method.modifiers) &&
+                !method.isBridge &&
+                !method.isSynthetic &&
                 method.parameterTypes.isEmpty() &&
                 method.returnType == Int::class.javaPrimitiveType
         }
@@ -4737,7 +4800,7 @@ internal object WeTypeResourceHooks {
                     clearToolbarHostLogoForegroundTint(imageView)
                 }
 
-                if (!WeTypeSettings.isAppearanceEnabledXposed()) return@replaceLogo
+                if (!isLogoFontRuntimeEnabled()) return@replaceLogo
                 if (WeTypeSettings.isLogoHideEnabledXposed()) {
                     imageView.visibility = View.INVISIBLE
                     if (param.method.name == "setImageDrawable") {
@@ -4812,7 +4875,10 @@ internal object WeTypeResourceHooks {
                 if (customLogoTintDepth.get() == true) return@skipCustomLogoTint
                 val imageView = param.thisObject as? android.widget.ImageView
                     ?: return@skipCustomLogoTint
-                if (!isToolbarHostLogoView(imageView) || !WeTypeSettings.isCustomLogoEnabledXposed()) {
+                if (!isLogoFontRuntimeEnabled() ||
+                    !isToolbarHostLogoView(imageView) ||
+                    !WeTypeSettings.isCustomLogoEnabledXposed()
+                ) {
                     return@skipCustomLogoTint
                 }
                 if (WeTypeSettings.isLogoHideEnabledXposed()) return@skipCustomLogoTint
@@ -4851,7 +4917,9 @@ internal object WeTypeResourceHooks {
                 ).hookBefore { param ->
                     val imageView = param.thisObject as? android.widget.ImageView
                         ?: return@hookBefore
-                    if (isToolbarHostLogoView(imageView)) ensureToolbarLogoBeforeDraw(imageView)
+                    if (isLogoFontRuntimeEnabled() && isToolbarHostLogoView(imageView)) {
+                        ensureToolbarLogoBeforeDraw(imageView)
+                    }
                 }
             }
             runCatching {
@@ -4860,7 +4928,9 @@ internal object WeTypeResourceHooks {
                 }.hookAfter { param ->
                     val imageView = param.thisObject as? android.widget.ImageView
                         ?: return@hookAfter
-                    if (isToolbarHostLogoView(imageView)) scheduleToolbarLogoReapply(imageView)
+                    if (isLogoFontRuntimeEnabled() && isToolbarHostLogoView(imageView)) {
+                        scheduleToolbarLogoReapply(imageView)
+                    }
                 }
             }
             runCatching {
@@ -4871,7 +4941,9 @@ internal object WeTypeResourceHooks {
                 ).apply { isAccessible = true }.hookAfter { param ->
                     val imageView = param.thisObject as? android.widget.ImageView
                         ?: return@hookAfter
-                    if (isToolbarHostLogoView(imageView)) scheduleToolbarLogoReapply(imageView)
+                    if (isLogoFontRuntimeEnabled() && isToolbarHostLogoView(imageView)) {
+                        scheduleToolbarLogoReapply(imageView)
+                    }
                 }
             }
             runCatching {
@@ -4881,7 +4953,9 @@ internal object WeTypeResourceHooks {
                 ).apply { isAccessible = true }.hookAfter { param ->
                     val imageView = param.thisObject as? android.widget.ImageView
                         ?: return@hookAfter
-                    if (isToolbarHostLogoView(imageView)) scheduleToolbarLogoReapply(imageView)
+                    if (isLogoFontRuntimeEnabled() && isToolbarHostLogoView(imageView)) {
+                        scheduleToolbarLogoReapply(imageView)
+                    }
                 }
             }
             runCatching {
@@ -4891,9 +4965,13 @@ internal object WeTypeResourceHooks {
                 ).apply { isAccessible = true }.hookAfter { param ->
                     val parent = param.thisObject as? View ?: return@hookAfter
                     val added = param.args.getOrNull(0) as? View ?: return@hookAfter
-                    bindToolbarItemContainer(parent)
-                    scheduleToolbarLogoReapplyInTree(added)
-                    bindToolbarItemContainer(added)
+                    if (isToolbarIconRuntimeEnabled()) {
+                        bindToolbarItemContainer(parent)
+                        bindToolbarItemContainer(added)
+                    }
+                    if (isLogoFontRuntimeEnabled()) {
+                        scheduleToolbarLogoReapplyInTree(added)
+                    }
                 }
             }
             runCatching {
@@ -4907,7 +4985,9 @@ internal object WeTypeResourceHooks {
                 ).apply { isAccessible = true }.hookAfter { param ->
                     val imageView = param.thisObject as? android.widget.ImageView
                         ?: return@hookAfter
-                    if (isToolbarHostLogoView(imageView)) scheduleToolbarLogoReapply(imageView)
+                    if (isLogoFontRuntimeEnabled() && isToolbarHostLogoView(imageView)) {
+                        scheduleToolbarLogoReapply(imageView)
+                    }
                 }
             }
             Log.i("Success: Hook WeType keyboard logo")
@@ -4965,6 +5045,11 @@ internal object WeTypeResourceHooks {
 
     private fun applySettingsBackButtonBackgroundTint(view: View) {
         if (!isWhitelistedSettingsBackButtonContainer(view)) return
+        if (!isToolbarIconRuntimeEnabled()) {
+            ViewCompat.setBackgroundTintList(view, null)
+            view.invalidate()
+            return
+        }
         val darkMode = isDarkMode(view.resources)
         val backgroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
             darkMode,
@@ -5038,6 +5123,10 @@ internal object WeTypeResourceHooks {
     }
 
     private fun scheduleToolbarLogoReapply(imageView: android.widget.ImageView) {
+        if (!isLogoFontRuntimeEnabled()) {
+            restoreNativeToolbarHostLogo(imageView)
+            return
+        }
         if (!isToolbarHostLogoView(imageView)) return
         imageView.post { reapplyToolbarLogo(imageView) }
         imageView.postDelayed({ reapplyToolbarLogo(imageView) }, 80L)
@@ -5056,7 +5145,7 @@ internal object WeTypeResourceHooks {
         applyToolbarHostLogoTints(imageView)
         if (customLogoSetDepth.get() == true) return
         rememberNativeToolbarHostLogoState(imageView)
-        if (!WeTypeSettings.isAppearanceEnabledXposed()) {
+        if (!isLogoFontRuntimeEnabled()) {
             imageView.visibility = View.VISIBLE
             restoreNativeToolbarHostLogo(imageView)
             return
@@ -5079,7 +5168,7 @@ internal object WeTypeResourceHooks {
         applyToolbarHostLogoTints(imageView)
         if (customLogoSetDepth.get() == true) return
         rememberNativeToolbarHostLogoState(imageView)
-        if (!WeTypeSettings.isAppearanceEnabledXposed()) {
+        if (!isLogoFontRuntimeEnabled()) {
             imageView.visibility = View.VISIBLE
             restoreNativeToolbarHostLogo(imageView)
             return
@@ -5220,6 +5309,12 @@ internal object WeTypeResourceHooks {
         val darkMode = isDarkMode(imageView.resources)
         clearToolbarHostLogoForegroundTint(imageView)
         val directParent = imageView.parent as? View ?: return
+        if (!isLogoFontRuntimeEnabled()) {
+            if (tintedToolbarHostLogoBackgrounds.remove(directParent) == true) {
+                directParent.backgroundTintList = null
+            }
+            return
+        }
         val backgroundArgb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
             darkMode,
             background = true,
@@ -5529,6 +5624,14 @@ internal object WeTypeResourceHooks {
         return resName.contains("dark", ignoreCase = true)
     }
 
+    private fun isLogoFontRuntimeEnabled(): Boolean =
+        ModernActionSettings.isLogoFontAppearanceEnabled() &&
+            WeTypeSettings.isAppearanceEnabledXposed()
+
+    private fun isToolbarIconRuntimeEnabled(): Boolean =
+        ModernActionSettings.isToolbarIconAppearanceEnabled() &&
+            WeTypeSettings.isAppearanceEnabledXposed()
+
     fun hookToolbarIconBackground() {
         runCatching {
             hookSettingsBackButtonBackgroundTint()
@@ -5537,6 +5640,7 @@ internal object WeTypeResourceHooks {
             android.view.View::class.java.getMethod(
                 "setBackgroundResource", Int::class.javaPrimitiveType
             ).hookAfter { param ->
+                if (!isToolbarIconRuntimeEnabled()) return@hookAfter
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (isToolbarItemContainer(view)) bindToolbarItemContainer(view)
             }
@@ -5544,11 +5648,13 @@ internal object WeTypeResourceHooks {
             android.view.View::class.java.getMethod(
                 "setBackground", Drawable::class.java
             ).hookAfter { param ->
+                if (!isToolbarIconRuntimeEnabled()) return@hookAfter
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (isToolbarItemContainer(view)) bindToolbarItemContainer(view)
             }
 
             View::class.java.getDeclaredMethod("onAttachedToWindow").hookAfter { param ->
+                if (!isToolbarIconRuntimeEnabled()) return@hookAfter
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (isToolbarItemContainer(view)) bindToolbarItemContainer(view)
             }
@@ -5580,7 +5686,7 @@ internal object WeTypeResourceHooks {
             if (cachedId != View.NO_ID && id == cachedId) return true
             if (id == toolbarLogoParentId) return true
             val semanticMatch = runCatching {
-                view.resources.getResourcePackageName(id) == WETYPE_RESOURCE_PACKAGE &&
+                isWeTypeResourcePackage(view.resources.getResourcePackageName(id)) &&
                     view.resources.getResourceTypeName(id) == "id" &&
                     view.resources.getResourceEntryName(id) == TOOLBAR_ITEM_CONTAINER_ID_NAME
             }.getOrDefault(false)
@@ -5622,6 +5728,13 @@ internal object WeTypeResourceHooks {
     private fun applyToolbarIconBackground(view: View) {
         if (toolbarDrawableTintDepth.get() == true || !isToolbarItemContainer(view)) return
         boundToolbarContainers[view] = true
+        if (!isToolbarIconRuntimeEnabled()) {
+            if (tintedToolbarContainers.remove(view) == true) {
+                ViewCompat.setBackgroundTintList(view, null)
+                view.invalidate()
+            }
+            return
+        }
         val argb = WeTypeSettings.resolveToolbarDrawableArgbXposed(
             isDarkMode(view.resources),
             background = true,
@@ -5935,15 +6048,19 @@ internal object WeTypeResourceHooks {
         candidateBoundItemPositions[itemRoot] = position
         val containerResources = container.resources
         val backgroundStyle = createCandidateBackgroundStyle(firstCandidate, containerResources)
-        // Only the host's candidate_item_container_rl owns the pill background. Marking the
-        // outer item root also recolors the pinyin rail / whole candidate strip on some builds.
+        // Prefer the host's candidate_item_container_rl. Newer builds may draw the same pill from
+        // the item root, so keep a candidate-tree-scoped root fallback without touching symbol bars.
         bindCandidateBackgroundStyleOwner(container, backgroundStyle, descriptor)
+        bindCandidateItemRootBackgroundStyleOwner(itemRoot, backgroundStyle, descriptor)
         if (ModernActionSettings.isCandidateAppearanceEnabled()) {
             applyCandidateCorner(container, backgroundStyle.corner, descriptor)
+            applyCandidateCorner(itemRoot, backgroundStyle.corner, descriptor)
         } else {
             restoreCandidateCorner(container, descriptor)
+            restoreCandidateCorner(itemRoot, descriptor)
         }
         candidateStyleResources[container] = containerResources
+        candidateStyleResources[itemRoot] = containerResources
         candidateTextOwners(itemRoot, descriptor).forEach { text ->
             val textResources = (text as? View)?.resources ?: containerResources
             candidateTextStyles[text] = createCandidateTextStyle(firstCandidate, textResources)
@@ -5962,6 +6079,26 @@ internal object WeTypeResourceHooks {
         ) {
             candidateBackgroundStyles[owner] = style
         }
+    }
+
+    private fun bindCandidateItemRootBackgroundStyleOwner(
+        owner: Any?,
+        style: CandidateBackgroundStyle,
+        descriptor: CandidateBindingDescriptor
+    ) {
+        owner ?: return
+        if (!descriptor.itemRootClass.isInstance(owner) ||
+            !descriptor.selfViewBaseClass.isInstance(owner)
+        ) return
+        val view = owner as? View
+        if (view != null && (!isInCandidateViewTree(view) ||
+                CandidateAppearanceScopePolicy.rejectsViewHint(
+                    view.javaClass.name,
+                    resourceEntryName(view)
+                ))
+        ) return
+        if (!isCandidateItemOwnedByScrollView(owner, descriptor)) return
+        candidateBackgroundStyles[owner] = style
     }
 
     private fun isCandidateItemContainer(candidate: Any?, descriptor: CandidateBindingDescriptor): Boolean {
@@ -6061,6 +6198,11 @@ internal object WeTypeResourceHooks {
                 candidateOriginalCorners.remove(it)
                 candidateAppliedCorners.remove(it)
             }
+        restoreCandidateCorner(itemRoot, descriptor)
+        candidateBackgroundStyles.remove(itemRoot)
+        candidateStyleResources.remove(itemRoot)
+        candidateOriginalCorners.remove(itemRoot)
+        candidateAppliedCorners.remove(itemRoot)
         descriptor.textId?.let { textId ->
             runCatching { descriptor.childLookupMethod.invoke(itemRoot, textId) }
                 .getOrNull()
@@ -6224,6 +6366,10 @@ internal object WeTypeResourceHooks {
             val refresh = Runnable {
                 bindCandidateItemStyles(itemRoot, position, descriptor)
                 applyCandidateBackgroundLeftMargin(itemRoot, position, descriptor)
+                (itemRoot as? View)?.let {
+                    it.requestLayout()
+                    it.invalidate()
+                }
                 val container = runCatching {
                     descriptor.childLookupMethod.invoke(itemRoot, descriptor.containerId) as? View
                 }.getOrNull()
@@ -6560,7 +6706,7 @@ internal object WeTypeResourceHooks {
     ): Int {
         return TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
-            WeTypeSettings.getCandidateBackgroundLeftMarginDpXposed(firstCandidate).toFloat(),
+            WeTypeSettings.getCandidateBackgroundLeftMarginDpXposed(firstCandidate, context.resources).toFloat(),
             context.resources.displayMetrics
         ).roundToInt()
     }
@@ -6888,7 +7034,7 @@ internal object WeTypeResourceHooks {
         }?.let { return it }
 
         val isWeTypeResource = runCatching {
-            resources.getResourcePackageName(resId) == WETYPE_RESOURCE_PACKAGE
+            isWeTypeResourcePackage(resources.getResourcePackageName(resId))
         }.getOrDefault(false)
         synchronized(cache) {
             cache[resId] = isWeTypeResource

@@ -29,6 +29,9 @@ class ActivationService {
         private const val KEY_LAST_SERVER_VERIFIED_ELAPSED = "last_server_verified_elapsed"
         private const val KEY_LAST_SERVER_VERIFIED_BOOT_COUNT = "last_server_verified_boot_count"
         private const val KEY_RANDOM_DEVICE_ID = "random_device_id"
+        private const val KEY_EMBEDDED_HOST_ACTIVATED = "embedded_host_activated"
+        private const val KEY_EMBEDDED_HOST_ACTIVATION_TIME = "embedded_host_activation_time"
+        private const val EMBEDDED_HOST_ACTIVATION_TTL_MS = 15L * 60L * 1000L
         private const val MAX_UNVERIFIED_OFFLINE_MS = 30L * 24L * 60L * 60L * 1000L
         private const val INVALID_ANDROID_ID = "9774d56d682e549c"
         private const val PUBLIC_DEVICE_ID_DIR = ".wetyper"
@@ -240,7 +243,17 @@ class ActivationService {
         @JvmStatic
         fun isActivated(context: Context): Boolean {
             val prefs = preferences(context)
-            return prefs.getBoolean(KEY_ACTIVATED, false)
+            if (prefs.getBoolean(KEY_ACTIVATED, false)) return true
+            return isEmbeddedHostActivationActive(context)
+        }
+
+        @JvmStatic
+        fun isEmbeddedHostActivationActive(context: Context): Boolean {
+            val prefs = preferences(context)
+            val mirroredAt = prefs.getLong(KEY_EMBEDDED_HOST_ACTIVATION_TIME, 0L)
+            val fresh = mirroredAt > 0L &&
+                System.currentTimeMillis() - mirroredAt <= EMBEDDED_HOST_ACTIVATION_TTL_MS
+            return prefs.getBoolean(KEY_EMBEDDED_HOST_ACTIVATED, false) && fresh
         }
         
         /**
@@ -393,6 +406,17 @@ class ActivationService {
             // 清除系统属性
             setSystemProperty(context, false)
         }
+
+        @JvmStatic
+        fun syncEmbeddedHostActivation(context: Context, activated: Boolean) {
+            val prefs = preferences(context)
+            prefs.edit()
+                .putBoolean(KEY_EMBEDDED_HOST_ACTIVATED, activated)
+                .putLong(KEY_EMBEDDED_HOST_ACTIVATION_TIME, if (activated) System.currentTimeMillis() else 0L)
+                .commit()
+            makePrefsReadable(context)
+            syncActivationToHookConfig(context, activated)
+        }
         
         /**
          * 验证激活状态
@@ -402,6 +426,7 @@ class ActivationService {
         fun validateActivation(context: Context): Boolean {
             val prefs = preferences(context)
             val isActivated = prefs.getBoolean(KEY_ACTIVATED, false)
+            if (!isActivated && isEmbeddedHostActivationActive(context)) return true
             val deviceId = prefs.getString(KEY_DEVICE_ID, null)
             val currentDeviceId = getDeviceId(context)
             val deviceIdCandidates = getDeviceIdCandidates(context)

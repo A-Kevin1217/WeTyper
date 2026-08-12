@@ -6,6 +6,7 @@ import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import com.xposed.wetypehook.ModuleActivationTracker
 import com.topjohnwu.superuser.Shell
 import rikka.shizuku.Shizuku
 
@@ -181,10 +182,11 @@ class ShizukuImeRestartController(
         requestId: String? = null
     ) {
         if (!confirmed) return publishNew("已取消，未执行任何操作")
-        val plan = ShizukuImeRestartPolicy.plan(currentImeId)
+        val targetPackage = resolveRestartTargetPackage(currentImeId)
+        val plan = ShizukuImeRestartPolicy.plan(currentImeId, targetPackage)
         if (!plan.allowed) return publishNew(plan.reason)
         val diagnosticId = requestId?.takeLast(12) ?: "manual"
-        publishNew(if (hasPermission()) "正在使用已授权 Shizuku 重载微信输入法…" else "正在检测 Root/Shizuku 重载通道…")
+        publishNew(if (hasPermission()) "正在使用已授权 Shizuku 重载输入法…" else "正在检测 Root/Shizuku 重载通道…")
         Thread {
             val shizukuFirst = probeShizuku()
             mainHandler.post {
@@ -192,9 +194,9 @@ class ShizukuImeRestartController(
                     updateFallbackNoticeAcknowledgement(rootAvailable = false, shizukuAuthorized = true)
                     android.util.Log.i(
                         "WeTyperReload",
-                        "restart transport id=$diagnosticId channel=shizuku-preferred authorized=true"
+                        "restart transport id=$diagnosticId channel=shizuku-preferred target=$targetPackage authorized=true"
                     )
-                    bindAndRun(currentImeId, diagnosticId)
+                    bindAndRun(currentImeId, targetPackage, diagnosticId)
                     return@post
                 }
             }
@@ -204,7 +206,7 @@ class ShizukuImeRestartController(
                 android.util.Log.i(
                     "WeTyperReload",
                     "restart transport id=$diagnosticId channel=root available=${root.available} " +
-                        "exit=${root.exitCode ?: -1} dispatched=${root.succeeded} output=${root.output.take(96)}"
+                        "target=$targetPackage exit=${root.exitCode ?: -1} dispatched=${root.succeeded} output=${root.output.take(96)}"
                 )
                 if (root.succeeded) {
                     updateFallbackNoticeAcknowledgement(rootAvailable = true, shizukuAuthorized = null)
@@ -243,11 +245,18 @@ class ShizukuImeRestartController(
                 }
                 android.util.Log.i(
                     "WeTyperReload",
-                    "restart fallback id=$diagnosticId channel=shizuku authorized=${shizuku.authorized == true}"
+                    "restart fallback id=$diagnosticId channel=shizuku target=$targetPackage authorized=${shizuku.authorized == true}"
                 )
-                bindAndRun(currentImeId, diagnosticId)
+                bindAndRun(currentImeId, targetPackage, diagnosticId)
             }
         }.start()
+    }
+
+    private fun resolveRestartTargetPackage(currentImeId: String): String {
+        val dynamicHost = runCatching {
+            ModuleActivationTracker.readStatus(context).sourcePackage
+        }.getOrNull()
+        return ShizukuImeRestartPolicy.resolveTargetPackage(currentImeId, dynamicHost)
     }
 
     private fun probeShizuku(): ShizukuProbe {
@@ -327,7 +336,7 @@ class ShizukuImeRestartController(
 
     private fun shellQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
-    private fun bindAndRun(currentImeId: String, diagnosticId: String = "manual") {
+    private fun bindAndRun(currentImeId: String, targetPackage: String, diagnosticId: String = "manual") {
         val shizuku = probeShizuku()
         if (!shizuku.usable) {
             updateFallbackNoticeAcknowledgement(
@@ -351,12 +360,12 @@ class ShizukuImeRestartController(
                 bindTimeout?.let(mainHandler::removeCallbacks)
                 bindTimeout = null
                 service = IShizukuImeRestartService.Stub.asInterface(binder)
-                val result = runCatching { service?.restartWeType(currentImeId) ?: "ERROR:服务连接为空" }
+                val result = runCatching { service?.restartWeType(currentImeId, targetPackage) ?: "ERROR:服务连接为空" }
                     .getOrElse { "ERROR:${it.message ?: "调用失败"}" }
                 android.util.Log.i(
                     "WeTyperReload",
                     "restart transport id=$diagnosticId channel=shizuku dispatched=${result.startsWith("OK:")} " +
-                        "result=${result.take(120)}"
+                        "target=$targetPackage result=${result.take(120)}"
                 )
                 publishNew(if (result.startsWith("OK:")) {
                     "Shizuku 已执行进程重载；请重新打开微信输入法以应用配置"

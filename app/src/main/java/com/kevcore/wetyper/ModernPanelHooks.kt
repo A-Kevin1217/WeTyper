@@ -35,6 +35,7 @@ object ModernPanelHooks {
 
     fun install(classLoader: ClassLoader) {
         if (installed) return
+        if (!ModernActionSettings.isPanelBehaviorEnabled()) return
         hookClipboard(classLoader)
         hookEmojiClicks(classLoader)
         installed = true
@@ -58,7 +59,7 @@ object ModernPanelHooks {
             ) return@forEach
             method.isAccessible = true
             method.hookAfter { param ->
-                if (!ModernActionSettings.isModuleActivated()) return@hookAfter
+                if (!ModernActionSettings.isPanelBehaviorEnabled()) return@hookAfter
                 val context = contextFrom(param.thisObject)
                 if (ActionConfig.getBooleanForHook(
                         ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
@@ -96,7 +97,7 @@ object ModernPanelHooks {
             ) return@forEach
             method.isAccessible = true
             method.hookAfter { param ->
-                if (!ModernActionSettings.isModuleActivated()) return@hookAfter
+                if (!ModernActionSettings.isPanelBehaviorEnabled()) return@hookAfter
                 if (param.args.firstOrNull() == null || param.args.getOrNull(1) != true) return@hookAfter
                 if (ActionConfig.getBooleanForHook(
                         ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,

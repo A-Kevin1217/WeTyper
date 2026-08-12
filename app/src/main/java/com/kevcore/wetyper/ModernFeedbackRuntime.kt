@@ -41,20 +41,26 @@ internal object ModernFeedbackRuntime {
     private val lastHapticMs = HashMap<String, Long>()
 
     fun onKeyDown(view: View, keyId: String?, entryValidated: Boolean, ambiguousEntry: Boolean): Boolean {
+        if (!ModernActionSettings.isFeedbackEnabled()) return false
         if (!FeedbackRuntimePolicy.canRunForKey(keyId, entryValidated, ambiguousEntry)) return false
         var consumed = false
-        consumed = playSound(view.context, keyId) || consumed
-        consumed = HapticFeedbackPolicy.classifyKeyboardKey(
-            keyId,
-            floating = HapticFeedbackPolicy.classifyClickView(
-                view.javaClass.name,
-                ancestorClassNames(view)
-            )?.surface == HapticFeedbackPolicy.Surface.FloatingKeyboard
-        )?.let { performHaptic(view, it, isDown = true) } == true || consumed
+        if (ModernActionSettings.isSoundFeedbackEnabled()) {
+            consumed = playSound(view.context, keyId) || consumed
+        }
+        if (ModernActionSettings.isHapticFeedbackEnabled()) {
+            consumed = HapticFeedbackPolicy.classifyKeyboardKey(
+                keyId,
+                floating = HapticFeedbackPolicy.classifyClickView(
+                    view.javaClass.name,
+                    ancestorClassNames(view)
+                )?.surface == HapticFeedbackPolicy.Surface.FloatingKeyboard
+            )?.let { performHaptic(view, it, isDown = true) } == true || consumed
+        }
         return consumed
     }
 
     fun onKeyUp(view: View, keyId: String?, entryValidated: Boolean, ambiguousEntry: Boolean): Boolean {
+        if (!ModernActionSettings.isHapticFeedbackEnabled()) return false
         if (!FeedbackRuntimePolicy.canRunForKey(keyId, entryValidated, ambiguousEntry)) return false
         return HapticFeedbackPolicy.classifyKeyboardKey(
             keyId,
@@ -66,7 +72,7 @@ internal object ModernFeedbackRuntime {
     }
 
     fun onClick(view: View): Boolean {
-        if (!ModernActionSettings.isModuleActivated()) return false
+        if (!ModernActionSettings.isHapticFeedbackEnabled()) return false
         val target = HapticFeedbackPolicy.classifyClickView(view.javaClass.name, ancestorClassNames(view))
             ?: return false
         val now = HapticFeedbackPolicy.now()

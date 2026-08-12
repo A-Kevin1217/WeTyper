@@ -494,7 +494,7 @@ class V221KeyShadowColorsContractTest {
         assertTrue(resourceHooks.contains("KeyAttrRole.SendShadow"))
         assertTrue(resourceHooks.contains("\"ime_color_btn_white_shadow\" to KeyAttrRole.NormalShadow"))
         assertTrue(resourceHooks.contains("\"ime_color_btn_grey_shadow\" to KeyAttrRole.FunctionShadow"))
-        assertTrue(resourceHooks.contains("\"ime_color_btn_enter_shadow\" to KeyAttrRole.FunctionShadow"))
+        assertTrue(resourceHooks.contains("\"ime_color_btn_enter_shadow\" to KeyAttrRole.ActionShadow"))
         assertTrue(resourceHooks.contains("LIGHT_KEY_SHADOW_COLOR_GROUP_ID"))
         assertTrue(resourceHooks.contains("LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID"))
         assertTrue(resourceHooks.contains("LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID"))
@@ -1012,14 +1012,15 @@ class V221SettingsIaAndThemeContractTest {
         assertTrue(sound.contains("expanded: Boolean,"))
         assertTrue(sound.contains("onExpandedChange: (Boolean) -> Unit,"))
         assertTrue(sound.contains("Section(\n        title = \"按键音效\""))
-        assertTrue(sound.contains("trailing = {"))
         assertTrue(sound.contains("ExpandableSettingsGroup(\n            title = \"槽位配置\""))
         assertTrue(sound.contains("summary = \"选择音频、导入文件并调节音量\""))
         assertTrue(sound.contains("var soundEnabled by remember(resetToken)"))
-        assertTrue(sound.indexOf("CompactTitleBarSwitchControls(") < sound.indexOf("ExpandableSettingsGroup("))
+        assertFalse(sound.substringBefore("ExpandableSettingsGroup(").contains("trailing = {"))
+        assertTrue(sound.substring(sound.indexOf("ExpandableSettingsGroup(")).contains("contentEnabled = soundEnabled"))
+        assertTrue(sound.substring(sound.indexOf("ExpandableSettingsGroup(")).contains("trailingContent = {"))
+        assertTrue(sound.indexOf("CompactTitleBarSwitchControls(") > sound.indexOf("ExpandableSettingsGroup("))
         assertTrue(sound.contains("checked = soundEnabled"))
         assertTrue(sound.contains("putBoolean(ActionConfig.KEY_SOUND_ENABLED, enabled)"))
-        assertFalse(sound.substring(sound.indexOf("ExpandableSettingsGroup(")).contains("trailingContent = {"))
         val hapticStart = settings.indexOf("private fun SlotHapticSettingsSection(")
         val hapticEnd = settings.indexOf("private fun HapticSystemStyleRow(", hapticStart)
         assertTrue(hapticStart >= 0 && hapticEnd > hapticStart)
@@ -1030,15 +1031,17 @@ class V221SettingsIaAndThemeContractTest {
         assertTrue(haptic.contains("expanded = expanded"))
         assertTrue(haptic.contains("onToggle = { onExpandedChange(!expanded) }"))
         assertTrue(haptic.contains("Section(\n        title = \"按键震动\""))
-        assertTrue(haptic.contains("trailing = {"))
         assertTrue(haptic.contains("title = \"槽位与阶段\""))
-        assertTrue(haptic.indexOf("CompactTitleBarSwitchControls(") < haptic.indexOf("ExpandableSettingsGroup("))
+        assertFalse(haptic.substringBefore("ExpandableSettingsGroup(").contains("trailing = {"))
+        assertTrue(haptic.contains("contentEnabled = hapticEnabled"))
+        assertTrue(haptic.contains("trailingContent = {"))
+        assertTrue(haptic.indexOf("CompactTitleBarSwitchControls(") > haptic.indexOf("ExpandableSettingsGroup("))
         assertTrue(haptic.contains("checked = hapticEnabled"))
         val hapticGroupHeader = haptic.substring(
             haptic.indexOf("ExpandableSettingsGroup("),
             haptic.indexOf("SegmentedPreferenceRow(", haptic.indexOf("ExpandableSettingsGroup("))
         )
-        assertFalse(hapticGroupHeader.contains("trailingContent = {"))
+        assertTrue(hapticGroupHeader.contains("trailingContent = {"))
     }
     @Test fun aboutPageFollowsModuleSystemExperimentalBackupOrder() {
         assertTrue(settings.contains("AboutTitleBarIdentityActions(colors, onOpenAboutUrl)"))
@@ -1423,6 +1426,64 @@ class V221ThresholdIdleAutosaveContractTest {
     }
     @Test fun pendingThresholdChangesFlushWhenCompositionDisposes() {
         assertTrue(settings.contains("onDispose { publishSwipeThresholdsIfDirty() }"))
+    }
+}
+
+// Source: DynamicWeTypeRuntimeContractsTest.kt
+class DynamicWeTypeRuntimeContractsTest {
+    private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+    private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+    private val activationTracker = File("src/main/java/com/xposed/wetypehook/ModuleActivationTracker.kt").readText()
+    private val embeddedSettings = File("src/main/java/com/xposed/wetypehook/WetyperEmbeddedSettings.kt").readText()
+    private val activationRevalidator = File("src/main/java/com/kevcore/wetyper/ModernActivationRevalidator.kt").readText()
+
+    @Test fun reloadBroadcastTargetsIncludeDynamicHookHostWithoutGlobalImplicitConfig() {
+        assertTrue(settings.contains("private fun Context.wetypeReloadTargetPackages(): List<String>"))
+        assertTrue(settings.contains("val targets = linkedSetOf<String>()"))
+        assertTrue(settings.contains("ModuleActivationTracker.readStatus(this).sourcePackage"))
+        assertTrue(settings.contains("ActionConfig.statusPrefs(this).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE"))
+        assertTrue(settings.indexOf("ModuleActivationTracker.readStatus(this).sourcePackage") < settings.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
+        assertTrue(settings.contains("wetypeReloadTargetPackages().forEach { targetPackage ->"))
+        assertTrue(settings.contains("context.wetypeReloadTargetPackages().forEach { targetPackage ->"))
+        assertFalse(settings.contains("sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))"))
+        assertFalse(settings.contains("context.sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))"))
+    }
+
+    @Test fun embeddedAndActivationRevalidationReloadsUseDynamicTargetsBeforeCanonicalFallback() {
+        assertTrue(embeddedSettings.contains("private fun embeddedReloadTargetPackages(context: Context): List<String>"))
+        assertTrue(embeddedSettings.contains("ModuleActivationTracker.readStatus(context).sourcePackage"))
+        assertTrue(embeddedSettings.contains("ActionConfig.statusPrefs(context).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE"))
+        assertTrue(embeddedSettings.contains("embeddedReloadTargetPackages(context).forEach { targetPackage ->"))
+        assertTrue(embeddedSettings.contains("context.sendBroadcast(Intent(intent).setPackage(targetPackage))"))
+        assertTrue(embeddedSettings.indexOf("ModuleActivationTracker.readStatus(context).sourcePackage") < embeddedSettings.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
+
+        assertTrue(activationRevalidator.contains("private fun restartTargetPackages(context: Context): List<String>"))
+        assertTrue(activationRevalidator.contains("ModuleActivationTracker.readStatus(context).sourcePackage"))
+        assertTrue(activationRevalidator.contains("restartTargetPackages(context).forEach { targetPackage ->"))
+        assertTrue(activationRevalidator.contains("context.sendBroadcast(Intent(intent).setPackage(targetPackage))"))
+        assertTrue(activationRevalidator.indexOf("ModuleActivationTracker.readStatus(context).sourcePackage") < activationRevalidator.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
+    }
+
+    @Test fun hookContextBindsByRuntimeMarkersForRenamedWeTypeHosts() {
+        val bind = actionConfig.substring(
+            actionConfig.indexOf("static void bindHookContext(Context context)"),
+            actionConfig.indexOf("static boolean hasDirectHookConfig()", actionConfig.indexOf("static void bindHookContext(Context context)"))
+        )
+        assertTrue(actionConfig.contains("private static final String[] WETYPE_RUNTIME_MARKERS"))
+        assertTrue(bind.contains("!isWeTypeRuntimeContext(context)"))
+        assertTrue(actionConfig.contains("TARGET_PACKAGE.equals(context.getPackageName())"))
+        assertTrue(actionConfig.contains("Class.forName(marker, false, loader)"))
+        assertTrue(actionConfig.contains("com.tencent.wetype.plugin.hld.WxHldService"))
+        assertTrue(actionConfig.contains("com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView"))
+    }
+
+    @Test fun activationStatusFallsBackToExportedHookHeartbeatPackage() {
+        assertFalse(activationTracker.contains("trustedSourcePackages"))
+        assertTrue(activationTracker.contains("private const val STATUS_PREFS_NAME = \"hook_status\""))
+        assertTrue(activationTracker.contains("val lastHookActiveAt = statusPrefs.getLong(KEY_LAST_ACTIVE_TIME, 0L)"))
+        assertTrue(activationTracker.contains("val statusIsNewer = lastHookActiveAt > lastActivatedAt"))
+        assertTrue(activationTracker.contains("statusPrefs.getString(KEY_LAST_ACTIVE_PACKAGE, null)"))
+        assertTrue(activationTracker.contains("maxOf(lastActivatedAt, lastHookActiveAt)"))
     }
 }
 
@@ -2083,7 +2144,7 @@ class V227MotionAndBackgroundCardContractTest {
         val cardEnd = settings.indexOf("private fun PreferenceRow(", cardStart)
         val card = settings.substring(cardStart, cardEnd)
         assertTrue(card.contains("ToolboxItemSurface(colors = colors, modifier = modifier)"))
-        assertTrue(card.contains("if (hasBackground) \"更换图片\" else \"选择图片\""))
+        assertTrue(card.contains("if (hasBackground) \"更换壁纸\" else \"选择图片/视频\""))
         assertTrue(card.contains("second = if (hasBackground)"))
         assertTrue(card.contains("TextButton(\"清除\""))
         assertTrue(card.contains("if (hasBackground) \"已设置 ·"))
@@ -2987,7 +3048,10 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
         assertTrue(card.contains("spring("))
         assertTrue(card.contains("ResponsiveActionGroup("))
         assertTrue(card.contains("UnifiedSliderTrack("))
-        assertTrue(card.contains("M3Text(\"自定义背景图片\""))
+        assertTrue(card.contains("SettingsInlineSegmentedControl("))
+        assertTrue(settings.contains("DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE = SETTINGS_BACKGROUND_SCALE_ORIGINAL"))
+        assertTrue(settings.contains("SETTINGS_BACKGROUND_SCALE_LABELS = listOf(\"拉伸\", \"裁剪\", \"原始\", \"自动\")"))
+        assertTrue(card.contains("M3Text(\"自定义背景壁纸\""))
         assertTrue(card.contains("painterResource(R.drawable.ic_expand_line)"))
         assertFalse(card.contains("›"))
         assertTrue(expandIcon.contains("<vector"))
@@ -2997,9 +3061,13 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
     }
     @Test fun secondaryDialogsShareCompactContainerAndCommunityMenusUseIt() {
         val wrapper = settings.substringAfter("private fun AlertDialog(").substringBefore("private fun ConfigCategoryDialog(")
-        assertTrue(settings.contains("SETTINGS_SECONDARY_DIALOG_SHAPE = SettingsSceneShapeTokens.SecondaryOverlay"))
-        assertTrue(settings.contains("SETTINGS_SECONDARY_DIALOG_CONTENT_PADDING"))
-        assertTrue(wrapper.contains("shape: Shape = SETTINGS_SECONDARY_DIALOG_SHAPE"))
+        assertFalse(settings.contains("SETTINGS_SECONDARY_DIALOG_SHAPE"))
+        assertTrue(settings.contains("shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
+        assertTrue(settings.contains("SettingsSceneShapeTokens.secondaryOverlay(engine)"))
+        assertTrue(wrapper.contains("rendererToken.dialogHorizontalPaddingDp.dp"))
+        assertTrue(wrapper.contains("rendererToken.dialogVerticalPaddingDp.dp"))
+        assertTrue(wrapper.contains("shape: Shape? = null"))
+        assertTrue(wrapper.contains("val unifiedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
         assertTrue(wrapper.contains("settings-dialog-damped-enter"))
         assertTrue(wrapper.contains("settingsMotionSpringStiffness(430f, LocalSettingsMotionSpeed.current)"))
         val community = settings.substringAfter("private fun ProjectCommunityEntrance(").substringBefore("private fun Section(")
@@ -3060,9 +3128,9 @@ class V266CollapsibleExperimentalAndColorPickerContractTest {
     @Test fun backgroundTitleAndAccessibilityUseExactCustomWording() {
         val card = settings.substringAfter("private fun SettingsBackgroundImageCard(")
             .substringBefore("private fun SettingsInterfaceEffectCard(")
-        assertTrue(card.contains("M3Text(\"自定义背景图片\""))
-        assertTrue(card.contains("\"收起自定义背景图片\""))
-        assertTrue(card.contains("\"展开自定义背景图片\""))
+        assertTrue(card.contains("M3Text(\"自定义背景壁纸\""))
+        assertTrue(card.contains("\"收起自定义背景壁纸\""))
+        assertTrue(card.contains("\"展开自定义背景壁纸\""))
         assertFalse(settings.contains("M3Text(\"设置背景图片\""))
         assertFalse(settings.contains("收起背景图片设置"))
         assertFalse(settings.contains("展开背景图片设置"))
@@ -3227,6 +3295,29 @@ class V266MiuiBottomBarPolicyTest {
         assertTrue(actionSettings.contains("fun isMiuiBottomEnabled()"))
         assertTrue(config.contains("putPrefsBundle(intent, prefs, EXTRA_CONFIG_BUNDLE)"))
         assertTrue(settings.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, prefs.getBoolean"))
+    }
+    @Test fun miuiSubSwitchesGateTheirOwnRuntimeHooks() {
+        val runtime = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+        val startHook = runtime.substringAfter("private fun startHook(")
+            .substringBefore("private fun installWeTypeHooks(")
+        assertTrue(startHook.contains("val unlockSupportEnabled = ModernActionSettings.isMiuiUnlockSupportEnabled()"))
+        assertTrue(startHook.contains("val preventRemoveEnabled = ModernActionSettings.isMiuiPreventRemoveEnabled()"))
+        assertTrue(startHook.contains("val disableXiaoAiEnabled = ModernActionSettings.isMiuiDisableXiaoAiEnabled()"))
+        assertTrue(startHook.contains("val colorEnabled = ModernActionSettings.isMiuiColorEnabled()"))
+        assertTrue(startHook.contains("val loadDexEnabled = ModernActionSettings.isMiuiLoadDexEnabled()"))
+        assertTrue(startHook.contains("unlockSupport = unlockSupportEnabled"))
+        assertTrue(startHook.contains("disableXiaoAi = disableXiaoAiEnabled"))
+        assertTrue(startHook.contains("customizeColor = colorEnabled"))
+        assertTrue(startHook.contains("if (preventRemoveEnabled)"))
+        assertTrue(startHook.contains("loadDex = loadDexEnabled"))
+        assertFalse(startHook.contains("if (loadDexEnabled)"))
+        val moduleManagerHook = runtime.substringAfter("private fun hookInputMethodModuleManager(")
+            .substringBefore("private fun isBottomManagerLoaded(")
+        assertTrue(moduleManagerHook.contains("loadDex: Boolean"))
+        assertTrue(moduleManagerHook.contains("if (loadDex && !isBottomManagerLoaded(targetClassLoader))"))
+        assertTrue(runtime.contains("if (preventRemove) {"))
+        assertTrue(runtime.contains("if (unlockSupport) hookSIsImeSupport(bottomManagerClass)"))
+        assertTrue(runtime.contains("if (disableXiaoAi) hookIsXiaoAiEnable(bottomManagerClass)"))
     }
 }
 
@@ -3458,9 +3549,9 @@ class V266UnifiedSecondaryDialogSurfaceContractTest {
     private fun block(name: String, next: String): String =
         settings.substringAfter("private fun $name(").substringBefore("private fun $next(")
     @Test fun materialAlertDialogIsOnlyReachedThroughUnifiedWrapper() {
-        assertEquals(1, Regex("MaterialAlertDialog\\(").findAll(settings).count())
+        assertEquals(0, Regex("MaterialAlertDialog\\(").findAll(settings).count())
         val wrapper = block("AlertDialog", "PaletteStyleChoiceDialog")
-        assertTrue(wrapper.contains("SETTINGS_SECONDARY_DIALOG_SHAPE"))
+        assertTrue(wrapper.contains("val unifiedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
         val material = block("Modifier.settingsSecondarySurfaceMaterial", "AlertDialog")
         assertTrue(material.contains("LocalSettingsUiEngine.current"))
         assertTrue(material.contains("SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay"))
@@ -3509,9 +3600,12 @@ class V266UnifiedSecondaryDialogSurfaceContractTest {
         assertFalse(community.contains("DropdownMenu("))
     }
     @Test fun secondaryShapeAndLegacyContentContractStayUnified() {
-        assertTrue(settings.contains("SETTINGS_SECONDARY_DIALOG_SHAPE = SettingsSceneShapeTokens.SecondaryOverlay"))
-        assertTrue(settings.contains("SecondaryOverlay: Shape = RoundedRectangle(24.dp, RoundedCornerStyle.Continuous)"))
-        assertTrue(settings.contains("SETTINGS_SECONDARY_DIALOG_CONTENT_PADDING = PaddingValues(horizontal = 20.dp, vertical = 16.dp)"))
+        assertFalse(settings.contains("SETTINGS_SECONDARY_DIALOG_SHAPE"))
+        assertFalse(settings.contains("SecondaryOverlay: Shape = RoundedRectangle(24.dp, RoundedCornerStyle.Continuous)"))
+        assertTrue(settings.contains("SettingsSceneShapeTokens.secondaryOverlay(engine)"))
+        assertTrue(settings.contains("shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
+        assertTrue(settings.contains("rendererToken.dialogHorizontalPaddingDp.dp"))
+        assertTrue(settings.contains("rendererToken.dialogVerticalPaddingDp.dp"))
         assertFalse(settings.contains("shape = RoundedCornerShape(if (LocalSettingsUiEngine.current == 1) 22.dp else 32.dp)"))
     }
 }
@@ -3532,7 +3626,7 @@ class V267AnchoredChoiceMenuContractTest {
         assertTrue(wrapper.contains("heightIn(max = ANCHORED_CHOICE_ITEM_MIN_HEIGHT * ANCHORED_CHOICE_VISIBLE_ITEM_COUNT)"))
         assertFalse(wrapper.contains("verticalScroll("))
         assertTrue(wrapper.contains("settingsSecondarySurfaceMaterial(colors.surface)"))
-        assertTrue(wrapper.contains("SETTINGS_SECONDARY_DIALOG_SHAPE"))
+        assertTrue(wrapper.contains("settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
         assertTrue(wrapper.contains("shadowElevation = 10.dp"))
     }
     @Test fun anchoredChoiceItemHasConsistentRowsAndSelectedCheckmark() {
@@ -3884,9 +3978,9 @@ class V267ImeActionKeyRuntimeContractTest {
         assertTrue(mainHook.contains("onStartInput"))
         assertTrue(mainHook.contains("onStartInputView"))
     }
-    @Test fun resourceHooksTreatEnterShadowAsFunctionUntilSemanticRuntimePromotesSend() {
-        assertTrue(resourceHooks.contains("\"ime_color_btn_enter_shadow\" to KeyAttrRole.FunctionShadow"))
-        assertTrue(resourceHooks.contains("\"ime_key_enter_shadow_color\" to KeyAttrRole.FunctionShadow"))
+    @Test fun resourceHooksTreatEnterShadowAsDynamicActionKey() {
+        assertTrue(resourceHooks.contains("\"ime_color_btn_enter_shadow\" to KeyAttrRole.ActionShadow"))
+        assertTrue(resourceHooks.contains("\"ime_key_enter_shadow_color\" to KeyAttrRole.ActionShadow"))
         assertTrue(resourceHooks.contains("ImeActionKeyColorRuntime.colors(resources)"))
         assertTrue(File("src/main/java/com/kevcore/wetyper/ImeActionKeyRolePolicy.kt").readText().contains("EditorInfo.IME_ACTION_SEND,"))
         assertTrue(resourceHooks.contains("refreshImeActionKeyColors"))
@@ -4488,6 +4582,33 @@ class V268AppearanceExplicitFalseAndSafeLinksContractTest {
         assertTrue(windows.contains("!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()"))
         assertTrue(windows.contains("removeFloatKeyboardCarrier(state)"))
         assertTrue(windows.contains("if (!WeTypeSettings.isAppearanceEnabledXposed())"))
+    }
+    @Test fun keyboardAndSettingsWallpapersAcceptAnimatedGifWithoutBitmapOnlyPath() {
+        val provider = File("src/main/java/com/kmodules/wxswipe/CustomFontProvider.java").readText()
+        assertTrue(settings.contains("wallpaperPickerLauncher.launch(arrayOf(\"image/*\", \"image/gif\"))"))
+        assertTrue(settings.contains("copyWallpaperToInternalStorage(context, uri, target)"))
+        assertTrue(settings.contains("withContext(Dispatchers.IO)"))
+        assertTrue(settings.contains("lower.endsWith(\".gif\") -> \".gif\""))
+        assertTrue(settings.contains("normalizedMime == \"image/gif\" -> \".gif\""))
+        assertTrue(settings.contains("videoResourceExtension(name, mime)"))
+        assertTrue(settings.contains("SettingsVideoBackground("))
+        assertTrue(settings.contains("SettingsWallpaperVideoView(context)"))
+        assertTrue(settings.contains("TextureView.SurfaceTextureListener"))
+        assertTrue(settings.contains("loadSettingsVideoPreview(path)"))
+        assertTrue(settings.contains("MediaMetadataRetriever()"))
+        assertTrue(settings.contains("settingsVideoScaleMatrix("))
+        assertTrue(settings.contains("matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)"))
+        assertTrue(settings.contains("MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START"))
+        assertTrue(settings.contains("videoReady"))
+        assertTrue(settings.contains("animate().alpha(1f).setDuration(140L).start()"))
+        assertFalse(settings.contains("import android.widget.VideoView"))
+        assertFalse(settings.contains("VideoView(context).apply"))
+        assertTrue(windows.contains("shouldDecodeWallpaperAsDrawable(file.name)"))
+        assertTrue(windows.contains("return@runCatching decodeWallpaperAnimatedFile(file)"))
+        assertTrue(windows.contains("ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))"))
+        assertTrue(windows.contains("AnimatedImageDrawable.REPEAT_INFINITE"))
+        assertTrue(provider.contains("return \"image/gif\";"))
+        assertTrue(provider.contains("lower.endsWith(\".gif\")"))
     }
     @Test fun aboutCommunityLinksUseSafeExternalUrlDispatcherOnly() {
         assertTrue(settings.contains("private fun openExternalUrlSafely("))
@@ -5182,10 +5303,10 @@ class V274DeviceKeyboardCorrectivePolicyTest {
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalPressed, HostKeyThemeAttrPolicy.classify("ime_key_white_pressed_mask_color"))
         assertEquals(HostKeyThemeAttrPolicy.Role.Border, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_border"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalShadow, HostKeyThemeAttrPolicy.classify("ime_key_white_shadow_color"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_bg"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_press"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionPressed, HostKeyThemeAttrPolicy.classify("ime_key_enter_pressed_mask_color"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_key_enter_color"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_press"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_key_enter_pressed_mask_color"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_key_enter_color"))
         assertNull(HostKeyThemeAttrPolicy.classify("ime_color_10"))
         assertNull(HostKeyThemeAttrPolicy.classify("random_pressed_color"))
     }
@@ -5783,5 +5904,96 @@ class V298CandidateTextScopeContractTest {
         assertTrue(owners.contains("isCandidateItemText(it, descriptor)"))
         assertFalse(owners.contains("declaredFields"))
         assertFalse(owners.contains("ViewGroup"))
+    }
+}
+
+// Source: V299DynamicPackageAndSettingsOpacityContractTest.kt
+class V299DynamicPackageAndSettingsOpacityContractTest {
+    private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+    private val resourceHooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+
+    @Test fun searchAndMenuSurfacesFollowCardOpacity() {
+        val sceneMaterial = settings.substringAfter("private fun Modifier.settingsSceneMaterial(")
+            .substringBefore("private fun Modifier.settingsSecondarySurfaceMaterial(")
+        assertTrue(settings.contains("private fun settingsCardOpacityFactor()"))
+        assertTrue(sceneMaterial.contains("val opacityFactor = when (scene)"))
+        assertTrue(sceneMaterial.contains("SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay"))
+        assertTrue(sceneMaterial.contains("SettingsSurfaceMaterialPolicy.Scene.TopbarCapsule"))
+        assertTrue(sceneMaterial.contains("val effectiveFallbackAlpha = modifierFallbackAlpha * opacityFactor"))
+
+        val topbar = settings.substringAfter("private fun TopbarActionCluster(")
+            .substringBefore("private fun TitlebarSearchAffordance(")
+        assertTrue(topbar.contains("val opacityFactor = settingsCardOpacityFactor()"))
+        assertTrue(topbar.contains("0.88f else 0.94f) * opacityFactor"))
+
+        val menu = settings.substringAfter("private fun ModuleMenuAnchor(")
+            .substringBefore("private fun ModuleOverflowMenu(")
+        assertTrue(menu.contains("val opacityFactor = settingsCardOpacityFactor()"))
+        assertTrue(menu.contains("0.86f * opacityFactor"))
+
+        val chip = settings.substringAfter("private fun SearchPageChip(")
+            .substringBefore("private fun ExperimentalChip(")
+        assertTrue(chip.contains("settingsCardOpacityFactor()"))
+        assertTrue(chip.contains("0.75f * opacityFactor"))
+    }
+
+    @Test fun resourceHooksAcceptRepackagedWeTypeResourcePackage() {
+        assertTrue(resourceHooks.contains("private const val WETYPE_CANONICAL_RESOURCE_PACKAGE = \"com.tencent.wetype\""))
+        assertFalse(resourceHooks.contains("WETYPE_RESOURCE_PACKAGE"))
+        assertTrue(resourceHooks.contains("private fun currentHostResourcePackages(): Set<String>"))
+        assertTrue(resourceHooks.contains("currentHostPackageName()?.takeUnless(String::isBlank)?.let(packages::add)"))
+        assertTrue(resourceHooks.contains("private fun isWeTypeResourcePackage(packageName: String): Boolean"))
+        assertTrue(resourceHooks.contains("isWeTypeResourcePackage(resources.getResourcePackageName(resId))"))
+        assertTrue(resourceHooks.contains("isWeTypeResourcePackage(view.resources.getResourcePackageName(id))"))
+    }
+}
+
+// Source: V300RepackagedImeRuntimeGuardContractTest.kt
+class V300RepackagedImeRuntimeGuardContractTest {
+    private val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperAppearanceHooks.kt").readText()
+    private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+
+    @Test fun dynamicRuntimeHostPackageIsAcceptedBeforeStaticWeTypeSignals() {
+        val install = mainHook.substringAfter("private fun installActivatedWeTypeFeatureHooks(")
+            .substringBefore("private fun installOppoTransparentNavigationBarHookIfEnabled()")
+        assertTrue(install.contains("WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)"))
+        assertTrue(install.indexOf("WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)") < install.indexOf("if (activatedWeTypeFeatureHooksInstalled) return"))
+
+        assertTrue(hooks.contains("@Volatile\n    private var runtimeHostPackageName: String? = null"))
+        assertTrue(hooks.contains("fun configureRuntimeHostPackage(packageName: String)"))
+        val guard = hooks.substringAfter("private fun isCompatibleWeTypeImeService(inputMethodService: Any): Boolean")
+            .substringBefore("private fun isConfiguredRuntimeHostPackage(inputMethodService: InputMethodService): Boolean")
+        assertTrue(guard.contains("if (isConfiguredRuntimeHostPackage(inputMethodService)) return true"))
+        assertTrue(guard.indexOf("isConfiguredRuntimeHostPackage(inputMethodService)") < guard.indexOf("hasClassInHierarchy(inputMethodService, WETYPE_HLD_SERVICE_CLASS)"))
+        assertTrue(hooks.contains("inputMethodService.packageName == configured"))
+        assertTrue(hooks.contains("inputMethodService.applicationContext?.packageName == configured"))
+    }
+
+    @Test fun genericInputMethodCallbacksFailClosedUnlessWeTypeRuntimeIsPresent() {
+        assertTrue(hooks.contains("private fun isCompatibleWeTypeImeService(inputMethodService: Any): Boolean"))
+        assertTrue(hooks.contains("hasClassInHierarchy(inputMethodService, WETYPE_HLD_SERVICE_CLASS)"))
+        assertTrue(hooks.contains("containsWeTypeRuntimeView(root, maxDepth = 12)"))
+        assertTrue(hooks.contains("forgetIncompatibleImeService(inputMethodService, stage)"))
+        assertTrue(hooks.contains("forgetIncompatibleImeService(inputMethodService, \"computeInsets\")"))
+        assertTrue(hooks.contains("forgetIncompatibleImeService(inputMethodService, \"blurReady\")"))
+    }
+
+    @Test fun panelUnderlayHideNeverHidesTheActiveOverlayBranch() {
+        val hide = hooks.substringAfter("private fun hidePanelUnderlays(container: ViewGroup, visibleRoots: Set<View>)")
+            .substringBefore("private fun resolvePanelUnderlays(container: ViewGroup)")
+        assertTrue(hide.contains("!isRelatedToVisiblePanelRoot(underlay, visibleRoots)"))
+        assertTrue(hide.contains("setOverlayManagedVisibility(it, View.INVISIBLE)"))
+        assertTrue(hooks.contains("private fun isRelatedToVisiblePanelRoot(view: View, visibleRoots: Set<View>): Boolean"))
+        assertTrue(hooks.contains("isViewInside(root, view) || isViewInside(view, root)"))
+    }
+
+    @Test fun panelVisibilityRestoreOnlyReleasesModuleOwnedWrites() {
+        assertTrue(hooks.contains("private const val WETYPE_OVERLAY_MANAGED_VISIBILITY_TAG_KEY"))
+        assertTrue(hooks.contains("private fun setOverlayManagedVisibility(view: View, visibility: Int)"))
+        assertTrue(hooks.contains("private fun isOverlayManagedVisibility(view: View): Boolean"))
+        val restore = hooks.substringAfter("private fun restorePanelUnderlay(container: ViewGroup)")
+            .substringBefore("private fun isTrackedKeyboardRoot")
+        assertTrue(restore.contains("view.visibility == View.INVISIBLE && isOverlayManagedVisibility(view)"))
+        assertTrue(restore.contains("setOverlayManagedVisibility(view, original)"))
     }
 }

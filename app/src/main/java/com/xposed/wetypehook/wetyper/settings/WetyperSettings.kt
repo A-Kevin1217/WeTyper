@@ -628,6 +628,7 @@ object WeTypeSettings {
         normalCandidateBackgroundCorner: Float = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_CORNER,
         normalCandidateBackgroundLeftMarginDp: Int = DEFAULT_NORMAL_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP
     ) {
+        val prefs = appPreferences(context)
         val sanitizedAppearanceColors = WeTypeAppearanceColorGroups.groups.associate { group ->
             group.id to (appearanceColors[group.id] ?: group.defaultColor)
         }
@@ -926,14 +927,14 @@ object WeTypeSettings {
     fun getCandidateBackgroundCornerXposed(): Float =
         readSnapshotXposed().candidateBackgroundCorner
 
-    fun getCandidateBackgroundCornerXposed(firstCandidate: Boolean): Float =
-        readSnapshotXposed().candidateBackgroundCorner(firstCandidate)
+    fun getCandidateBackgroundCornerXposed(firstCandidate: Boolean, resources: Resources? = null): Float =
+        readSnapshotXposedResolved(resources).candidateBackgroundCorner(firstCandidate)
 
     fun getCandidateBackgroundLeftMarginDpXposed(): Int =
         readSnapshotXposed().candidateBackgroundLeftMarginDp
 
-    fun getCandidateBackgroundLeftMarginDpXposed(firstCandidate: Boolean): Int =
-        readSnapshotXposed().candidateBackgroundLeftMargin(firstCandidate)
+    fun getCandidateBackgroundLeftMarginDpXposed(firstCandidate: Boolean, resources: Resources? = null): Int =
+        readSnapshotXposedResolved(resources).candidateBackgroundLeftMargin(firstCandidate)
 
     fun getToolbarIconBgOpacityXposed(): Int =
         if (ModernActionSettings.isToolbarIconAppearanceEnabled()) {
@@ -1670,8 +1671,9 @@ object WeTypeSettings {
             editor.remove("$KEY_APPEARANCE_COLOR_PREFIX$groupId")
         }
         editor.commit()
+        val committedPrefs = appPreferences(context)
         cachedXposedSnapshot = Snapshot(
-            appearanceEnabled = appPreferences(context).getBoolean(KEY_APPEARANCE_ENABLED, true),
+            appearanceEnabled = committedPrefs.getBoolean(KEY_APPEARANCE_ENABLED, true),
             lightColor = lightColor,
             darkColor = darkColor,
             backgroundColorCount = backgroundColorCount.coerceIn(1, 3),
@@ -1748,7 +1750,22 @@ object WeTypeSettings {
             customFontPath = customFontPath,
             customFontName = customFontName,
             textOffsetX = textOffsetX,
-            textOffsetY = textOffsetY
+            textOffsetY = textOffsetY,
+            toolbarBackgroundLightArgb = resolveOptionalToolbarPaintArgb(
+                committedPrefs,
+                KEY_TOOLBAR_ICON_BG_COLOR_LIGHT,
+                KEY_TOOLBAR_ICON_BG_ALPHA_LIGHT,
+                context.resources
+            ),
+            toolbarBackgroundDarkArgb = resolveOptionalToolbarPaintArgb(
+                committedPrefs,
+                KEY_TOOLBAR_ICON_BG_COLOR_DARK,
+                KEY_TOOLBAR_ICON_BG_ALPHA_DARK,
+                context.resources
+            ),
+            legacyToolbarBackgroundAlpha = parseDynamicAlphaExpression(
+                committedPrefs.all[KEY_TOOLBAR_ICON_BG_OPACITY_UI]
+            ) ?: parseDynamicAlphaExpression(committedPrefs.all[KEY_TOOLBAR_ICON_BG_OPACITY])
         )
     }
 

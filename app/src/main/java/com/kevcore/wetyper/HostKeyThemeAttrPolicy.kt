@@ -28,9 +28,9 @@ object HostKeyThemeAttrPolicy {
         if (shadow) {
             return when {
                 name.contains("_white_") -> Role.NormalShadow
-                name.contains("_grey_") || name.contains("_enter_") -> Role.FunctionShadow
+                name.contains("_grey_") -> Role.FunctionShadow
                 name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                    name.contains("_send_") -> Role.ActionShadow
+                    name.contains("_send_") || name.contains("_enter_") -> Role.ActionShadow
                 else -> null
             }
         }
@@ -40,8 +40,8 @@ object HostKeyThemeAttrPolicy {
                 name.contains("_white_") -> Role.NormalFill
                 name.contains("_grey_") -> Role.FunctionFill
                 name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                    name.contains("_send_") -> Role.SendFill
-                name.contains("_enter_") -> Role.FunctionFill
+                name.contains("_send_") -> Role.SendFill
+                name.contains("_enter_") -> Role.ActionFill
                 else -> null
             }
         }
@@ -51,8 +51,7 @@ object HostKeyThemeAttrPolicy {
             name.contains("_white_") -> Role.NormalPressed
             name.contains("_grey_") -> Role.FunctionPressed
             name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                name.contains("_send_") -> Role.ActionPressed
-            name.contains("_enter_") -> Role.FunctionPressed
+            name.contains("_send_") || name.contains("_enter_") -> Role.ActionPressed
             else -> null
         }
     }
