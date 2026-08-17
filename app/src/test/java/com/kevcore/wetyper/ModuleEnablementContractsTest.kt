@@ -35,6 +35,31 @@ class ModuleDisableAndHapticGateTest {
         assertTrue(panels.contains("if (!ModernActionSettings.isPanelBehaviorEnabled()) return@hookAfter"))
         assertTrue(labels.contains("if (!ModernActionSettings.isModuleActivated() ||"))
     }
+
+    @Test fun softReloadReconcilesFeatureHooksWithoutPermanentDefaultWork() {
+        val reload = File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
+        val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+        val action = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+        val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+        assertTrue(reload.contains("private var featureHookInstaller: ((String) -> Unit)? = null"))
+        assertTrue(reload.contains("fun setFeatureHookInstaller(installer: ((String) -> Unit)?)"))
+        assertTrue(reload.contains("reconcileFeatureHooksAfterReload(\"config-reload\")"))
+        assertTrue(reload.contains("installer(reason)"))
+        assertTrue(mainHook.contains("ModernConfigReloadHooks.setFeatureHookInstaller { reloadReason ->"))
+        assertTrue(mainHook.contains("installActivatedWeTypeFeatureHooks(sourcePackage, processName, reloadReason)"))
+        assertTrue(mainHook.contains("installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Swipe)"))
+        assertFalse(mainHook.contains("if (activatedWeTypeFeatureHooksInstalled) return"))
+
+        val gate = settings.substringAfter("fun SharedPreferences.Editor.putFeatureGateForDiff(")
+            .substringBefore("fun currentKeyDisplayReplacementChanged")
+        assertTrue(gate.contains("!hasCurrentDiff && !hasOtherDiff -> remove(key)"))
+        assertTrue(settings.contains("ActionConfig.setSwipeLabelOffset(editor, true, true, ActionConfig.LABEL_LAYOUT_QWERTY"))
+        assertTrue(action.contains("if (value == 0) {\n                editor.remove(scopedKey)"))
+        assertTrue(action.contains("static boolean hasAnyKeyboardTouchOverrideForHook()"))
+        assertTrue(action.contains("return hasAnyExplicitKeyActionOverrideForHook();"))
+        assertFalse(action.contains("hasAnyQwertyUpSymbolForHook() ||\n                hasAnySwipeImageForHook()"))
+        assertFalse(action.contains("isPunctOffsetEnabledForHook();\n    }\n\n    private static boolean hasExplicitDirectionalActionOverrideForHook"))
+    }
 }
 
 // Source: ModuleEnablementOperationTest.kt
@@ -144,8 +169,11 @@ class ModuleEnablementRuntimeIntegrationContractTest {
         val webDav = settings.substringAfter("private fun WebDavBackupCard(")
             .substringBefore("private fun WebDavSettingsDialog(")
         assertTrue(imported.contains("isActivated = ActivationManager.isActivated(context)"))
-        assertTrue(imported.contains("ActivationService.syncActivationToHookConfig(context, isActivated)"))
-        assertTrue(imported.indexOf("ActivationService.syncActivationToHookConfig") < imported.indexOf("broadcast(ActionConfig.ACTION_RELOAD)"))
+        assertTrue(imported.contains("refreshActivationRuntimeState(isActivated)"))
+        val refresh = settings.substringAfter("fun refreshActivationRuntimeState(")
+            .substringBefore("fun submitActivationCode")
+        assertTrue(refresh.contains("ActivationService.syncActivationToHookConfig(context, activated)"))
+        assertTrue(refresh.indexOf("ActivationService.syncActivationToHookConfig") < refresh.indexOf("broadcast(ActionConfig.ACTION_RELOAD)"))
         assertTrue(webDav.contains("onRestoreApplied: () -> Unit"))
         assertTrue(webDav.contains("if (ok) onRestoreApplied()"))
     }
@@ -196,7 +224,8 @@ class ModuleEnablementRuntimeIntegrationContractTest {
         assertTrue(main.contains("if (!ModernActionSettings.isModuleActivated())"))
         assertTrue(main.contains("Skip: WeTyper feature hooks disabled because module is not activated"))
         val action = source("com/kevcore/wetyper/ModernActionSettings.kt")
-        assertTrue(action.contains("fun isModuleActivated(): Boolean = isModuleUserEnabled() &&"))
+        assertTrue(action.contains("runtimeModuleActivated = userEnabled && preferences.getBoolean("))
+        assertTrue(action.contains("fun isModuleActivated(): Boolean = runtimeModuleActivated"))
         assertTrue(action.contains("fun isPanelBehaviorEnabled(): Boolean = isModuleActivated() &&"))
         assertTrue(reload.contains("ActionConfig.forceReloadForHook(preferenceContext)"))
         assertTrue(reload.contains("WeTypeSettings.reloadXposedPreferences()"))

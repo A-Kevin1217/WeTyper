@@ -3,16 +3,13 @@ package com.kevcore.wetyper
 /**
  * Canonical material policy for every visible settings surface.
  *
- * The legacy bottom-bar key is intentionally still the persisted canonical key;
- * card glass is now derived compatibility state only.
+ * The bottom-bar effect key is the only persisted selector; card glass is derived at runtime.
  */
 internal object SettingsSurfaceMaterialPolicy {
     const val EFFECT_FOLLOW_SOLID = 0
     const val EFFECT_FROSTED_GLASS = 1
-    const val EFFECT_LIQUID_GLASS = 2
-    const val EFFECT_DYNAMIC_GLOW = 3
 
-    enum class Renderer { FollowSolid, FrostedGlass, LiquidGlass, DynamicGlow }
+    enum class Renderer { FollowSolid, FrostedGlass }
     enum class Variant { PrimarySurface, SecondaryOverlay, ControlSelection, PageBackground, OperationFeedback }
     enum class SurfaceLayer { Background, Primary, Secondary, Control, Feedback }
     enum class Scene {
@@ -48,25 +45,13 @@ internal object SettingsSurfaceMaterialPolicy {
         SearchHighlight
     }
 
-    data class Capabilities(
-        val backdropAvailable: Boolean,
-        val renderEffectAvailable: Boolean,
-        val runtimeShaderAvailable: Boolean,
-        val highQualityAllowed: Boolean,
-        val singleSharedBackdropAvailable: Boolean = false,
-        val interacting: Boolean = false,
-        val scrolling: Boolean = false
-    )
-
     data class Plan(
         val requestedEffect: Int,
         val effectiveRenderer: Renderer,
-        val degradedFromLiquid: Boolean,
         val usesHazeSource: Boolean,
-        val usesLiquidLens: Boolean,
         val usesDynamicPhase: Boolean,
-        val maxBackdropSourceCount: Int,
-        val expensiveNestedBackdropAllowed: Boolean,
+        val maxHazeSourceCount: Int,
+        val expensiveNestedHazeAllowed: Boolean,
         val primaryRenderer: Renderer,
         val secondaryRenderer: Renderer,
         val controlRenderer: Renderer
@@ -76,8 +61,7 @@ internal object SettingsSurfaceMaterialPolicy {
         val scene: Scene,
         val renderer: Renderer,
         val variant: Variant,
-        val usesSharedBackdrop: Boolean,
-        val mayOwnLiquidLens: Boolean,
+        val usesSharedHazeSource: Boolean,
         val startDynamicAnimation: Boolean,
         val followsDynamicColors: Boolean,
         val clipsToSceneShape: Boolean,
@@ -107,65 +91,30 @@ internal object SettingsSurfaceMaterialPolicy {
         val shadowDp: Int,
         val fallbackSurfaceAlpha: Float,
         val blurRadiusDp: Int,
-        val allowBlur: Boolean,
-        val allowLens: Boolean
+        val allowBlur: Boolean
     )
 
-    data class DynamicGlowMotion(
-        val active: Boolean,
-        val primaryX: Float,
-        val primaryY: Float,
-        val secondaryX: Float,
-        val secondaryY: Float,
-        val ambientAlpha: Float,
-        val secondaryTintAlpha: Float,
-        val capsuleAlpha: Float,
-        val drawSecondary: Boolean,
-        val drawSpecularEdge: Boolean
+    data class FrostedSurfaceOptics(
+        val blurScale: Float,
+        val surfaceTintAlpha: Float,
+        val highlightAlpha: Float,
+        val innerShadowRadiusDp: Float,
+        val innerShadowAlpha: Float,
+        val rimAlpha: Float,
+        val sheenAlpha: Float,
+        val touchBloomAlpha: Float
     )
 
-    /** Allocation-free visual state for bounded, non-directional material drift. */
-    fun dynamicGlowMotion(
-        phaseRadians: Float,
-        quality: Int,
-        visible: Boolean,
-        reduceMotion: Boolean,
-        secondarySurface: Boolean = false
-    ): DynamicGlowMotion {
-        val tier = quality.coerceIn(0, 2)
-        val active = visible && !reduceMotion && tier > 0
-        val phase = if (active) phaseRadians else (Math.PI * 0.42).toFloat()
-        return DynamicGlowMotion(
-            active = active,
-            primaryX = (0.50f + 0.31f * kotlin.math.sin(phase * 0.83f)).coerceIn(0.12f, 0.88f),
-            primaryY = (0.46f + 0.22f * kotlin.math.cos(phase * 1.13f)).coerceIn(0.18f, 0.78f),
-            secondaryX = (0.50f + 0.34f * kotlin.math.cos(phase * 0.61f + 1.2f)).coerceIn(0.12f, 0.88f),
-            secondaryY = (0.54f + 0.20f * kotlin.math.sin(phase * 1.37f + 0.7f)).coerceIn(0.22f, 0.82f),
-            ambientAlpha = when (tier) { 0 -> 0.12f; 1 -> 0.18f; else -> 0.23f },
-            // Secondary surfaces retain a stronger sampled surface tint to protect text contrast
-            // while the two moving highlights remain visible above it.
-            secondaryTintAlpha = if (secondarySurface) 0.36f else 0.15f,
-            capsuleAlpha = when (tier) { 0 -> 0.40f; 1 -> 0.47f; else -> 0.53f },
-            drawSecondary = tier >= 1,
-            drawSpecularEdge = tier == 2
-        )
+    fun sanitize(effect: Int): Int = when (effect) {
+        EFFECT_FROSTED_GLASS -> EFFECT_FROSTED_GLASS
+        else -> EFFECT_FOLLOW_SOLID
     }
 
-    fun sanitize(effect: Int): Int = effect.coerceIn(EFFECT_FOLLOW_SOLID, EFFECT_DYNAMIC_GLOW)
+    fun sanitizeVisibleEffect(effect: Int): Int = sanitize(effect)
 
-    fun sanitizeVisibleEffect(effect: Int): Int = when (sanitize(effect)) {
-        EFFECT_FOLLOW_SOLID -> EFFECT_FOLLOW_SOLID
-        else -> EFFECT_FROSTED_GLASS
-    }
+    fun cardGlassEnabledFor(effect: Int): Boolean = sanitizeVisibleEffect(effect) != EFFECT_FOLLOW_SOLID
 
-    fun migrateCanonicalEffect(legacyBottomEffect: Int?, legacyCardGlassEnabled: Boolean?): Int {
-        legacyBottomEffect?.let { return sanitizeVisibleEffect(it) }
-        return if (legacyCardGlassEnabled == true) EFFECT_FROSTED_GLASS else EFFECT_FOLLOW_SOLID
-    }
-
-    fun legacyCardGlassEnabledFor(effect: Int): Boolean = sanitizeVisibleEffect(effect) != EFFECT_FOLLOW_SOLID
-
-    fun plan(effect: Int, capabilities: Capabilities): Plan {
+    fun plan(effect: Int): Plan {
         val requested = sanitizeVisibleEffect(effect)
         val renderer = when (requested) {
             EFFECT_FROSTED_GLASS -> Renderer.FrostedGlass
@@ -175,12 +124,10 @@ internal object SettingsSurfaceMaterialPolicy {
         return Plan(
             requestedEffect = requested,
             effectiveRenderer = renderer,
-            degradedFromLiquid = false,
             usesHazeSource = haze,
-            usesLiquidLens = false,
             usesDynamicPhase = false,
-            maxBackdropSourceCount = if (haze) 1 else 0,
-            expensiveNestedBackdropAllowed = false,
+            maxHazeSourceCount = if (haze) 1 else 0,
+            expensiveNestedHazeAllowed = false,
             primaryRenderer = renderer,
             secondaryRenderer = renderer,
             controlRenderer = renderer
@@ -189,57 +136,42 @@ internal object SettingsSurfaceMaterialPolicy {
 
     fun sceneDecision(
         scene: Scene,
-        effect: Int,
-        capabilities: Capabilities,
-        visible: Boolean = true,
-        reduceMotion: Boolean = false
+        effect: Int
     ): SceneDecision {
-        val plan = plan(effect, capabilities)
-        val (renderer, variant, mayOwnLens) = when (scene) {
-            Scene.PageBackground -> Triple(plan.effectiveRenderer, Variant.PageBackground, false)
-            Scene.PrimaryCard, Scene.ExpandableCard, Scene.SearchResult -> Triple(
-                plan.primaryRenderer,
-                Variant.PrimarySurface,
-                false
-            )
-            Scene.SecondaryOverlay, Scene.TopbarCapsule, Scene.StartupLoadingSurface, Scene.OperationFeedback -> Triple(plan.secondaryRenderer, Variant.SecondaryOverlay, false)
-            Scene.SearchLocationHighlight -> Triple(plan.controlRenderer, Variant.OperationFeedback, false)
-            Scene.FloatingBottomBar -> Triple(plan.effectiveRenderer, Variant.ControlSelection, false)
+        val plan = plan(effect)
+        val (renderer, variant) = when (scene) {
+            Scene.PageBackground -> plan.effectiveRenderer to Variant.PageBackground
+            Scene.PrimaryCard, Scene.ExpandableCard, Scene.SearchResult -> plan.primaryRenderer to Variant.PrimarySurface
+            Scene.SecondaryOverlay, Scene.TopbarCapsule, Scene.StartupLoadingSurface -> plan.secondaryRenderer to Variant.SecondaryOverlay
+            Scene.OperationFeedback, Scene.SearchLocationHighlight -> plan.controlRenderer to Variant.OperationFeedback
+            Scene.FloatingBottomBar -> plan.effectiveRenderer to Variant.ControlSelection
         }
-        val sharedBackdrop = renderer == Renderer.FrostedGlass
         return SceneDecision(
             scene = scene,
             renderer = renderer,
             variant = variant,
-            usesSharedBackdrop = sharedBackdrop,
-            mayOwnLiquidLens = mayOwnLens,
+            usesSharedHazeSource = renderer == Renderer.FrostedGlass,
             startDynamicAnimation = false,
             followsDynamicColors = true,
-            // The platform/startup logo keeps its complete safe-zone artwork. Card/dialog scenes
-            // clip their own material, but the loading artwork must never inherit a card mask.
             clipsToSceneShape = scene != Scene.StartupLoadingSurface,
-            safeEquivalent = sanitize(effect) != sanitizeVisibleEffect(effect)
+            safeEquivalent = false
         )
     }
 
-    fun sceneMatrix(effect: Int, capabilities: Capabilities, visible: Boolean = true, reduceMotion: Boolean = false): List<SceneDecision> =
-        Scene.entries.map { sceneDecision(it, effect, capabilities, visible, reduceMotion) }
-
+    fun sceneMatrix(effect: Int): List<SceneDecision> =
+        Scene.entries.map { sceneDecision(it, effect) }
 
     fun contentDecision(
         scene: Scene,
         role: ContentRole,
         effect: Int,
-        capabilities: Capabilities,
         surfaceArgb: Int,
         onSurfaceArgb: Int,
         onSurfaceVariantArgb: Int,
         primaryArgb: Int,
-        errorArgb: Int = primaryArgb,
-        visible: Boolean = true,
-        reduceMotion: Boolean = false
+        errorArgb: Int = primaryArgb
     ): ContentDecision {
-        val sceneDecision = sceneDecision(scene, effect, capabilities, visible, reduceMotion)
+        val sceneDecision = sceneDecision(scene, effect)
         val base = when (role) {
             ContentRole.Title, ContentRole.Body, ContentRole.TextInput, ContentRole.Preview -> onSurfaceArgb
             ContentRole.SupportingText, ContentRole.Icon, ContentRole.Divider -> onSurfaceVariantArgb
@@ -271,17 +203,14 @@ internal object SettingsSurfaceMaterialPolicy {
 
     fun contentMatrix(
         effect: Int,
-        capabilities: Capabilities,
         surfaceArgb: Int,
         onSurfaceArgb: Int,
         onSurfaceVariantArgb: Int,
         primaryArgb: Int,
-        errorArgb: Int = primaryArgb,
-        visible: Boolean = true,
-        reduceMotion: Boolean = false
+        errorArgb: Int = primaryArgb
     ): List<ContentDecision> = Scene.entries.flatMap { scene ->
         ContentRole.entries.map { role ->
-            contentDecision(scene, role, effect, capabilities, surfaceArgb, onSurfaceArgb, onSurfaceVariantArgb, primaryArgb, errorArgb, visible, reduceMotion)
+            contentDecision(scene, role, effect, surfaceArgb, onSurfaceArgb, onSurfaceVariantArgb, primaryArgb, errorArgb)
         }
     }
 
@@ -350,8 +279,6 @@ internal object SettingsSurfaceMaterialPolicy {
         val blurRadiusDp = SettingsBlurPreferencePolicy.materialBlurDp(when (variant) {
             Variant.PageBackground -> theme.glassBlurDp
             Variant.PrimarySurface -> theme.glassBlurDp
-            // Primary cards, expanded content, and secondary/dialog surfaces deliberately
-            // consume one material-strength token. Geometry may differ; material may not.
             Variant.SecondaryOverlay -> theme.glassBlurDp
             Variant.ControlSelection -> (theme.glassBlurDp * 0.35f).toInt().coerceAtLeast(1)
             Variant.OperationFeedback -> (theme.glassBlurDp * 0.45f).toInt().coerceAtLeast(1)
@@ -370,19 +297,52 @@ internal object SettingsSurfaceMaterialPolicy {
             highlightAlpha = when (renderer) {
                 Renderer.FollowSolid -> 0.00f
                 Renderer.FrostedGlass -> if (variant == Variant.SecondaryOverlay || variant == Variant.OperationFeedback) 0.08f else 0.14f
-                Renderer.LiquidGlass -> if (variant == Variant.SecondaryOverlay || variant == Variant.OperationFeedback) 0.08f else 0.14f
-                Renderer.DynamicGlow -> 0.00f
             },
             shadowDp = if (variant == Variant.SecondaryOverlay || variant == Variant.PageBackground) 0 else theme.cardShadowDp,
             fallbackSurfaceAlpha = when (renderer) {
                 Renderer.FollowSolid -> 1.00f
                 Renderer.FrostedGlass -> if (variant == Variant.SecondaryOverlay) minOf(0.46f, theme.glassFallbackAlpha) else theme.glassFallbackAlpha
-                Renderer.LiquidGlass -> if (variant == Variant.SecondaryOverlay) minOf(0.46f, theme.glassFallbackAlpha) else theme.glassFallbackAlpha
-                Renderer.DynamicGlow -> 1.00f
             }.coerceIn(0f, 1f),
             blurRadiusDp = blurRadiusDp,
-            allowBlur = renderer == Renderer.FrostedGlass && blurRadiusDp > 0,
-            allowLens = false
+            allowBlur = renderer == Renderer.FrostedGlass && blurRadiusDp > 0
+        )
+    }
+
+    fun frostedSurfaceOptics(
+        tokens: Tokens,
+        quality: Int,
+        isLight: Boolean,
+        interactionProgress: Float = 0f
+    ): FrostedSurfaceOptics {
+        val tier = quality.coerceIn(0, 2)
+        val interaction = interactionProgress.coerceIn(0f, 1f)
+        val secondary = tokens.variant == Variant.SecondaryOverlay || tokens.variant == Variant.OperationFeedback
+        return FrostedSurfaceOptics(
+            blurScale = when (tier) {
+                0 -> 0.82f
+                1 -> 0.88f
+                else -> 0.94f
+            },
+            surfaceTintAlpha = ((if (secondary) 0.116f else 0.092f) + interaction * 0.010f)
+                .coerceAtMost(if (isLight) 0.142f else 0.174f),
+            highlightAlpha = (tokens.highlightAlpha + when (tier) {
+                0 -> 0.022f
+                1 -> 0.040f
+                else -> 0.054f
+            }).coerceAtMost(if (isLight) 0.235f else 0.175f),
+            innerShadowRadiusDp = if (secondary) 3.4f else 4.2f,
+            innerShadowAlpha = (if (isLight) 0.095f else 0.150f) + interaction * 0.010f,
+            rimAlpha = (when (tier) {
+                0 -> 0.070f
+                1 -> 0.100f
+                else -> 0.128f
+            } + interaction * 0.020f).coerceAtMost(if (isLight) 0.160f else 0.135f),
+            sheenAlpha = (when (tier) {
+                0 -> 0.038f
+                1 -> 0.056f
+                else -> 0.072f
+            } + interaction * 0.016f).coerceAtMost(if (isLight) 0.092f else 0.070f),
+            touchBloomAlpha = if (tier == 0) 0.040f else 0.064f
         )
     }
 }

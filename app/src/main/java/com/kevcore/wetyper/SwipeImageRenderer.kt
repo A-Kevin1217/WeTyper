@@ -4,10 +4,16 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.View
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 object SwipeImageRenderer {
+    private const val ANIMATED_INVALIDATE_INTERVAL_MS = 64L
+    private val lastAnimatedInvalidates = Collections.synchronizedMap(WeakHashMap<View, Long>())
+
     data class Config(
         val path: String,
         val type: String,
@@ -54,7 +60,7 @@ object SwipeImageRenderer {
         if (result.animated) {
             if (animatedAllowed && view?.isShown != false) {
                 SwipeImageCache.start(drawable)
-                view?.postInvalidateOnAnimation()
+                postAnimatedInvalidateThrottled(view)
             } else {
                 SwipeImageCache.stop(drawable)
             }
@@ -62,6 +68,17 @@ object SwipeImageRenderer {
         drawable.draw(canvas)
         canvas.restoreToCount(save)
         return true
+    }
+
+    private fun postAnimatedInvalidateThrottled(view: View?) {
+        view ?: return
+        val now = SystemClock.uptimeMillis()
+        synchronized(lastAnimatedInvalidates) {
+            val previous = lastAnimatedInvalidates[view] ?: 0L
+            if (now - previous < ANIMATED_INVALIDATE_INTERVAL_MS) return
+            lastAnimatedInvalidates[view] = now
+        }
+        view.postInvalidateOnAnimation()
     }
 
     fun placement(keyRect: Rect, intrinsicWidth: Int, intrinsicHeight: Int, config: Config): Placement =

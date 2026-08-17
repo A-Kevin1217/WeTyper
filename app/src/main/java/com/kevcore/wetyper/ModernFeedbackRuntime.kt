@@ -10,12 +10,15 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewParent
 import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.Log
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.Collections
 import java.util.EnumMap
+import java.util.WeakHashMap
 
 /**
  * Modern API102 feedback owner for validated host keyboard key streams.
@@ -29,86 +32,284 @@ internal object ModernFeedbackRuntime {
 
     private data class SoundPlayer(
         var pool: SoundPool? = null,
+        var configuredPath: String? = null,
         var identity: String? = null,
         var soundId: Int = 0,
         var loaded: Boolean = false,
         var failed: Boolean = false,
         var lastPlayMs: Long = 0L
     )
+    private data class FeedbackSnapshot(
+        val soundEnabled: Boolean,
+        val hapticEnabled: Boolean,
+        val soundSlots: Map<KeyFeedbackSlot, SoundSlotSnapshot> = emptyMap(),
+        val hapticSlots: Map<HapticFeedbackSlot, HapticSlotSnapshot> = emptyMap()
+    ) {
+        val active: Boolean get() = soundEnabled || hapticEnabled
+    }
+    private data class SoundSlotSnapshot(
+        val enabled: Boolean,
+        val path: String,
+        val volumePercent: Int
+    )
+    private data class HapticSlotSnapshot(
+        val slotEnabledExplicit: Boolean,
+        val slotEnabled: Boolean,
+        val stageMode: HapticStageMode,
+        val down: HapticStageSnapshot,
+        val up: HapticStageSnapshot,
+        val legacyDown: LegacyHapticSnapshot,
+        val legacyUp: LegacyHapticSnapshot
+    ) {
+        val canEmit: Boolean
+            get() = if (down.hasNewType || up.hasNewType) {
+                down.type != HapticFeedbackType.OFF || up.type != HapticFeedbackType.OFF
+            } else if (slotEnabledExplicit) {
+                slotEnabled
+            } else {
+                legacyDown.canEmit || legacyUp.canEmit
+            }
+    }
+    private data class HapticStageSnapshot(
+        val hasNewType: Boolean,
+        val type: HapticFeedbackType,
+        val waveform: WaveformSnapshot,
+        val systemStyle: Int,
+        val durationMs: Int,
+        val strength: Int
+    )
+    private data class LegacyHapticSnapshot(
+        val mode: Int,
+        val systemStyle: Int,
+        val durationMs: Int,
+        val strength: Int
+    ) {
+        val canEmit: Boolean get() = mode == 1 || mode == 2
+    }
+    private data class WaveformSnapshot(
+        val timings: LongArray,
+        val amplitudes: IntArray
+    )
+    private data class AncestorClassSnapshot(
+        val parent: ViewParent?,
+        val names: List<String>
+    )
+    private data class FloatingKeySnapshot(
+        val parent: ViewParent?,
+        val floating: Boolean
+    )
 
     private val lock = Any()
     private val soundPlayers = EnumMap<KeyFeedbackSlot, SoundPlayer>(KeyFeedbackSlot::class.java)
     private val lastHapticMs = HashMap<String, Long>()
+    private val viewAncestorClassCache = Collections.synchronizedMap(WeakHashMap<View, AncestorClassSnapshot>())
+    private val floatingKeyViewCache = Collections.synchronizedMap(WeakHashMap<View, FloatingKeySnapshot>())
+
+    @Volatile
+    private var feedbackSnapshot: FeedbackSnapshot? = null
 
     fun onKeyDown(view: View, keyId: String?, entryValidated: Boolean, ambiguousEntry: Boolean): Boolean {
-        if (!ModernActionSettings.isFeedbackEnabled()) return false
+        val snapshot = runtimeFeedbackSnapshot()
+        if (!snapshot.active) return false
         if (!FeedbackRuntimePolicy.canRunForKey(keyId, entryValidated, ambiguousEntry)) return false
         var consumed = false
-        if (ModernActionSettings.isSoundFeedbackEnabled()) {
-            consumed = playSound(view.context, keyId) || consumed
+        if (snapshot.soundEnabled) {
+            consumed = playSound(view.context, keyId, snapshot) || consumed
         }
-        if (ModernActionSettings.isHapticFeedbackEnabled()) {
-            consumed = HapticFeedbackPolicy.classifyKeyboardKey(
-                keyId,
-                floating = HapticFeedbackPolicy.classifyClickView(
-                    view.javaClass.name,
-                    ancestorClassNames(view)
-                )?.surface == HapticFeedbackPolicy.Surface.FloatingKeyboard
-            )?.let { performHaptic(view, it, isDown = true) } == true || consumed
+        if (snapshot.hapticEnabled) {
+            val hapticSlot = HapticFeedbackSlot.classify(keyId)
+            if (hapticSlotCanEmit(snapshot, hapticSlot, isDown = true)) {
+                consumed = HapticFeedbackPolicy.classifyKeyboardKey(
+                    keyId,
+                    floating = isFloatingKeyboardView(view)
+                )?.let { performHaptic(view, it, isDown = true, snapshot) } == true || consumed
+            }
         }
         return consumed
     }
 
     fun onKeyUp(view: View, keyId: String?, entryValidated: Boolean, ambiguousEntry: Boolean): Boolean {
-        if (!ModernActionSettings.isHapticFeedbackEnabled()) return false
+        val snapshot = runtimeFeedbackSnapshot()
+        if (!snapshot.hapticEnabled) return false
         if (!FeedbackRuntimePolicy.canRunForKey(keyId, entryValidated, ambiguousEntry)) return false
+        val hapticSlot = HapticFeedbackSlot.classify(keyId)
+        if (!hapticSlotCanEmit(snapshot, hapticSlot, isDown = false)) return false
         return HapticFeedbackPolicy.classifyKeyboardKey(
             keyId,
-            floating = HapticFeedbackPolicy.classifyClickView(
-                view.javaClass.name,
-                ancestorClassNames(view)
-            )?.surface == HapticFeedbackPolicy.Surface.FloatingKeyboard
-        )?.let { performHaptic(view, it, isDown = false) } == true
+            floating = isFloatingKeyboardView(view)
+        )?.let { performHaptic(view, it, isDown = false, snapshot) } == true
+    }
+
+    fun shouldTrackKeyUp(keyId: String?, entryValidated: Boolean, ambiguousEntry: Boolean): Boolean {
+        val snapshot = runtimeFeedbackSnapshot()
+        if (!snapshot.hapticEnabled) return false
+        if (!FeedbackRuntimePolicy.canRunForKey(keyId, entryValidated, ambiguousEntry)) return false
+        return hapticSlotCanEmit(snapshot, HapticFeedbackSlot.classify(keyId), isDown = false)
     }
 
     fun onClick(view: View): Boolean {
-        if (!ModernActionSettings.isHapticFeedbackEnabled()) return false
+        val snapshot = runtimeFeedbackSnapshot()
+        if (!snapshot.hapticEnabled) return false
         val target = HapticFeedbackPolicy.classifyClickView(view.javaClass.name, ancestorClassNames(view))
             ?: return false
+        if (!hapticSlotCanEmit(snapshot, HapticFeedbackSlot.classifyTarget(target), isDown = true)) return false
         val now = HapticFeedbackPolicy.now()
         synchronized(lock) {
             val last = lastHapticMs[target.syntheticKeyId] ?: 0L
             if (!HapticFeedbackPolicy.shouldEmitClick(now, last)) return false
             lastHapticMs[target.syntheticKeyId] = now
         }
-        return performHaptic(view, target, isDown = true)
+        return performHaptic(view, target, isDown = true, snapshot)
     }
 
     fun onConfigReload() = release()
 
     fun release(slot: KeyFeedbackSlot? = null) = synchronized(lock) {
         if (slot == null) {
+            feedbackSnapshot = null
             soundPlayers.values.forEach(::releasePlayer)
             soundPlayers.clear()
             lastHapticMs.clear()
+            viewAncestorClassCache.clear()
+            floatingKeyViewCache.clear()
         } else {
             soundPlayers.remove(slot)?.let(::releasePlayer)
         }
     }
 
-    private fun playSound(context: Context, keyId: String?): Boolean {
-        val slot = KeyFeedbackSlot.classify(keyId)
-        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false) ||
-            !ActionConfig.getBooleanForHook(
+    private fun runtimeFeedbackSnapshot(): FeedbackSnapshot {
+        feedbackSnapshot?.let { return it }
+        val snapshot = if (!ModernActionSettings.isModuleActivated()) {
+            FeedbackSnapshot(soundEnabled = false, hapticEnabled = false)
+        } else {
+            val masterSoundEnabled = ActionConfig.getBooleanForHook(
                 ActionConfig.KEY_SOUND_ENABLED,
                 ActionConfig.DEFAULT_SOUND_ENABLED
-            ) ||
-            !ActionConfig.getBooleanForHook(slot.enabledKey(), false)
-        ) {
+            )
+            val soundSlots = if (masterSoundEnabled) buildSoundSlotSnapshots() else emptyMap()
+            val soundEnabled = masterSoundEnabled && soundSlots.values.any { it.enabled && it.path.isNotBlank() }
+            val masterHapticEnabled = ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_HAPTIC_ENABLED,
+                ActionConfig.DEFAULT_HAPTIC_ENABLED
+            )
+            val hapticSlots = if (masterHapticEnabled) buildHapticSlotSnapshots() else emptyMap()
+            val hapticEnabled = masterHapticEnabled && hapticSlots.values.any { it.canEmit }
+            FeedbackSnapshot(
+                soundEnabled = soundEnabled,
+                hapticEnabled = hapticEnabled,
+                soundSlots = soundSlots,
+                hapticSlots = hapticSlots
+            )
+        }
+        feedbackSnapshot = snapshot
+        return snapshot
+    }
+
+    private fun buildSoundSlotSnapshots(): Map<KeyFeedbackSlot, SoundSlotSnapshot> {
+        val snapshots = EnumMap<KeyFeedbackSlot, SoundSlotSnapshot>(KeyFeedbackSlot::class.java)
+        KeyFeedbackSlot.entries.forEach { slot ->
+            snapshots[slot] = SoundSlotSnapshot(
+                enabled = ActionConfig.getBooleanForHook(slot.enabledKey(), slot.defaultEnabled),
+                path = ActionConfig.getStringForHook(slot.pathKey(), "").orEmpty(),
+                volumePercent = ActionConfig.getIntForHook(slot.volumeKey(), 100).coerceIn(0, 100)
+            )
+        }
+        return snapshots
+    }
+
+    private fun buildHapticSlotSnapshots(): Map<HapticFeedbackSlot, HapticSlotSnapshot> {
+        val snapshots = EnumMap<HapticFeedbackSlot, HapticSlotSnapshot>(HapticFeedbackSlot::class.java)
+        HapticFeedbackSlot.entries.forEach { slot ->
+            snapshots[slot] = buildHapticSlotSnapshot(slot)
+        }
+        return snapshots
+    }
+
+    private fun buildHapticSlotSnapshot(slot: HapticFeedbackSlot): HapticSlotSnapshot {
+        val enabledKey = slot.enabledKey()
+        val stageMode = selectedHapticStageMode(slot)
+        return HapticSlotSnapshot(
+            slotEnabledExplicit = ActionConfig.hasRawHookConfig(enabledKey),
+            slotEnabled = ActionConfig.getBooleanForHook(enabledKey, slot.defaultEnabled),
+            stageMode = stageMode,
+            down = buildHapticStageSnapshot(slot, stageMode, isDown = true),
+            up = buildHapticStageSnapshot(slot, stageMode, isDown = false),
+            legacyDown = buildLegacyHapticSnapshot(isDown = true),
+            legacyUp = buildLegacyHapticSnapshot(isDown = false)
+        )
+    }
+
+    private fun buildHapticStageSnapshot(
+        slot: HapticFeedbackSlot,
+        stageMode: HapticStageMode,
+        isDown: Boolean
+    ): HapticStageSnapshot {
+        val typeKey = selectedHapticTypeKey(slot, stageMode, isDown)
+        return HapticStageSnapshot(
+            hasNewType = ActionConfig.hasRawHookConfig(typeKey),
+            type = selectedHapticType(slot, stageMode, isDown),
+            waveform = buildWaveformSnapshot(selectedHapticCurve(slot, stageMode, isDown)),
+            systemStyle = selectedSystemStyle(slot, stageMode, isDown),
+            durationMs = selectedDuration(slot, stageMode, isDown),
+            strength = selectedStrength(slot, stageMode, isDown)
+        )
+    }
+
+    private fun buildLegacyHapticSnapshot(isDown: Boolean): LegacyHapticSnapshot {
+        val mode = ActionConfig.getIntForHook(
+            if (isDown) ActionConfig.KEY_HAPTIC_DOWN_MODE else ActionConfig.KEY_HAPTIC_UP_MODE,
+            if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_MODE else ActionConfig.DEFAULT_HAPTIC_UP_MODE
+        )
+        val systemStyle = ActionConfig.getIntForHook(
+            if (isDown) ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE else ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE,
+            if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE else ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE
+        )
+        val duration = ActionConfig.getIntForHook(
+            if (isDown) ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS else ActionConfig.KEY_HAPTIC_UP_DURATION_MS,
+            if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_DURATION_MS else ActionConfig.DEFAULT_HAPTIC_UP_DURATION_MS
+        ).coerceIn(1, 200)
+        val strength = ActionConfig.getIntForHook(
+            if (isDown) ActionConfig.KEY_HAPTIC_DOWN_STRENGTH else ActionConfig.KEY_HAPTIC_UP_STRENGTH,
+            if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_STRENGTH else ActionConfig.DEFAULT_HAPTIC_UP_STRENGTH
+        ).coerceIn(1, 255)
+        return LegacyHapticSnapshot(mode, systemStyle, duration, strength)
+    }
+
+    private fun buildWaveformSnapshot(rawCurve: String?): WaveformSnapshot {
+        val points = FeedbackCurvePolicy.points(rawCurve)
+        val timings = LongArray(points.size)
+        val amplitudes = IntArray(points.size)
+        points.forEachIndexed { index, point ->
+            timings[index] = if (index == 0) point.first.toLong().coerceAtLeast(1L)
+            else (point.first - points[index - 1].first).toLong().coerceAtLeast(1L)
+            amplitudes[index] = point.second
+        }
+        return WaveformSnapshot(timings, amplitudes)
+    }
+
+    private fun hapticSlotCanEmit(
+        snapshot: FeedbackSnapshot,
+        slot: HapticFeedbackSlot,
+        isDown: Boolean
+    ): Boolean {
+        val slotSnapshot = snapshot.hapticSlots[slot] ?: return false
+        val stageSnapshot = if (isDown) slotSnapshot.down else slotSnapshot.up
+        if (stageSnapshot.hasNewType) {
+            return (slotSnapshot.stageMode != HapticStageMode.SINGLE || isDown) &&
+                stageSnapshot.type != HapticFeedbackType.OFF
+        }
+        if (slotSnapshot.slotEnabledExplicit) return slotSnapshot.slotEnabled
+        return if (isDown) slotSnapshot.legacyDown.canEmit else slotSnapshot.legacyUp.canEmit
+    }
+
+    private fun playSound(context: Context, keyId: String?, snapshot: FeedbackSnapshot): Boolean {
+        val slot = KeyFeedbackSlot.classify(keyId)
+        val slotSnapshot = snapshot.soundSlots[slot]
+        if (slotSnapshot == null || !slotSnapshot.enabled) {
             release(slot)
             return false
         }
-        val configuredPath = ActionConfig.getStringForHook(slot.pathKey(), "").orEmpty()
+        val configuredPath = slotSnapshot.path
         if (configuredPath.isBlank()) {
             release(slot)
             return false
@@ -118,7 +319,7 @@ internal object ModernFeedbackRuntime {
                 context.applicationContext ?: context,
                 slot,
                 configuredPath,
-                ActionConfig.getIntForHook(slot.volumeKey(), 100)
+                slotSnapshot.volumePercent
             )
         }.onFailure {
             Log.e("Failed: Modern ${slot.id} key sound isolated: ${it.message}")
@@ -135,8 +336,12 @@ internal object ModernFeedbackRuntime {
         val now = SystemClock.uptimeMillis()
         if (FeedbackSafetyPolicy.shouldThrottle(now, player.lastPlayMs)) return@synchronized false
 
-        val identity = soundIdentity(context, slot, configuredPath)
-        if (player.identity != identity) prepareSoundLocked(context, slot, player, configuredPath, identity)
+        if (player.configuredPath != configuredPath || player.identity == null) {
+            val identity = soundIdentity(context, slot, configuredPath)
+            if (player.configuredPath != configuredPath || player.identity != identity) {
+                prepareSoundLocked(context, slot, player, configuredPath, identity)
+            }
+        }
 
         val pool = player.pool ?: return@synchronized false
         if (!player.loaded || player.failed || player.soundId <= 0) return@synchronized false
@@ -155,6 +360,7 @@ internal object ModernFeedbackRuntime {
         identity: String
     ) {
         releasePlayer(player)
+        player.configuredPath = configuredPath
         player.identity = identity
         if (!FeedbackSafetyPolicy.isSupportedAudioName(File(configuredPath).name)) {
             player.failed = true
@@ -198,8 +404,10 @@ internal object ModernFeedbackRuntime {
         }
         player.soundId = runCatching { newPool.load(soundFile.absolutePath, 1) }.getOrDefault(0)
         if (player.soundId <= 0) {
-            player.failed = true
             releasePlayer(player)
+            player.configuredPath = configuredPath
+            player.identity = identity
+            player.failed = true
         }
     }
 
@@ -225,10 +433,8 @@ internal object ModernFeedbackRuntime {
     private fun remoteSoundFile(context: Context, slot: KeyFeedbackSlot, configuredPath: String, identity: String): File? =
         runCatching {
             val extension = File(configuredPath).extension.lowercase().takeIf { it.isNotBlank() } ?: "ogg"
-            val cacheFile = File(
-                context.cacheDir,
-                "wetyper_key_sound_${slot.id}_${Integer.toHexString(identity.hashCode())}.$extension"
-            )
+            val cacheDir = File(context.filesDir, "key_sounds").apply { if (!exists()) mkdirs() }
+            val cacheFile = File(cacheDir, durableRemoteSoundFileName(slot, identity, extension))
             if (!cacheFile.isFile || cacheFile.length() <= 0L) {
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     Log.i("Diagnostic: remote ${slot.id} key sound cache missing; skip synchronous main-thread copy")
@@ -239,6 +445,8 @@ internal object ModernFeedbackRuntime {
                         FileOutputStream(cacheFile, false).use { output -> input.copyTo(output) }
                     }
                 }
+                cacheFile.setReadable(true, false)
+                cleanupStaleRemoteSoundFiles(cacheDir, cacheFile, slot)
             }
             cacheFile.takeIf {
                 FeedbackSafetyPolicy.isSafeAudioFile(it.name, it.length(), it.canRead(), it.isFile)
@@ -247,28 +455,29 @@ internal object ModernFeedbackRuntime {
             Log.i("Diagnostic: remote ${slot.id} key sound unavailable: ${it.message}")
         }.getOrNull()
 
-    private fun performHaptic(view: View, target: HapticFeedbackPolicy.Target, isDown: Boolean): Boolean {
-        if (!ModernActionSettings.isModuleActivated()) {
-            release()
-            return false
+    private fun durableRemoteSoundFileName(slot: KeyFeedbackSlot, identity: String, extension: String): String =
+        "wetyper_key_sound_${slot.id}_${Integer.toHexString(identity.hashCode())}.$extension"
+
+    private fun cleanupStaleRemoteSoundFiles(cacheDir: File, keep: File, slot: KeyFeedbackSlot) {
+        cacheDir.listFiles()?.forEach { file ->
+            if (file != keep && file.name.startsWith("wetyper_key_sound_${slot.id}_")) {
+                runCatching { file.delete() }
+            }
         }
+    }
+
+    private fun performHaptic(
+        view: View,
+        target: HapticFeedbackPolicy.Target,
+        isDown: Boolean,
+        snapshot: FeedbackSnapshot
+    ): Boolean {
+        if (!snapshot.hapticEnabled) return false
         val slot = HapticFeedbackSlot.classifyTarget(target)
-        val stageMode = selectedHapticStageMode(slot)
-        val typeKey = effectiveHapticKey(slot, selectedHapticTypeKey(slot, stageMode, isDown))
-        val hasNewType = ActionConfig.hasDirectHookConfig(typeKey) ||
-            ActionConfig.hasModuleConfigForHook(typeKey)
-        val masterEnabled = ActionConfig.getBooleanForHook(
-            ActionConfig.KEY_HAPTIC_ENABLED,
-            ActionConfig.DEFAULT_HAPTIC_ENABLED
-        )
-        // The master switch is authoritative for every haptic path. Per-slot enabled keys
-        // are legacy compatibility gates only when no per-stage type has been saved.
-        if (!masterEnabled) return false
-        val enabledKey = effectiveHapticKey(slot, slot.enabledKey())
-        val perSlotEnabled = ActionConfig.getBooleanForHook(enabledKey, slot.defaultEnabled)
-        val explicitSlotConfig = ActionConfig.hasDirectHookConfig(enabledKey) ||
-            ActionConfig.hasModuleConfigForHook(enabledKey)
-        if (!hasNewType && explicitSlotConfig && !perSlotEnabled) return false
+        val slotSnapshot = snapshot.hapticSlots[slot] ?: return false
+        val stageSnapshot = if (isDown) slotSnapshot.down else slotSnapshot.up
+        val legacySnapshot = if (isDown) slotSnapshot.legacyDown else slotSnapshot.legacyUp
+        if (!stageSnapshot.hasNewType && slotSnapshot.slotEnabledExplicit && !slotSnapshot.slotEnabled) return false
 
         val now = SystemClock.uptimeMillis()
         val throttleKey = hapticThrottleKey(slot, target.syntheticKeyId, isDown)
@@ -276,41 +485,40 @@ internal object ModernFeedbackRuntime {
             if (FeedbackSafetyPolicy.shouldThrottle(now, lastHapticMs[throttleKey] ?: 0L)) return false
             lastHapticMs[throttleKey] = now
         }
-        return if (hasNewType) {
-            performTypedHaptic(view, slot, stageMode, isDown)
-        } else if (explicitSlotConfig && perSlotEnabled) {
-            performWaveformWithLegacyFallback(view, slot, stageMode, isDown)
+        return if (stageSnapshot.hasNewType) {
+            performTypedHaptic(view, slotSnapshot.stageMode, stageSnapshot, legacySnapshot, isDown)
+        } else if (slotSnapshot.slotEnabledExplicit && slotSnapshot.slotEnabled) {
+            performWaveformWithLegacyFallback(view, stageSnapshot.waveform, legacySnapshot)
         } else {
-            performLegacyHaptic(view, isDown)
+            performLegacyHaptic(view, legacySnapshot)
         }
     }
 
     private fun performTypedHaptic(
         view: View,
-        slot: HapticFeedbackSlot,
         stageMode: HapticStageMode,
+        stage: HapticStageSnapshot,
+        legacy: LegacyHapticSnapshot,
         isDown: Boolean
     ): Boolean {
         if (stageMode == HapticStageMode.SINGLE && !isDown) return false
-        return when (selectedHapticType(slot, stageMode, isDown)) {
+        return when (stage.type) {
             HapticFeedbackType.OFF -> false
-            HapticFeedbackType.WAVEFORM -> performWaveformWithLegacyFallback(view, slot, stageMode, isDown)
-            HapticFeedbackType.SYSTEM -> runSystemHaptic(view, selectedSystemStyle(slot, stageMode, isDown))
+            HapticFeedbackType.WAVEFORM -> performWaveformWithLegacyFallback(view, stage.waveform, legacy)
+            HapticFeedbackType.SYSTEM -> runSystemHaptic(view, stage.systemStyle)
             HapticFeedbackType.FIXED -> vibrateOneShot(
                 view,
-                selectedDuration(slot, stageMode, isDown),
-                selectedStrength(slot, stageMode, isDown)
+                stage.durationMs,
+                stage.strength
             )
         }
     }
 
     private fun performWaveformWithLegacyFallback(
         view: View,
-        slot: HapticFeedbackSlot,
-        stageMode: HapticStageMode,
-        isDown: Boolean
-    ): Boolean = vibrateWaveform(view, selectedHapticCurve(slot, stageMode, isDown)) ||
-        performLegacyHaptic(view, isDown)
+        waveform: WaveformSnapshot,
+        legacy: LegacyHapticSnapshot
+    ): Boolean = vibrateWaveform(view, waveform) || performLegacyHaptic(view, legacy)
 
     private fun selectedHapticTypeKey(slot: HapticFeedbackSlot, stageMode: HapticStageMode, isDown: Boolean): String =
         if (stageMode == HapticStageMode.SINGLE) slot.typeKey() else slot.typeKey(isDown)
@@ -321,13 +529,13 @@ internal object ModernFeedbackRuntime {
         isDown: Boolean
     ): HapticFeedbackType = HapticFeedbackType.normalize(
         ActionConfig.getStringForHook(
-            effectiveHapticKey(slot, selectedHapticTypeKey(slot, stageMode, isDown)),
+            selectedHapticTypeKey(slot, stageMode, isDown),
             HapticFeedbackType.OFF.id
         )
     )
 
     internal fun selectedHapticStageMode(slot: HapticFeedbackSlot): HapticStageMode {
-        val key = effectiveHapticKey(slot, slot.stageModeKey())
+        val key = slot.stageModeKey()
         val raw = ActionConfig.getStringForHook(key, "")
         if (!raw.isNullOrBlank()) return HapticStageMode.normalize(raw)
         return HapticStageMode.fromLegacyInt(ActionConfig.getIntForHook(key, 1))
@@ -338,13 +546,13 @@ internal object ModernFeedbackRuntime {
         stageMode: HapticStageMode,
         isDown: Boolean
     ): String {
-        val presetIndex = ActionConfig.getIntForHook(effectiveHapticKey(slot, slot.presetKey()), 1)
+        val presetIndex = ActionConfig.getIntForHook(slot.presetKey(), 1)
         val presetCurve = FeedbackCurvePolicy.PRESETS.getOrNull(presetIndex) ?: FeedbackCurvePolicy.DEFAULT_CURVE
-        val baseCurve = ActionConfig.getStringForHook(effectiveHapticKey(slot, slot.curveKey()), presetCurve)
+        val baseCurve = ActionConfig.getStringForHook(slot.curveKey(), presetCurve)
         val stageCurve = when (stageMode) {
             HapticStageMode.SINGLE -> baseCurve
             HapticStageMode.DOUBLE -> ActionConfig.getStringForHook(
-                effectiveHapticKey(slot, slot.curveKey(isDown)), baseCurve
+                slot.curveKey(isDown), baseCurve
             )
         }
         val durationKey = when (stageMode) {
@@ -356,11 +564,11 @@ internal object ModernFeedbackRuntime {
             HapticStageMode.DOUBLE -> slot.strengthKey(isDown)
         }
         val duration = ActionConfig.getIntForHook(
-            effectiveHapticKey(slot, durationKey),
+            durationKey,
             FeedbackCurvePolicy.totalDuration(stageCurve)
         )
         val strength = ActionConfig.getIntForHook(
-            effectiveHapticKey(slot, strengthKey),
+            strengthKey,
             FeedbackCurvePolicy.peakAmplitude(stageCurve)
         )
         return FeedbackCurvePolicy.withPeakAmplitude(
@@ -370,10 +578,7 @@ internal object ModernFeedbackRuntime {
     }
 
     private fun selectedSystemStyle(slot: HapticFeedbackSlot, stageMode: HapticStageMode, isDown: Boolean): Int {
-        val key = effectiveHapticKey(
-            slot,
-            if (stageMode == HapticStageMode.SINGLE) slot.systemStyleKey() else slot.systemStyleKey(isDown)
-        )
+        val key = if (stageMode == HapticStageMode.SINGLE) slot.systemStyleKey() else slot.systemStyleKey(isDown)
         return ActionConfig.getIntForHook(
             key,
             ActionConfig.getIntForHook(
@@ -384,10 +589,7 @@ internal object ModernFeedbackRuntime {
     }
 
     private fun selectedDuration(slot: HapticFeedbackSlot, stageMode: HapticStageMode, isDown: Boolean): Int {
-        val key = effectiveHapticKey(
-            slot,
-            if (stageMode == HapticStageMode.SINGLE) slot.durationKey() else slot.durationKey(isDown)
-        )
+        val key = if (stageMode == HapticStageMode.SINGLE) slot.durationKey() else slot.durationKey(isDown)
         return ActionConfig.getIntForHook(
             key,
             ActionConfig.getIntForHook(
@@ -398,10 +600,7 @@ internal object ModernFeedbackRuntime {
     }
 
     private fun selectedStrength(slot: HapticFeedbackSlot, stageMode: HapticStageMode, isDown: Boolean): Int {
-        val key = effectiveHapticKey(
-            slot,
-            if (stageMode == HapticStageMode.SINGLE) slot.strengthKey() else slot.strengthKey(isDown)
-        )
+        val key = if (stageMode == HapticStageMode.SINGLE) slot.strengthKey() else slot.strengthKey(isDown)
         return ActionConfig.getIntForHook(
             key,
             ActionConfig.getIntForHook(
@@ -421,76 +620,60 @@ internal object ModernFeedbackRuntime {
     internal fun hapticThrottleKey(slot: HapticFeedbackSlot, keyId: String?, isDown: Boolean): String =
         "${slot.id}:${if (isDown) "down" else "up"}:${keyId.orEmpty()}"
 
-    /** Runtime fallback protects users whose host process reloads before Settings has copied v1 keys. */
-    private fun effectiveHapticKey(slot: HapticFeedbackSlot, currentKey: String): String {
-        if (ActionConfig.hasDirectHookConfig(currentKey) || ActionConfig.hasModuleConfigForHook(currentKey)) {
-            return currentKey
-        }
-        val legacyId = HapticSlotMigrationPolicy.legacySourceId(slot)
-        if (legacyId == slot.id) return currentKey
-        val legacyKey = currentKey.replaceFirst("haptic_slot_${slot.id}_", "haptic_slot_${legacyId}_")
-        return if (ActionConfig.hasDirectHookConfig(legacyKey) || ActionConfig.hasModuleConfigForHook(legacyKey)) {
-            legacyKey
-        } else {
-            currentKey
-        }
-    }
-
     private fun ancestorClassNames(view: View): List<String> {
+        val parentSnapshot = view.parent
+        viewAncestorClassCache[view]?.takeIf { it.parent === parentSnapshot }?.let { return it.names }
         val names = ArrayList<String>(6)
-        var parent = view.parent
+        var parent = parentSnapshot
         var depth = 0
         while (parent is View && depth < 8) {
             names += parent.javaClass.name
             parent = parent.parent
             depth++
         }
-        return names
+        return names.also { viewAncestorClassCache[view] = AncestorClassSnapshot(parentSnapshot, it) }
     }
 
-    private fun performLegacyHaptic(view: View, isDown: Boolean): Boolean {
-        val mode = ActionConfig.getIntForHook(
-            if (isDown) ActionConfig.KEY_HAPTIC_DOWN_MODE else ActionConfig.KEY_HAPTIC_UP_MODE,
-            if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_MODE else ActionConfig.DEFAULT_HAPTIC_UP_MODE
-        )
-        return when (mode) {
+    private fun isFloatingKeyboardView(view: View): Boolean {
+        val parentSnapshot = view.parent
+        floatingKeyViewCache[view]?.takeIf { it.parent === parentSnapshot }?.let { return it.floating }
+        val result = sequenceOf(view.javaClass.name)
+            .plus(ancestorClassNames(view).asSequence())
+            .any(::isFloatingKeyboardClassName)
+        floatingKeyViewCache[view] = FloatingKeySnapshot(parentSnapshot, result)
+        return result
+    }
+
+    private fun isFloatingKeyboardClassName(name: String): Boolean {
+        return name.startsWith("com.tencent.wetype.plugin.hld.floatview.") ||
+            name.contains("FloatView", ignoreCase = true) ||
+            name.contains("Floating", ignoreCase = true)
+    }
+
+    private fun performLegacyHaptic(view: View, legacy: LegacyHapticSnapshot): Boolean {
+        return when (legacy.mode) {
             1 -> runCatching {
-                val style = ActionConfig.getIntForHook(
-                    if (isDown) ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE else ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE,
-                    if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE else ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE
-                )
-                runSystemHaptic(view, style)
+                runSystemHaptic(view, legacy.systemStyle)
             }.getOrDefault(false)
-            2 -> {
-                val duration = ActionConfig.getIntForHook(
-                    if (isDown) ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS else ActionConfig.KEY_HAPTIC_UP_DURATION_MS,
-                    if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_DURATION_MS else ActionConfig.DEFAULT_HAPTIC_UP_DURATION_MS
-                ).coerceIn(1, 200)
-                val strength = ActionConfig.getIntForHook(
-                    if (isDown) ActionConfig.KEY_HAPTIC_DOWN_STRENGTH else ActionConfig.KEY_HAPTIC_UP_STRENGTH,
-                    if (isDown) ActionConfig.DEFAULT_HAPTIC_DOWN_STRENGTH else ActionConfig.DEFAULT_HAPTIC_UP_STRENGTH
-                ).coerceIn(1, 255)
-                vibrateOneShot(view, duration, strength)
-            }
+            2 -> vibrateOneShot(view, legacy.durationMs, legacy.strength)
             else -> false
         }
     }
 
-    private fun vibrateWaveform(view: View, rawCurve: String?): Boolean = runCatching {
+    private fun vibrateWaveform(view: View, waveform: WaveformSnapshot): Boolean = runCatching {
         val vibrator = view.context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return@runCatching false
         if (!vibrator.hasVibrator()) return@runCatching false
-        val curve = FeedbackCurvePolicy.sanitize(rawCurve)
         if (Build.VERSION.SDK_INT >= 26) {
             vibrator.vibrate(
                 VibrationEffect.createWaveform(
-                    FeedbackCurvePolicy.timings(curve),
-                    FeedbackCurvePolicy.amplitudes(curve),
+                    waveform.timings,
+                    waveform.amplitudes,
                     -1
                 )
             )
         } else {
             @Suppress("DEPRECATION")
-            vibrator.vibrate(FeedbackCurvePolicy.timings(curve), -1)
+            vibrator.vibrate(waveform.timings, -1)
         }
         true
     }.getOrDefault(false)
@@ -510,6 +693,7 @@ internal object ModernFeedbackRuntime {
     private fun releasePlayer(player: SoundPlayer) {
         val oldPool = player.pool
         player.pool = null
+        player.configuredPath = null
         player.identity = null
         player.soundId = 0
         player.loaded = false

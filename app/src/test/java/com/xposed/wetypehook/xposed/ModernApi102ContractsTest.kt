@@ -114,4 +114,59 @@ class ModernApi102ContractsTest {
         assertTrue(entry.contains("if (target.isSupported)"))
         assertTrue(entry.contains("removeActiveTarget(param.packageName)"))
     }
+
+    @Test fun runtimeReloadAndHeavyFeatureHooksStayNarrowlyGated() {
+        val reload = File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
+        val settings = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
+        val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+        val action = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+
+        assertTrue(action.contains("EXTRA_PREFS_BUNDLE_FULL_SNAPSHOT_SUFFIX"))
+        assertTrue(action.contains("intent.putExtra(fullSnapshotExtraName(extraName), true)"))
+        assertTrue(action.contains("prefsBundleEquals(bundle, existingPrefs)"))
+        assertTrue(action.contains("prefsBundleEntriesEqual(bundle, existingPrefs)"))
+        assertTrue(reload.contains("ActionConfig.isPrefsBundleFullSnapshot(intent, extraName)"))
+        assertFalse(reload.contains("key.startsWith(\"ui_\") &&"))
+
+        val voiceGate = settings.substringAfter("fun shouldInstallVoiceUiObserver(): Boolean =")
+            .substringBefore("fun isModuleUserEnabled()")
+        assertTrue(voiceGate.contains("hasKeyLabelDrawingRuntimeWork()"))
+        assertFalse(voiceGate.contains("shouldInstallPopupHooks()"))
+        assertFalse(voiceGate.contains("shouldInstallLogoFontHooks()"))
+
+        val keyLabelRuntimeGate = settings.substringAfter("fun hasKeyLabelDrawingRuntimeWork(): Boolean {")
+            .substringBefore("fun shouldInstallSwipeTouchHooks(): Boolean")
+        assertTrue(keyLabelRuntimeGate.contains("if (!isSwipeLabelEnabled()) return false"))
+
+        val fallbackGate = settings.substringAfter("fun shouldInstallResourceFallbackHooks(): Boolean =")
+            .substringBefore("fun shouldInstallKeyboardJsonResourceHooks()")
+        assertFalse(fallbackGate.contains("hasKeyboardJsonPatchActive()"))
+        assertFalse(fallbackGate.contains("hasConfiguredQwertyUpSymbols()"))
+        assertFalse(fallbackGate.contains("shouldInstallKeyCornerHooks()"))
+        assertTrue(settings.contains("fun shouldInstallKeyboardPreloadFastFailHooks(): Boolean =\n        isKeyLayoutCustomizationActive()"))
+        assertTrue(mainHook.contains("WeTypeFeatureHookGroup.KeyboardJsonResource"))
+        assertTrue(mainHook.contains("installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyboardJsonResource)"))
+        assertFalse(mainHook.contains("installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyDisplayCustomization) {\n                WeTypeResourceHooks.hookNumberSwitchKeyJsonResource()"))
+
+        val keyDisplayGate = action.substringAfter("static boolean isKeyDisplayCustomizationEnabledForHook() {")
+            .substringBefore("static boolean isKeyDisplayColorEnabledForHook()")
+        assertTrue(keyDisplayGate.contains("getBooleanForHook(KEY_KEY_DISPLAY_ENABLED, DEFAULT_KEY_DISPLAY_ENABLED)"))
+        assertFalse(keyDisplayGate.contains("hasAnyKeyDisplayReplacementForHook()"))
+
+        val keyDisplayColorGate = action.substringAfter("static boolean isKeyDisplayColorEnabledForHook() {")
+            .substringBefore("static boolean isKeyLayoutCustomizationEnabledForHook()")
+        assertTrue(keyDisplayColorGate.contains("getBooleanForHook(KEY_KEY_DISPLAY_COLOR_ENABLED, DEFAULT_KEY_DISPLAY_COLOR_ENABLED)"))
+        assertFalse(keyDisplayColorGate.contains("hasAnyKeyDisplayColorForHook()"))
+
+        val keyLayoutGate = action.substringAfter("static boolean isKeyLayoutCustomizationEnabledForHook() {")
+            .substringBefore("static String getKeyLayoutJsonForHook()")
+        assertTrue(keyLayoutGate.contains("getBooleanForHook(KEY_KEY_LAYOUT_ENABLED, DEFAULT_KEY_LAYOUT_ENABLED)"))
+        assertFalse(keyLayoutGate.contains("getKeyLayoutJsonForHook()"))
+
+        val punctGate = action.substringAfter("static boolean isPunctOffsetEnabledForHook() {")
+            .substringBefore("static int getPunctOffsetXForHook()")
+        assertTrue(punctGate.contains("getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED) &&"))
+        assertTrue(punctGate.contains("hasOffsetOverride"))
+        assertFalse(punctGate.contains("return hasOffsetOverride;"))
+    }
 }

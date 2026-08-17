@@ -1,5 +1,11 @@
 package com.kevcore.wetyper
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.content.ComponentName
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -9,12 +15,15 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
 import android.graphics.Paint as AndroidPaint
 import android.graphics.PathMeasure
 import android.graphics.Path as AndroidPath
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -32,21 +41,30 @@ import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
+import android.view.animation.PathInterpolator
 import kotlinx.coroutines.android.awaitFrame
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.xposed.wetypehook.ModuleActivationTracker
+import androidx.core.splashscreen.SplashScreenViewProvider
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -112,6 +130,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
@@ -181,11 +200,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -200,6 +221,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -240,6 +262,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -256,20 +279,6 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
-import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
-import com.kyant.shapes.Rectangle
-import com.kyant.shapes.RoundedCornerStyle
-import com.kyant.shapes.RoundedRectangle
 import com.kevcore.wetyper.AboutHeaderActionLayoutPolicy
 import com.kevcore.wetyper.ActivationSuccessNotificationPolicy
 import com.kevcore.wetyper.BottomBarMode
@@ -280,7 +289,10 @@ import com.kevcore.wetyper.LogoModePolicy
 import com.kevcore.wetyper.DynamicColorExpression
 import com.kevcore.wetyper.HostRuntimeDefaultsClient
 import com.kevcore.wetyper.HostRuntimeDefaultsResult
+import com.kevcore.wetyper.KeyDisplayCustomizationPolicy
+import com.kevcore.wetyper.KeyLayoutCustomizationPolicy
 import com.kevcore.wetyper.LabelInkBounds
+import com.kevcore.wetyper.PunctuationOffsetPolicy
 import com.kevcore.wetyper.placeDownLabelInkInsideKey
 import com.kevcore.wetyper.placeUpLabelInkInsideKey
 import com.kevcore.wetyper.SettingsBottomBarIndicatorPolicy
@@ -290,6 +302,7 @@ import com.kevcore.wetyper.MaterialStartupRecoveryPolicy
 import com.kevcore.wetyper.SettingsCrashDiagnostics
 import com.kevcore.wetyper.SettingsSurfaceMaterialPolicy
 import com.kevcore.wetyper.SettingsTabletLayoutPolicy
+import com.xposed.wetypehook.ModuleActivationTracker
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -303,12 +316,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -322,26 +338,73 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 private fun readSwipeLabelOffsetPref(
-    prefs: SharedPreferences,
+    @Suppress("UNUSED_PARAMETER") prefs: SharedPreferences,
     up: Boolean,
     xAxis: Boolean,
     layout: String
-): Int {
-    val scopedKey = ActionConfig.swipeLabelOffsetKey(up, xAxis, layout)
-    val legacyKey = if (up) {
-        if (xAxis) ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_X else ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_Y
-    } else {
-        if (xAxis) ActionConfig.KEY_SWIPE_LABEL_OFFSET_X else ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y
+): Int = ActionConfig.getSwipeLabelOffset(up, xAxis, layout)
+
+private fun keyDisplayPreferenceKeyIdsForPrefs(keyId: String): Set<String> =
+    ActionConfig.normalizeKeyIdForKeyDisplay(keyId)?.let { normalized ->
+        listOf(keyId, normalized)
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase(Locale.ROOT) }
+        .toSet()
+    } ?: emptySet()
+
+private fun hasAnyKeyDisplayColorPref(
+    prefs: SharedPreferences,
+    excludedKeyIds: Set<String> = emptySet()
+): Boolean =
+    ActionConfig.keyDisplaySupportedKeyIdsForHook().any { keyId ->
+        if (excludedKeyIds.any { it.equals(keyId, ignoreCase = true) }) return@any false
+        fun changed(key: String, defaultValue: Int): Boolean =
+            prefs.contains(key) && prefs.getInt(key, defaultValue) != defaultValue
+        changed(ActionConfig.keyDisplayBgColorKey(keyId, false), ActionConfig.defaultKeyDisplayBgColor(keyId, false)) ||
+            changed(ActionConfig.keyDisplayBgColorKey(keyId, true), ActionConfig.defaultKeyDisplayBgColor(keyId, true)) ||
+            changed(ActionConfig.keyDisplayPressedColorKey(keyId, false), ActionConfig.defaultKeyDisplayPressedColor(keyId, false)) ||
+            changed(ActionConfig.keyDisplayPressedColorKey(keyId, true), ActionConfig.defaultKeyDisplayPressedColor(keyId, true)) ||
+            changed(ActionConfig.keyDisplayTextColorKey(keyId, false), ActionConfig.defaultKeyDisplayTextColor(keyId, false)) ||
+            changed(ActionConfig.keyDisplayTextColorKey(keyId, true), ActionConfig.defaultKeyDisplayTextColor(keyId, true))
     }
-    val fallback = prefs.getInt(legacyKey, 0)
-    return if (scopedKey != null) prefs.getInt(scopedKey, fallback) else fallback
-}
+
+private fun hasAnyKeyDisplayReplacementPref(
+    prefs: SharedPreferences,
+    excludedKeyIds: Set<String> = emptySet()
+): Boolean =
+    ActionConfig.keyDisplaySupportedKeyIdsForHook().any { keyId ->
+        if (excludedKeyIds.any { it.equals(keyId, ignoreCase = true) }) return@any false
+        val mode = KeyDisplayCustomizationPolicy.Mode.from(
+            prefs.getString(ActionConfig.keyDisplayModeKey(keyId), ActionConfig.DEFAULT_KEY_DISPLAY_MODE)
+        )
+        when (mode) {
+            KeyDisplayCustomizationPolicy.Mode.Text ->
+                KeyDisplayCustomizationPolicy.sanitizeText(
+                    prefs.getString(ActionConfig.keyDisplayTextKey(keyId), "")
+                ).isNotBlank()
+            KeyDisplayCustomizationPolicy.Mode.Icon -> {
+                val icon = prefs.getString(ActionConfig.keyDisplayIconKey(keyId), ActionConfig.DEFAULT_KEY_DISPLAY_ICON)
+                    .orEmpty()
+                    .trim()
+                    .lowercase(Locale.ROOT)
+                if (icon == "custom") {
+                    prefs.getString(ActionConfig.keyDisplayCustomIconKey(keyId), "").orEmpty().isNotBlank() ||
+                        prefs.getString(ActionConfig.keyDisplayCustomIconDataKey(keyId), "").orEmpty().isNotBlank()
+                } else {
+                    icon.isNotBlank() && icon != ActionConfig.DEFAULT_KEY_DISPLAY_ICON
+                }
+            }
+        }
+    }
 
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Keep startup entirely platform-owned: the safe-zone icon is declared by AppStartupTheme.
         // There is no Compose loading/entrance layer and no condition that artificially extends it.
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
+        splashScreen.setOnExitAnimationListener { provider ->
+            playWeTyperSplashExit(provider)
+        }
         super.onCreate(savedInstanceState)
         val prefs = ActionConfig.prefs(this)
         PersistentDebugLogger.configure(
@@ -360,7 +423,7 @@ class SettingsActivity : ComponentActivity() {
                 SettingsCrashDiagnostics.recordEvent("previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}")
                 Log.w("WeTyperSettings", "settings_previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}")
             }
-            // Material recovery must finish before Compose can construct haze/backdrop surfaces.
+            // Material recovery must finish before Compose can construct frosted surfaces.
             applyMaterialStartupRecovery(prefs, explicitUserAttempt = false, stage = "onCreate_preCompose")
             SettingsCrashDiagnostics.updateLifecycle("onCreate_before_setContent")
             syncSilentBackgroundTaskVisibility(SilentBackgroundPreference.read(prefs))
@@ -394,6 +457,118 @@ class SettingsActivity : ComponentActivity() {
         syncSilentBackgroundTaskVisibility(
             SilentBackgroundPreference.read(ActionConfig.prefs(this))
         )
+    }
+
+    private fun playWeTyperSplashExit(provider: SplashScreenViewProvider) {
+        val splashView = provider.view
+        val iconView = provider.iconView
+        if (iconView == null || iconView.width <= 0 || iconView.height <= 0) {
+            ObjectAnimator.ofFloat(splashView, View.ALPHA, 1f, 0f).apply {
+                duration = 220L
+                interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        provider.remove()
+                    }
+                })
+                start()
+            }
+            return
+        }
+        val decor = window.decorView as? ViewGroup
+        if (decor == null) {
+            provider.remove()
+            return
+        }
+        val overlay = WeTyperSplashOverlayView(
+            context = this,
+            iconView = iconView,
+            style = currentSplashVisualStyle()
+        )
+        decor.addView(
+            overlay,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        var removed = false
+        fun finishSplash() {
+            if (removed) return
+            removed = true
+            runCatching {
+                if (overlay.parent === decor) decor.removeView(overlay)
+            }
+            provider.remove()
+        }
+        val overlayProgress = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 940L
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                overlay.progress = it.animatedValue as Float
+            }
+        }
+        val iconExit = ObjectAnimator.ofPropertyValuesHolder(
+            iconView,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.965f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.965f),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, -8f * resources.displayMetrics.density),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f)
+        ).apply {
+            startDelay = 680L
+            duration = 260L
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+        }
+        val overlayExit = ObjectAnimator.ofPropertyValuesHolder(
+            overlay,
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, -8f * resources.displayMetrics.density),
+            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f)
+        ).apply {
+            startDelay = 680L
+            duration = 260L
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+        }
+        val splashFade = ObjectAnimator.ofFloat(splashView, View.ALPHA, 1f, 0f).apply {
+            startDelay = 720L
+            duration = 240L
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+        }
+        AnimatorSet().apply {
+            playTogether(overlayProgress, iconExit, overlayExit, splashFade)
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    finishSplash()
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    finishSplash()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun currentSplashVisualStyle(): SplashVisualStyle {
+        val effect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(
+            ActionConfig.prefs(this).getInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID)
+        )
+        return if (effect == SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS) {
+            SplashVisualStyle(
+                cursorColor = AndroidColor.rgb(117, 183, 255),
+                cursorHighlightColor = AndroidColor.rgb(170, 210, 255),
+                cursorMaxAlpha = 0.42f,
+                keyHighlightColor = AndroidColor.WHITE,
+                keyMaxAlpha = 0.20f
+            )
+        } else {
+            SplashVisualStyle(
+                cursorColor = AndroidColor.rgb(74, 155, 255),
+                cursorHighlightColor = AndroidColor.rgb(117, 183, 255),
+                cursorMaxAlpha = 0.50f,
+                keyHighlightColor = AndroidColor.WHITE,
+                keyMaxAlpha = 0.22f
+            )
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -505,7 +680,7 @@ class SettingsActivity : ComponentActivity() {
                 null
             },
             alreadyInitialized = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, false),
-            targetDevice = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals()) &&
+            targetDevice = OppoBottomBarPolicy.isUniversalFamily(OppoBottomBarPolicy.currentDeviceSignals()) &&
                 !effectiveMiuiEnabled,
             miuiEnabled = effectiveMiuiEnabled
         )
@@ -520,87 +695,50 @@ class SettingsActivity : ComponentActivity() {
             editor.putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)
             changed = true
         }
-        ActionConfig.DEFAULT_KEYS
-            .filter { !it[0].startsWith("S3_key_") }
-            .forEach { key ->
-                val keyId = key[0]
-                val value = prefs.getString(keyId, null)
-                if (value == null) {
-                    editor.putString(keyId, ActionConfig.defaultAction(keyId))
+        val existingPrefs = prefs.all
+        ActionConfig.DEFAULT_KEYS.forEach { key ->
+            val keyId = key[0]
+            val value = existingPrefs[keyId] as? String ?: return@forEach
+            val normalized = ActionConfig.normalizeAction(value)
+            when {
+                normalized == ActionConfig.defaultAction(keyId) -> {
+                    editor.remove(keyId)
                     changed = true
-                } else {
-                    val normalized = ActionConfig.normalizeAction(value)
-                    if (normalized != value) {
-                        editor.putString(keyId, normalized)
-                        changed = true
+                }
+                normalized != value -> {
+                    editor.putString(keyId, normalized)
+                    changed = true
+                }
+            }
+        }
+        listOf(
+            ActionConfig.KEY_SWIPE_LABEL_ENABLED,
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY,
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9,
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL,
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE
+        ).forEach { key ->
+            if (prefs.contains(key)) {
+                when (key) {
+                    ActionConfig.KEY_SWIPE_LABEL_ENABLED -> {
+                        if (prefs.getBoolean(key, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED) ==
+                            ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
+                        ) {
+                            editor.remove(key)
+                            changed = true
+                        }
+                    }
+                    else -> {
+                        if (prefs.getInt(key, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE) ==
+                            ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                        ) {
+                            editor.remove(key)
+                            changed = true
+                        }
                     }
                 }
             }
-        if (migrateActionDefaults(prefs, editor)) {
-            changed = true
-        }
-        if (migrateS2ToS3QwertyBindings(prefs, editor)) {
-            changed = true
-        }
-        ActionConfig.DEFAULT_KEYS
-            .filter { it[0].startsWith("S3_key_") }
-            .forEach { key ->
-                val keyId = key[0]
-                val value = prefs.getString(keyId, null)
-                if (value == null) {
-                    editor.putString(keyId, ActionConfig.defaultAction(keyId))
-                    changed = true
-                } else {
-                    val normalized = ActionConfig.normalizeAction(value)
-                    if (normalized != value) {
-                        editor.putString(keyId, normalized)
-                        changed = true
-                    }
-                }
-            }
-        if (migrateLegacyUpSymbolDefaults(prefs, editor)) {
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-            changed = true
-        }
-        val migratedSwipeThreshold = migratedLegacySwipeThreshold(prefs)
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY, migratedSwipeThreshold)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9, migratedSwipeThreshold)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE, migratedSwipeThreshold)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_THRESHOLD_DP)) {
-            editor.putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-            changed = true
         }
         listOf(
             ActionConfig.KEY_SWIPE_THRESHOLD_DP,
@@ -611,663 +749,472 @@ class SettingsActivity : ComponentActivity() {
             if (prefs.contains(key)) {
                 val stored = prefs.getInt(key, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
                 val coerced = ActionConfig.coerceSwipeThresholdDp(stored)
-                if (stored != coerced) {
+                if (coerced == ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP) {
+                    editor.remove(key)
+                    changed = true
+                } else if (stored != coerced) {
                     editor.putInt(key, coerced)
                     changed = true
                 }
             }
         }
-        if (migrateSwipeLabelOffsets(prefs, editor)) {
+        if (prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT) ==
+            ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT &&
+            prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT)
+        ) {
+            editor.remove(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT)
             changed = true
         }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT)) {
-            editor.putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
+        if (prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK) ==
+            ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK &&
+            prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK)
+        ) {
+            editor.remove(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK)
             changed = true
         }
-        if (!prefs.contains(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK)) {
-            editor.putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT)) {
-            editor.putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT))
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK)) {
-            editor.putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_DARK))
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT)) {
-            editor.putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT))
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)) {
-            editor.putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK, prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_DARK))
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, ActionConfig.DEFAULT_HAPTIC_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_DOWN_MODE)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_DOWN_MODE, ActionConfig.DEFAULT_HAPTIC_DOWN_MODE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_UP_MODE)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_UP_MODE, ActionConfig.DEFAULT_HAPTIC_UP_MODE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE, ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE, ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS, ActionConfig.DEFAULT_HAPTIC_DOWN_DURATION_MS)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_UP_DURATION_MS)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_UP_DURATION_MS, ActionConfig.DEFAULT_HAPTIC_UP_DURATION_MS)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_DOWN_STRENGTH)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_DOWN_STRENGTH, ActionConfig.DEFAULT_HAPTIC_DOWN_STRENGTH)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_HAPTIC_UP_STRENGTH)) {
-            editor.putInt(ActionConfig.KEY_HAPTIC_UP_STRENGTH, ActionConfig.DEFAULT_HAPTIC_UP_STRENGTH)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_SOUND_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_SOUND_ENABLED, ActionConfig.DEFAULT_SOUND_ENABLED)
-            changed = true
-        }
-        KeyFeedbackSlot.values().forEach { slot ->
-            if (!prefs.contains(slot.enabledKey())) {
-                editor.putBoolean(slot.enabledKey(), slot == KeyFeedbackSlot.NORMAL)
-                changed = true
-            }
-            if (!prefs.contains(slot.volumeKey())) {
-                editor.putInt(slot.volumeKey(), 100)
-                changed = true
-            }
-            if (!prefs.contains(slot.pathKey())) {
-                editor.putString(slot.pathKey(), "")
-                changed = true
-            }
-            if (!prefs.contains(slot.nameKey())) {
-                editor.putString(slot.nameKey(), "")
+        mapOf(
+            ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT to ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT,
+            ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK to ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_DARK,
+            ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT to ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT,
+            ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK to ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_DARK
+        ).forEach { (key, defaultValue) ->
+            if (prefs.contains(key) && prefs.getString(key, defaultValue) == defaultValue) {
+                editor.remove(key)
                 changed = true
             }
         }
-        if (migrateLegacyHapticSlots(prefs, editor)) {
-            changed = true
-        }
-        HapticFeedbackSlot.values().forEach { slot ->
-            if (!prefs.contains(slot.enabledKey())) {
-                editor.putBoolean(slot.enabledKey(), slot.defaultEnabled)
-                changed = true
-            }
-            if (!prefs.contains(slot.presetKey())) {
-                editor.putInt(slot.presetKey(), 1)
-                changed = true
-            }
-            if (!prefs.contains(slot.durationKey())) {
-                editor.putInt(slot.durationKey(), 24)
-                changed = true
-            }
-            if (!prefs.contains(slot.strengthKey())) {
-                editor.putInt(slot.strengthKey(), 120)
-                changed = true
-            }
-            val stageModeValue = prefs.all[slot.stageModeKey()]
-            if (stageModeValue is Number) {
-                editor.putString(slot.stageModeKey(), HapticStageMode.fromLegacyInt(stageModeValue.toInt()).id)
-                changed = true
-            } else if (!prefs.contains(slot.stageModeKey())) {
-                editor.putString(slot.stageModeKey(), HapticStageMode.DOUBLE.id)
-                changed = true
-            }
-            if (!prefs.contains(slot.curveKey())) {
-                editor.putString(slot.curveKey(), FeedbackCurvePolicy.DEFAULT_CURVE)
-                changed = true
-            }
-            HapticStage.values().forEach { stage ->
-                if (!prefs.contains(slot.durationKey(stage.isDown))) {
-                    editor.putInt(slot.durationKey(stage.isDown), prefs.getInt(slot.durationKey(), 24))
-                    changed = true
-                }
-                if (!prefs.contains(slot.strengthKey(stage.isDown))) {
-                    editor.putInt(slot.strengthKey(stage.isDown), prefs.getInt(slot.strengthKey(), 120))
-                    changed = true
-                }
-                if (!prefs.contains(slot.curveKey(stage.isDown))) {
-                    editor.putString(
-                        slot.curveKey(stage.isDown),
-                        prefs.getString(slot.curveKey(), FeedbackCurvePolicy.DEFAULT_CURVE)
-                            ?: FeedbackCurvePolicy.DEFAULT_CURVE
-                    )
-                    changed = true
-                }
-            }
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_LOGO_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED)
-            changed = true
-        }
+        changed = cleanupDefaultFeedbackPrefs(existingPrefs, editor) || changed
+        changed = cleanupDefaultBehaviorPrefs(existingPrefs, editor) || changed
         if (prefs.contains("keep_symbol_panel")) {
             editor.remove("keep_symbol_panel")
             changed = true
         }
-        if (!prefs.getBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)) {
-            editor.putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
+        if (cleanupDefaultAppearancePrefs(prefs, editor)) {
             changed = true
         }
-        if (migrateAppearanceDefaults(prefs, editor)) {
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_MODULE_USER_ENABLED)) {
-            editor.putBoolean(ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED)
-            changed = true
-        }
+        changed = cleanupBooleanDefault(existingPrefs, editor, ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED) || changed
         if (changed) editor.commit()
     }
 
-    private fun migrateLegacyHapticSlots(
-        prefs: SharedPreferences,
-        editor: SharedPreferences.Editor
-    ): Boolean {
+    private fun cleanupDefaultFeedbackPrefs(existingPrefs: Map<String, *>, editor: SharedPreferences.Editor): Boolean {
         var changed = false
-        val suffixes = listOf(
-            "enabled", "preset", "duration_ms", "strength", "curve", "stage_mode", "type", "system_style",
-            "down_duration_ms", "up_duration_ms", "down_strength", "up_strength", "down_curve", "up_curve",
-            "down_type", "up_type", "down_system_style", "up_system_style"
-        )
+        listOf(
+            ActionConfig.KEY_HAPTIC_ENABLED to ActionConfig.DEFAULT_HAPTIC_ENABLED,
+            ActionConfig.KEY_SOUND_ENABLED to ActionConfig.DEFAULT_SOUND_ENABLED
+        ).forEach { (key, defaultValue) ->
+            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultValue) || changed
+        }
+        listOf(
+            ActionConfig.KEY_HAPTIC_DOWN_MODE to ActionConfig.DEFAULT_HAPTIC_DOWN_MODE,
+            ActionConfig.KEY_HAPTIC_UP_MODE to ActionConfig.DEFAULT_HAPTIC_UP_MODE,
+            ActionConfig.KEY_HAPTIC_DOWN_SYSTEM_STYLE to ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE,
+            ActionConfig.KEY_HAPTIC_UP_SYSTEM_STYLE to ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE,
+            ActionConfig.KEY_HAPTIC_DOWN_DURATION_MS to ActionConfig.DEFAULT_HAPTIC_DOWN_DURATION_MS,
+            ActionConfig.KEY_HAPTIC_UP_DURATION_MS to ActionConfig.DEFAULT_HAPTIC_UP_DURATION_MS,
+            ActionConfig.KEY_HAPTIC_DOWN_STRENGTH to ActionConfig.DEFAULT_HAPTIC_DOWN_STRENGTH,
+            ActionConfig.KEY_HAPTIC_UP_STRENGTH to ActionConfig.DEFAULT_HAPTIC_UP_STRENGTH
+        ).forEach { (key, defaultValue) ->
+            changed = cleanupIntDefault(existingPrefs, editor, key, defaultValue) || changed
+        }
+        KeyFeedbackSlot.values().forEach { slot ->
+            changed = cleanupBooleanDefault(existingPrefs, editor, slot.enabledKey(), slot.defaultEnabled) || changed
+            changed = cleanupIntDefault(existingPrefs, editor, slot.volumeKey(), 100) || changed
+            changed = cleanupStringDefault(existingPrefs, editor, slot.pathKey(), "") || changed
+            changed = cleanupStringDefault(existingPrefs, editor, slot.nameKey(), "") || changed
+        }
         HapticFeedbackSlot.values().forEach { slot ->
-            val legacyId = HapticSlotMigrationPolicy.legacySourceId(slot)
-            if (legacyId == slot.id) return@forEach
-            suffixes.forEach { suffix ->
-                val oldKey = "haptic_slot_${legacyId}_$suffix"
-                val newKey = "haptic_slot_${slot.id}_$suffix"
-                if (prefs.contains(newKey) || !prefs.contains(oldKey)) return@forEach
-                when (val value = prefs.all[oldKey]) {
-                    is Boolean -> editor.putBoolean(newKey, value)
-                    is Int -> editor.putInt(newKey, value)
-                    is Long -> editor.putLong(newKey, value)
-                    is Float -> editor.putFloat(newKey, value)
-                    is String -> editor.putString(newKey, value)
-                    is Set<*> -> editor.putStringSet(newKey, value.filterIsInstance<String>().toSet())
-                    else -> return@forEach
+            changed = cleanupBooleanDefault(existingPrefs, editor, slot.enabledKey(), slot.defaultEnabled) || changed
+            changed = cleanupIntDefault(existingPrefs, editor, slot.presetKey(), 1) || changed
+            changed = cleanupIntDefault(existingPrefs, editor, slot.durationKey(), 24) || changed
+            changed = cleanupIntDefault(existingPrefs, editor, slot.strengthKey(), 120) || changed
+            changed = cleanupHapticStageModeDefault(existingPrefs, editor, slot.stageModeKey()) || changed
+            changed = cleanupStringDefault(existingPrefs, editor, slot.curveKey(), FeedbackCurvePolicy.DEFAULT_CURVE) || changed
+            changed = cleanupStringDefault(existingPrefs, editor, slot.typeKey(), HapticFeedbackType.OFF.id) || changed
+            changed = cleanupIntDefault(existingPrefs, editor, slot.systemStyleKey(), ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE) || changed
+            HapticStage.values().forEach { stage ->
+                val systemDefault = if (stage.isDown) {
+                    ActionConfig.DEFAULT_HAPTIC_DOWN_SYSTEM_STYLE
+                } else {
+                    ActionConfig.DEFAULT_HAPTIC_UP_SYSTEM_STYLE
                 }
-                changed = true
+                changed = cleanupIntDefault(existingPrefs, editor, slot.durationKey(stage.isDown), 24) || changed
+                changed = cleanupIntDefault(existingPrefs, editor, slot.strengthKey(stage.isDown), 120) || changed
+                changed = cleanupStringDefault(existingPrefs, editor, slot.curveKey(stage.isDown), FeedbackCurvePolicy.DEFAULT_CURVE) || changed
+                changed = cleanupStringDefault(existingPrefs, editor, slot.typeKey(stage.isDown), HapticFeedbackType.OFF.id) || changed
+                changed = cleanupIntDefault(existingPrefs, editor, slot.systemStyleKey(stage.isDown), systemDefault) || changed
             }
         }
         return changed
     }
 
-    private fun migrateActionDefaults(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
-        val versionKey = "swipe_action_defaults_version"
-        val currentVersion = prefs.getInt(versionKey, 0)
-        if (currentVersion >= 1) return false
+    private fun cleanupDefaultBehaviorPrefs(existingPrefs: Map<String, *>, editor: SharedPreferences.Editor): Boolean {
         var changed = false
-
-        fun updateOldDefaultAction(keyId: String, oldAction: String, newAction: String) {
-            if (prefs.getString(keyId, null) == oldAction) {
-                editor.putString(keyId, newAction)
-                changed = true
-            }
-        }
-
-        updateOldDefaultAction("S2_key_c", "copyall", ActionConfig.defaultAction("S2_key_c"))
-        updateOldDefaultAction("S2_key_x", "cutall", ActionConfig.defaultAction("S2_key_x"))
-        updateOldDefaultAction("S1_key_4", "copyall", ActionConfig.defaultAction("S1_key_4"))
-        updateOldDefaultAction("S1_key_5", "cutall", ActionConfig.defaultAction("S1_key_5"))
-        editor.putInt(versionKey, 1)
-        if (changed) {
-            editor.putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
-        }
-        return true
-    }
-
-    private fun migrateS2ToS3QwertyBindings(
-        prefs: SharedPreferences,
-        editor: SharedPreferences.Editor
-    ): Boolean {
-        val versionKey = "s2_s3_qwerty_bindings_migration_version"
-        if (prefs.getInt(versionKey, 0) >= 1) return false
-        fun s3KeyFor(s2Key: String) = s2Key.replaceFirst("S2_key_", "S3_key_")
-
-        fun copyStringIfAbsent(sourceKey: String, destKey: String, skipDefaultSymbol: String? = null): Boolean {
-            if (prefs.contains(destKey)) return false
-            val value = prefs.getString(sourceKey, null) ?: return false
-            if (skipDefaultSymbol != null && value == skipDefaultSymbol) return false
-            editor.putString(destKey, value)
-            return true
-        }
-
-        fun copyBooleanIfAbsent(sourceKey: String, destKey: String): Boolean {
-            if (prefs.contains(destKey) || !prefs.contains(sourceKey)) return false
-            editor.putBoolean(destKey, prefs.getBoolean(sourceKey, false))
-            return true
-        }
-
-        var copied = false
-        ActionConfig.DEFAULT_KEYS
-            .filter { it[0].startsWith("S2_key_") }
-            .forEach { item ->
-                val sourceKeyId = item[0]
-                val destKeyId = s3KeyFor(sourceKeyId)
-                copied = copyStringIfAbsent(sourceKeyId, destKeyId) || copied
-                copied = copyStringIfAbsent(ActionConfig.keyUpModeKey(sourceKeyId), ActionConfig.keyUpModeKey(destKeyId)) || copied
-                copied = copyStringIfAbsent(
-                    ActionConfig.keyUpValueKey(sourceKeyId),
-                    ActionConfig.keyUpValueKey(destKeyId),
-                    skipDefaultSymbol = ActionConfig.defaultQwertyUpSymbol(sourceKeyId)
-                ) || copied
-                copied = copyStringIfAbsent(ActionConfig.keyDownModeKey(sourceKeyId), ActionConfig.keyDownModeKey(destKeyId)) || copied
-                copied = copyStringIfAbsent(ActionConfig.keyDownValueKey(sourceKeyId), ActionConfig.keyDownValueKey(destKeyId)) || copied
-                copied = copyStringIfAbsent(ActionConfig.keyLongPressKey(sourceKeyId), ActionConfig.keyLongPressKey(destKeyId)) || copied
-                copied = copyStringIfAbsent(
-                    ActionConfig.qwertyUpSymbolKey(sourceKeyId),
-                    ActionConfig.qwertyUpSymbolKey(destKeyId),
-                    skipDefaultSymbol = ActionConfig.defaultQwertyUpSymbol(sourceKeyId)
-                ) || copied
-                copied = copyStringIfAbsent(
-                    ActionConfig.keyLabelOverrideKey(sourceKeyId, true),
-                    ActionConfig.keyLabelOverrideKey(destKeyId, true)
-                ) || copied
-                copied = copyStringIfAbsent(
-                    ActionConfig.keyLabelOverrideKey(sourceKeyId, false),
-                    ActionConfig.keyLabelOverrideKey(destKeyId, false)
-                ) || copied
-                copied = copyBooleanIfAbsent(
-                    ActionConfig.keyLabelHiddenKey(sourceKeyId, true),
-                    ActionConfig.keyLabelHiddenKey(destKeyId, true)
-                ) || copied
-                copied = copyBooleanIfAbsent(
-                    ActionConfig.keyLabelHiddenKey(sourceKeyId, false),
-                    ActionConfig.keyLabelHiddenKey(destKeyId, false)
-                ) || copied
-            }
-        editor.putInt(versionKey, 1)
-        if (copied) editor.putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
-        return true
-    }
-
-    private fun migratedLegacySwipeThreshold(prefs: SharedPreferences): Int {
-        val legacy = prefs.getInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-        val appearanceDefaultsVersion = prefs.getInt("ui_appearance_defaults_version", 0)
-        return if (appearanceDefaultsVersion < 3 && legacy == 60) {
-            ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
-        } else {
-            legacy
-        }.coerceIn(ActionConfig.MIN_SWIPE_THRESHOLD_DP, ActionConfig.MAX_SWIPE_THRESHOLD_DP)
-    }
-
-    private fun migrateSwipeLabelOffsets(
-        prefs: SharedPreferences,
-        editor: SharedPreferences.Editor
-    ): Boolean {
-        var changed = false
-        fun migrate(up: Boolean, xAxis: Boolean, layout: String, fallbackKey: String, defaultValue: Int) {
-            val scopedKey = ActionConfig.swipeLabelOffsetKey(up, xAxis, layout) ?: return
-            if (prefs.contains(scopedKey)) return
-            editor.putInt(scopedKey, prefs.getInt(fallbackKey, defaultValue))
-            changed = true
-        }
-        val layouts = arrayOf(
-            ActionConfig.LABEL_LAYOUT_QWERTY,
-            ActionConfig.LABEL_LAYOUT_T9,
-            ActionConfig.LABEL_LAYOUT_STROKE
-        )
-        layouts.forEach { layout ->
-            migrate(true, true, layout, ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_UP_SWIPE_LABEL_OFFSET_X)
-            migrate(true, false, layout, ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_UP_SWIPE_LABEL_OFFSET_Y)
-            migrate(false, true, layout, ActionConfig.KEY_SWIPE_LABEL_OFFSET_X, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_OFFSET_X)
-            migrate(false, false, layout, ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_OFFSET_Y)
+        listOf(
+            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED to ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED to ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED,
+            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED to ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED,
+            ActionConfig.KEY_UI_LOGO_HIDE_ENABLED to ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED,
+            ActionConfig.KEY_UI_LOGO_ENABLED to ActionConfig.DEFAULT_UI_LOGO_ENABLED,
+            ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED to ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED,
+            ActionConfig.KEY_UI_BRAND_COLOR_DIRECT to ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT
+        ).forEach { (key, defaultValue) ->
+            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultValue) || changed
         }
         return changed
     }
 
-    private fun migrateLegacyUpSymbolDefaults(
-        prefs: SharedPreferences,
-        editor: SharedPreferences.Editor
-    ): Boolean {
-        val versionKey = "up_symbol_defaults_version"
-        if (prefs.getInt(versionKey, 0) >= 1) return false
-        ActionConfig.DEFAULT_QWERTY_UP_SYMBOLS.forEach { item ->
-            val keyId = item[0]
-            val legacyDefault = item[1]
-            if (prefs.getString(ActionConfig.keyUpValueKey(keyId), null) == legacyDefault) {
-                editor.remove(ActionConfig.keyUpValueKey(keyId))
-                editor.remove(ActionConfig.keyUpModeKey(keyId))
-            }
-            if (prefs.getString(ActionConfig.qwertyUpSymbolKey(keyId), null) == legacyDefault) {
-                editor.remove(ActionConfig.qwertyUpSymbolKey(keyId))
-            }
-        }
-        editor.putInt(versionKey, 1)
-        editor.putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
-        return true
-    }
-
-    private fun migrateAppearanceDefaults(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
-        val versionKey = "ui_appearance_defaults_version"
-        val currentVersion = prefs.getInt(versionKey, 0)
-        fun migrateLegacyOpaqueExpandedRoot(): Boolean {
-            val lightExpressionKey = DynamicColorExpression.expressionKey(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT)
-            val darkExpressionKey = DynamicColorExpression.expressionKey(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK)
-            val hasDynamicOverride = prefs.getString(lightExpressionKey, null)?.isNotBlank() == true ||
-                prefs.getString(darkExpressionKey, null)?.isNotBlank() == true
-            val stillLegacyDefault =
-                prefs.getInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, 0xFFDEDFE3.toInt()) == 0xFFDEDFE3.toInt() &&
-                prefs.getInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, 0xFF1F1F1F.toInt()) == 0xFF1F1F1F.toInt() &&
-                prefs.getInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT, 255) == 255 &&
-                prefs.getInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK, 255) == 255
-            if (currentVersion >= 16 || hasDynamicOverride || !stillLegacyDefault) return false
-            editor
-                .putInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_ROOT_BG_COLOR_LIGHT)
-                .putInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_EXPANDED_ROOT_BG_COLOR_DARK)
-                .putInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT)
-                .putInt(ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK, ActionConfig.DEFAULT_UI_EXPANDED_ROOT_BG_ALPHA_DARK)
-            return true
-        }
-        if (currentVersion >= 15) {
-            var changed = false
-            if (!prefs.contains(ActionConfig.KEY_UI_APPEARANCE_ENABLED)) {
-                editor.putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, readAppearanceEnabled(this, prefs))
-                changed = true
-            }
-            val legacyLightKeyShadowColor = prefs.getInt(
-                ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR,
-                ActionConfig.DEFAULT_UI_LIGHT_KEY_SHADOW_COLOR
-            )
-            val legacyDarkKeyShadowColor = prefs.getInt(
-                ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR,
-                ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR
-            )
-            fun migrateShadowInt(key: String, newValue: Int) {
-                if (!prefs.contains(key)) {
-                    editor.putInt(key, newValue)
-                    changed = true
-                }
-            }
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_SHADOW_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_PRESSED_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR)
-            migrateShadowInt(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR)
-            if (migrateLegacyOpaqueExpandedRoot()) changed = true
-            editor.putInt(versionKey, 16)
-            return changed || currentVersion != 16
-        }
+    private fun cleanupDefaultAppearancePrefs(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
         var changed = false
+        val existingPrefs = prefs.all
 
-        fun migrateInt(key: String, newValue: Int) {
-            if (!prefs.contains(key)) {
-                editor.putInt(key, newValue)
-                changed = true
-            }
+        changed = cleanupBooleanDefault(
+            existingPrefs,
+            editor,
+            ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+        ) || changed
+        APPEARANCE_SECTION_GATE_KEYS.forEach {
+            changed = cleanupBooleanDefault(existingPrefs, editor, it, defaultBooleanForPref(it)) || changed
         }
 
-        fun migrateBoolean(key: String, newValue: Boolean) {
-            if (!prefs.contains(key)) {
-                editor.putBoolean(key, newValue)
-                changed = true
-            }
-        }
-
-        if (!prefs.contains(ActionConfig.KEY_UI_APPEARANCE_ENABLED)) {
-            val legacyAppearanceEnabled =
-                ActionConfig.personalizationPrefs(this).getBoolean("appearance_enabled", false) ||
-                    currentVersion in 1..8 ||
-                    prefs.contains(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED) ||
-                    prefs.contains(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED) ||
-                    prefs.contains(ActionConfig.KEY_UI_LIGHT_BG_ALPHA) ||
-                    prefs.contains(ActionConfig.KEY_UI_DARK_BG_ALPHA)
-            editor.putBoolean(
-                ActionConfig.KEY_UI_APPEARANCE_ENABLED,
-                legacyAppearanceEnabled || ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-            )
-            changed = true
-        }
-
-        fun updateOldDefaultInt(key: String, oldValue: Int, newValue: Int) {
-            if (prefs.contains(key) && prefs.getInt(key, newValue) == oldValue) {
-                editor.putInt(key, newValue)
-                changed = true
-            }
-        }
-
-        fun updateOldDefaultBoolean(key: String, oldValue: Boolean, newValue: Boolean) {
-            if (prefs.contains(key) && prefs.getBoolean(key, newValue) == oldValue) {
-                editor.putBoolean(key, newValue)
-                changed = true
-            }
-        }
-
-        migrateInt(ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.DEFAULT_UI_BRAND_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-        migrateInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
-        migrateInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, ActionConfig.DEFAULT_UI_BG_COLOR_COUNT)
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_TYPE, ActionConfig.DEFAULT_UI_BG_GRADIENT_TYPE)
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_EFFECT, ActionConfig.DEFAULT_UI_BG_GRADIENT_EFFECT)
-        if (!prefs.contains(ActionConfig.KEY_UI_BG_GRADIENT_ANGLE)) {
-            editor.putInt(
-                ActionConfig.KEY_UI_BG_GRADIENT_ANGLE,
-                angleForGradientDirection(prefs.getInt(ActionConfig.KEY_UI_BG_GRADIENT_TYPE, ActionConfig.DEFAULT_UI_BG_GRADIENT_TYPE))
-            )
-            changed = true
-        }
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_CENTER_X, ActionConfig.DEFAULT_UI_BG_GRADIENT_CENTER_X)
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_CENTER_Y, ActionConfig.DEFAULT_UI_BG_GRADIENT_CENTER_Y)
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_RADIUS, ActionConfig.DEFAULT_UI_BG_GRADIENT_RADIUS)
-        migrateInt(ActionConfig.KEY_UI_BG_GRADIENT_BALANCE, ActionConfig.DEFAULT_UI_BG_GRADIENT_BALANCE)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR_2)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR_3)
-        migrateInt(ActionConfig.KEY_UI_DARK_BG_COLOR_2, ActionConfig.DEFAULT_UI_DARK_BG_COLOR_2)
-        migrateInt(ActionConfig.KEY_UI_DARK_BG_COLOR_3, ActionConfig.DEFAULT_UI_DARK_BG_COLOR_3)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_BORDER_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_BORDER_COLOR)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_SHADOW_COLOR)
-        migrateInt(ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR)
-        val legacyLightKeyShadowColor = prefs.getInt(
+        listOf(
+            ActionConfig.KEY_UI_BRAND_COLOR,
+            ActionConfig.KEY_UI_LIGHT_BG_COLOR,
+            ActionConfig.KEY_UI_DARK_BG_COLOR,
+            ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
+            ActionConfig.KEY_UI_DARK_BG_ALPHA,
+            ActionConfig.KEY_UI_BG_COLOR_COUNT,
+            ActionConfig.KEY_UI_BG_GRADIENT_TYPE,
+            ActionConfig.KEY_UI_BG_GRADIENT_EFFECT,
+            ActionConfig.KEY_UI_BG_GRADIENT_CENTER_X,
+            ActionConfig.KEY_UI_BG_GRADIENT_CENTER_Y,
+            ActionConfig.KEY_UI_BG_GRADIENT_RADIUS,
+            ActionConfig.KEY_UI_BG_GRADIENT_BALANCE,
+            ActionConfig.KEY_UI_LIGHT_BG_COLOR_2,
+            ActionConfig.KEY_UI_LIGHT_BG_COLOR_3,
+            ActionConfig.KEY_UI_DARK_BG_COLOR_2,
+            ActionConfig.KEY_UI_DARK_BG_COLOR_3,
+            ActionConfig.KEY_UI_BG_WALLPAPER_ALPHA,
+            ActionConfig.KEY_UI_LIGHT_KEY_COLOR,
+            ActionConfig.KEY_UI_DARK_KEY_COLOR,
+            ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR,
+            ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR,
+            ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR,
+            ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR,
+            ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR,
+            ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR,
+            ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR,
             ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR,
-            ActionConfig.DEFAULT_UI_LIGHT_KEY_SHADOW_COLOR
-        )
-        val legacyDarkKeyShadowColor = prefs.getInt(
             ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR,
-            ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR
-        )
-        migrateInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)
-        migrateInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)
-        migrateInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)
-        migrateInt(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)
-        migrateInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
-        migrateInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_LIGHT)
-        migrateInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_COLOR_DARK)
-        migrateInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
-        migrateInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
-        migrateInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
-        val legacyCandidateBgAlpha = prefs.getInt(
+            ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR,
+            ActionConfig.KEY_UI_KEY_BG_ALPHA,
+            ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT,
+            ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK,
+            ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS,
+            ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY,
+            ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS,
+            ActionConfig.KEY_UI_KEY_CORNER_RADIUS,
             ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA,
-            ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA
-        ).let { value ->
-            if (currentVersion < 9 && value == 150) ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA else value
-        }
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_LIGHT, legacyCandidateBgAlpha)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_DARK, legacyCandidateBgAlpha)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_CORNER, ActionConfig.DEFAULT_UI_CANDIDATE_BG_CORNER)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-        migrateInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_TOP_PADDING)
-        migrateInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY)
-        migrateBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)
-        migrateBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED)
-        if (!prefs.contains(ActionConfig.KEY_UI_CUSTOM_FONT_NAME)) {
-            editor.putString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_CUSTOM_FONT_PATH)) {
-            editor.putString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
-            changed = true
-        }
-        migrateBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED)
-        if (!prefs.contains(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME)) {
-            editor.putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME)
-            changed = true
-        }
-        if (!prefs.contains(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH)) {
-            editor.putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH)
-            changed = true
-        }
-
-        if (currentVersion < 3) {
-            updateOldDefaultInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, 60, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-            updateOldDefaultInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, 28, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
-            updateOldDefaultInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, 17, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, 4, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 14, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_BRAND_COLOR, 0xFF006A4E.toInt(), ActionConfig.DEFAULT_UI_BRAND_COLOR)
-        }
-
-        if (currentVersion < 7) {
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, 0xFFDFDFE0.toInt(), ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_COLOR, 0xFF2E2C28.toInt(), ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, 94, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, 94, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, 30, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)
-            updateOldDefaultInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, 28, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 8, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, 205, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY)
+            ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_CANDIDATE_BG_CORNER,
+            ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER,
+            ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN,
+            ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN,
+            ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING,
+            ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING,
+            ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_EXPANDED_ROOT_BG_CORNER,
+            ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_CORNER,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_CORNER,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_CORNER,
+            ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_EXPANDED_DELETE_BG_CORNER,
+            ActionConfig.KEY_UI_POPUP_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_POPUP_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_POPUP_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_POPUP_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT,
+            ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK,
+            ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT,
+            ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_DARK,
+            ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY
+        ).forEach { key ->
+            changed = cleanupIntDefault(existingPrefs, editor, key, defaultIntForPref(key)) || changed
         }
 
-
-        if (currentVersion < 9) {
-            updateOldDefaultInt(ActionConfig.KEY_UI_BRAND_COLOR, 0x9F3D85FE.toInt(), ActionConfig.DEFAULT_UI_BRAND_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, 0xFFD4D4D4.toInt(), ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, 0xDDD4D4D4.toInt(), ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_COLOR, 0xBDD4D4D4.toInt(), ActionConfig.DEFAULT_UI_LIGHT_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_COLOR, 0xFF000000.toInt(), ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_COLOR, 0x80000000.toInt(), ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_COLOR, 0x40000000, ActionConfig.DEFAULT_UI_DARK_BG_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, 221, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, 128, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, 0xCDFFFFFF.toInt(), ActionConfig.DEFAULT_UI_LIGHT_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, 0xCD474747.toInt(), ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, 0xCDFFFFFF.toInt(), ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, 0xCD474747.toInt(), ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, 0xFF23C891.toInt(), ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, 0xFF23C891.toInt(), ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, 205, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, 0xFF000000.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, 0xFFFFFFFF.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
-            updateOldDefaultInt(ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, 0, ActionConfig.DEFAULT_UI_WINDOW_BLUR_RADIUS)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_ALPHA, 150, ActionConfig.DEFAULT_UI_CANDIDATE_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, 0x00FFFFFF, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_LIGHT)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, 0x00FFFFFF, ActionConfig.DEFAULT_UI_CANDIDATE_BG_COLOR_DARK)
+        if (existingPrefs.containsKey(ActionConfig.KEY_UI_BG_GRADIENT_ANGLE)) {
+            val gradientType = (existingPrefs[ActionConfig.KEY_UI_BG_GRADIENT_TYPE] as? Int)
+                ?: ActionConfig.DEFAULT_UI_BG_GRADIENT_TYPE
+            changed = cleanupIntDefault(
+                existingPrefs,
+                editor,
+                ActionConfig.KEY_UI_BG_GRADIENT_ANGLE,
+                angleForGradientDirection(gradientType)
+            ) || changed
         }
 
-        if (currentVersion < 11) {
-            updateOldDefaultInt(ActionConfig.KEY_UI_BRAND_COLOR, 0xFF07C160.toInt(), ActionConfig.DEFAULT_UI_BRAND_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_BRAND_COLOR, 0xFF23C891.toInt(), ActionConfig.DEFAULT_UI_BRAND_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, 0xFF00878D.toInt(), ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, 0xFF00878D.toInt(), ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, 0xFF23C891.toInt(), ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, 0xFF23C891.toInt(), ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, 0xCD23C891.toInt(), ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, 0xCD23C891.toInt(), ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, 0xE6000000.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, 0xFF000000.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, 0xE6FFFFFF.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, 0xFFFFFFFF.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, 6, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 16, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 14, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, 8, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
-            updateOldDefaultBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, true, ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED)
+        listOf(
+            ActionConfig.KEY_UI_BRAND_COLOR_DIRECT,
+            ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
+            ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
+            ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_ENABLED,
+            ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_ENABLED,
+            ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED,
+            ActionConfig.KEY_UI_LOGO_ENABLED,
+            ActionConfig.KEY_UI_LOGO_HIDE_ENABLED,
+            ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED,
+            ActionConfig.KEY_UI_PANEL_HIDE_ENABLED,
+            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
+            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
+            ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED,
+            ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED,
+            ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED
+        ).forEach { key ->
+            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultBooleanForPref(key)) || changed
         }
 
-        if (currentVersion < 12) {
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, 255, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, 255, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, 221, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, 128, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_LIGHT_BG_ALPHA, 94, ActionConfig.DEFAULT_UI_LIGHT_BG_ALPHA)
-            updateOldDefaultInt(ActionConfig.KEY_UI_DARK_BG_ALPHA, 94, ActionConfig.DEFAULT_UI_DARK_BG_ALPHA)
+        mapOf(
+            ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_PATH to ActionConfig.DEFAULT_UI_BG_WALLPAPER_PATH,
+            ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_NAME to ActionConfig.DEFAULT_UI_BG_WALLPAPER_NAME,
+            ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_PATH to ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_PATH,
+            ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_NAME to ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_NAME,
+            ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_PATH to ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_PATH,
+            ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME to ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME,
+            ActionConfig.KEY_UI_CUSTOM_FONT_PATH to ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH,
+            ActionConfig.KEY_UI_CUSTOM_FONT_NAME to ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME,
+            ActionConfig.KEY_UI_CUSTOM_LOGO_PATH to ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH,
+            ActionConfig.KEY_UI_CUSTOM_LOGO_NAME to ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME
+        ).forEach { (key, value) ->
+            changed = cleanupStringDefault(existingPrefs, editor, key, value) || changed
         }
 
-        if (currentVersion < 13) {
-            updateOldDefaultBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, false, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)
+        return changed
+    }
+
+    private fun cleanupBooleanDefault(
+        existingPrefs: Map<String, *>,
+        editor: SharedPreferences.Editor,
+        key: String,
+        defaultValue: Boolean
+    ): Boolean {
+        val value = existingPrefs[key] as? Boolean ?: return false
+        if (value != defaultValue) return false
+        editor.remove(key)
+        return true
+    }
+
+    private fun cleanupIntDefault(
+        existingPrefs: Map<String, *>,
+        editor: SharedPreferences.Editor,
+        key: String,
+        defaultValue: Int
+    ): Boolean {
+        val value = existingPrefs[key] as? Int ?: return false
+        if (value != defaultValue) return false
+        editor.remove(key)
+        return true
+    }
+
+    private fun cleanupStringDefault(
+        existingPrefs: Map<String, *>,
+        editor: SharedPreferences.Editor,
+        key: String,
+        defaultValue: String
+    ): Boolean {
+        val value = existingPrefs[key] as? String ?: return false
+        if (value != defaultValue) return false
+        editor.remove(key)
+        return true
+    }
+
+    private fun cleanupHapticStageModeDefault(
+        existingPrefs: Map<String, *>,
+        editor: SharedPreferences.Editor,
+        key: String
+    ): Boolean {
+        return when (val value = existingPrefs[key]) {
+            is String -> {
+                if (HapticStageMode.normalize(value) != HapticStageMode.DOUBLE) return false
+                editor.remove(key)
+                true
+            }
+            is Number -> {
+                val normalized = HapticStageMode.fromLegacyInt(value.toInt())
+                if (normalized == HapticStageMode.DOUBLE) {
+                    editor.remove(key)
+                } else {
+                    editor.putString(key, normalized.id)
+                }
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+private data class SplashVisualStyle(
+    val cursorColor: Int,
+    val cursorHighlightColor: Int,
+    val cursorMaxAlpha: Float,
+    val keyHighlightColor: Int,
+    val keyMaxAlpha: Float
+)
+
+private class WeTyperSplashOverlayView(
+    context: Context,
+    private val iconView: View,
+    private val style: SplashVisualStyle
+) : View(context) {
+    var progress: Float = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
         }
 
-        if (currentVersion < 14) {
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, 0xFFFFFFFF.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_LIGHT)
-            updateOldDefaultInt(ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, 0xFF000000.toInt(), ActionConfig.DEFAULT_UI_CANDIDATE_COLOR_DARK)
-        }
+    private val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
+    private val iconRect = RectF()
+    private val tempRect = RectF()
 
-        if (currentVersion < 6 && prefs.contains(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)) {
-            editor.remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
-            changed = true
-        }
+    override fun onDraw(canvas: AndroidCanvas) {
+        super.onDraw(canvas)
+        updateIconRect()
+        drawCursor(canvas)
+        drawKeyHighlights(canvas)
+    }
 
-        if (migrateLegacyOpaqueExpandedRoot()) changed = true
-        editor.putInt(versionKey, 16)
-        return changed || currentVersion != 16
+    private fun updateIconRect() {
+        val iconLocation = IntArray(2)
+        val rootLocation = IntArray(2)
+        iconView.getLocationOnScreen(iconLocation)
+        getLocationOnScreen(rootLocation)
+        val left = iconLocation[0] - rootLocation[0]
+        val top = iconLocation[1] - rootLocation[1]
+        iconRect.set(
+            left.toFloat(),
+            top.toFloat(),
+            left + iconView.width.toFloat(),
+            top + iconView.height.toFloat()
+        )
+    }
+
+    private fun drawCursor(canvas: AndroidCanvas) {
+        val pulseValue = maxOf(
+            pulse(progress, 0.10f, 0.26f),
+            pulse(progress, 0.56f, 0.70f)
+        )
+        if (pulseValue <= 0f || iconRect.isEmpty) return
+
+        val width = iconRect.width()
+        val height = iconRect.height()
+        val left = iconRect.left + width * 0.755f
+        val top = iconRect.top + height * 0.190f
+        val right = iconRect.left + width * 0.810f
+        val bottom = iconRect.top + height * 0.500f
+        val centerY = (top + bottom) / 2f
+        val halfHeight = (bottom - top) / 2f * (1f + 0.045f * pulseValue)
+
+        tempRect.set(left, centerY - halfHeight, right, centerY + halfHeight)
+        paint.color = style.cursorColor
+        paint.alpha = (pulseValue * style.cursorMaxAlpha * 255f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(tempRect, tempRect.width() / 2f, tempRect.width() / 2f, paint)
+
+        val alpha = paint.alpha
+        tempRect.inset(tempRect.width() * 0.22f, tempRect.height() * 0.08f)
+        paint.color = style.cursorHighlightColor
+        paint.alpha = (alpha * 0.55f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(tempRect, tempRect.width() / 2f, tempRect.width() / 2f, paint)
+    }
+
+    private fun drawKeyHighlights(canvas: AndroidCanvas) {
+        if (iconRect.isEmpty) return
+        val width = iconRect.width()
+        val height = iconRect.height()
+        keyRects.forEach { key ->
+            val keyPulse = pulse(progress, key.start, key.end)
+            if (keyPulse <= 0f) return@forEach
+
+            tempRect.set(
+                iconRect.left + width * key.left,
+                iconRect.top + height * key.top,
+                iconRect.left + width * key.right,
+                iconRect.top + height * key.bottom
+            )
+            tempRect.inset(
+                tempRect.width() * 0.04f * keyPulse,
+                tempRect.height() * 0.08f * keyPulse
+            )
+            paint.color = style.keyHighlightColor
+            paint.alpha = (style.keyMaxAlpha * keyPulse * 255f).roundToInt().coerceIn(0, 255)
+            val radius = tempRect.height() * 0.24f
+            canvas.drawRoundRect(tempRect, radius, radius, paint)
+        }
+    }
+
+    private fun pulse(progress: Float, start: Float, end: Float): Float {
+        if (progress <= start || progress >= end) return 0f
+        val t = ((progress - start) / (end - start)).coerceIn(0f, 1f)
+        return sin(PI * t).toFloat()
+    }
+
+    private data class KeyRect(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val start: Float,
+        val end: Float
+    )
+
+    private companion object {
+        val keyRects = listOf(
+            KeyRect(0.130f, 0.545f, 0.220f, 0.635f, 0.26f, 0.40f),
+            KeyRect(0.430f, 0.545f, 0.525f, 0.635f, 0.34f, 0.48f),
+            KeyRect(0.610f, 0.660f, 0.745f, 0.750f, 0.42f, 0.56f),
+            KeyRect(0.290f, 0.785f, 0.700f, 0.865f, 0.50f, 0.66f)
+        )
     }
 }
 
@@ -1307,27 +1254,16 @@ private val GearThumbShape = GenericShape { size, _ ->
 }
 
 private val LocalSettingsHazeState = compositionLocalOf<HazeState?> { null }
-private val LocalSettingsBackdrop = compositionLocalOf<Backdrop?> { null }
 private val LocalSettingsUiEngine = compositionLocalOf { 0 }
 private val LocalSettingsBackgroundEnabled = compositionLocalOf { false }
 private val LocalSettingsCardBlurPercent = compositionLocalOf { SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT }
 private val LocalSettingsInterfaceEffect = compositionLocalOf { SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID }
 private val LocalSettingsInterfaceEffectSetter = compositionLocalOf<(Int) -> Unit> { {} }
 private val LocalSettingsSurfacePlan = compositionLocalOf {
-    SettingsSurfaceMaterialPolicy.plan(
-        SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID,
-        SettingsSurfaceMaterialPolicy.Capabilities(
-            backdropAvailable = false,
-            renderEffectAvailable = false,
-            runtimeShaderAvailable = false,
-            highQualityAllowed = false
-        )
-    )
+    SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID)
 }
 private val LocalSettingsEffectiveSurfaceRenderer = compositionLocalOf { SettingsSurfaceMaterialPolicy.Renderer.FollowSolid }
-private val LocalSettingsCardDynamicGlowPhase = compositionLocalOf { 0.5f }
 private val LocalSettingsSurfaceDepth = compositionLocalOf { 0 }
-private val LocalSettingsDynamicGlowActive = compositionLocalOf { false }
 private val LocalSettingsCardGlassEnabled = compositionLocalOf { true }
 private val LocalSettingsCardSolidOpacity = compositionLocalOf { 255 }
 private val LocalSettingsRenderQuality = compositionLocalOf { 1 }
@@ -1336,40 +1272,66 @@ private val LocalSettingsPageKey = compositionLocalOf { 0 }
 private val LocalSettingsPageMotionLayer = compositionLocalOf { 0 }
 
 private const val KEY_SETTINGS_CARD_BLUR_AMOUNT = "settings_card_blur_amount"
-private const val KEY_SETTINGS_CARD_BLUR_MIGRATED = "settings_card_blur_amount_migrated_v276"
 
-private fun readAndMigrateSettingsCardBlurPercent(prefs: SharedPreferences): Int {
-    if (prefs.contains(KEY_SETTINGS_CARD_BLUR_AMOUNT)) {
-        return SettingsBlurPreferencePolicy.sanitizePercent(
-            prefs.getInt(KEY_SETTINGS_CARD_BLUR_AMOUNT, SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT)
-        )
-    }
-    val migrated = if (prefs.contains("settings_background_blur_preset")) {
-        SettingsBlurPreferencePolicy.cardPercentFromLegacyPreset(
-            prefs.getInt("settings_background_blur_preset", 1)
-        )
-    } else {
-        SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT
-    }
-    // Only seed the new independent card domain once. The old preset remains readable by older
-    // builds but never aliases the wallpaper blur amount.
-    prefs.edit()
-        .putInt(KEY_SETTINGS_CARD_BLUR_AMOUNT, migrated)
-        .putBoolean(KEY_SETTINGS_CARD_BLUR_MIGRATED, true)
-        .apply()
-    return migrated
-}
+private fun readSettingsCardBlurPercent(prefs: SharedPreferences): Int =
+    SettingsBlurPreferencePolicy.sanitizePercent(
+        prefs.getInt(KEY_SETTINGS_CARD_BLUR_AMOUNT, SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT)
+    )
 
 private const val KEY_SETTINGS_RENDER_QUALITY = "settings_render_quality"
 private const val KEY_SETTINGS_MOTION_SPEED = "settings_motion_speed"
 private const val MODULE_RELOAD_RESULT_TIMEOUT_MS = 15_000L
+private const val AUTO_ACTIVATION_REFRESH_TIMEOUT_MS = 3_500L
 private const val KEY_SETTINGS_CARD_SOLID_OPACITY = "settings_card_solid_opacity"
 private const val KEY_SETTINGS_BOTTOM_BAR_EFFECT = "settings_bottom_bar_effect"
 private const val KEY_SETTINGS_THEME_MODE = "settings_theme_mode"
+private const val KEY_FIRST_INSTALL_GUIDE_ACCEPTED = "first_install_guide_accepted_v1"
+private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed_v1"
+private const val KEY_ONBOARDING_TERMS_ACCEPTED = "onboarding_terms_accepted_v1"
+private const val KEY_ONBOARDING_PRIVACY_ACCEPTED = "onboarding_privacy_accepted_v1"
+private const val KEY_ONBOARDING_DISCLAIMER_ACCEPTED = "onboarding_disclaimer_accepted_v1"
+private const val KEY_ONBOARDING_TERMS_VERSION = "onboarding_terms_version"
+private const val KEY_ONBOARDING_PRIVACY_VERSION = "onboarding_privacy_version"
+private const val KEY_ONBOARDING_DISCLAIMER_VERSION = "onboarding_disclaimer_version"
+private const val KEY_ONBOARDING_TERMS_ACCEPTED_AT = "onboarding_terms_accepted_at"
+private const val KEY_ONBOARDING_PRIVACY_ACCEPTED_AT = "onboarding_privacy_accepted_at"
+private const val KEY_ONBOARDING_DISCLAIMER_ACCEPTED_AT = "onboarding_disclaimer_accepted_at"
+private const val KEY_ONBOARDING_COMPLETED_AT = "onboarding_completed_at"
+private const val KEY_ONBOARDING_COMPLETED_APP_VERSION = "onboarding_completed_app_version"
+private const val ONBOARDING_TERMS_VERSION = "2026-08-16"
+private const val ONBOARDING_PRIVACY_VERSION = "2026-08-16"
+private const val ONBOARDING_DISCLAIMER_VERSION = "2026-08-16"
+
+private fun readOnboardingCompleted(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(
+        KEY_ONBOARDING_COMPLETED,
+        prefs.getBoolean(KEY_FIRST_INSTALL_GUIDE_ACCEPTED, false)
+    )
+
+private fun Context.moduleVersionLabel(): String = runCatching {
+    val info = packageManager.getPackageInfo(packageName, 0)
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        info.versionCode.toLong()
+    }
+    "v${info.versionName.orEmpty()} ($code)"
+}.getOrDefault("v1.4beta")
+
+private fun formatActivationCodeInput(raw: String): String =
+    raw.uppercase(Locale.ROOT)
+        .filter { it in 'A'..'Z' || it in '0'..'9' }
+        .take(16)
+        .chunked(4)
+        .joinToString("-")
+
+private fun activationCodePlainLength(value: String): Int =
+    value.count { it.isLetterOrDigit() }
+
 private const val SETTINGS_THEME_MODE_SYSTEM = 0
 private const val SETTINGS_THEME_MODE_LIGHT = 1
 private const val SETTINGS_THEME_MODE_DARK = 2
-private const val KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED = "settings_interface_effect_migrated_v267"
 private const val KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT = "settings_background_blur_amount"
 private const val KEY_SETTINGS_BACKGROUND_BRIGHTNESS = "settings_background_brightness"
 private const val KEY_SETTINGS_BACKGROUND_SCALE_MODE = "settings_background_scale_mode"
@@ -1387,7 +1349,27 @@ private const val KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED = "settings_tool
 private const val KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED = "settings_bottom_bar_appearance_expanded_v270"
 private const val KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED = "settings_key_toolbar_appearance_expanded_v270"
 private const val KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED = "settings_color_appearance_expanded_v270"
+private const val KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED = "settings_key_display_appearance_expanded_v449"
 private const val KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED = "settings_logo_font_appearance_expanded_v270"
+private val SETTINGS_VISUAL_RECOMPOSITION_KEYS = setOf(
+    "settings_color_spec",
+    "settings_palette_style",
+    "settings_ui_engine",
+    KEY_SETTINGS_THEME_MODE,
+    KEY_SETTINGS_BOTTOM_BAR_EFFECT,
+    KEY_SETTINGS_CARD_BLUR_AMOUNT,
+    KEY_SETTINGS_CARD_SOLID_OPACITY,
+    KEY_SETTINGS_RENDER_QUALITY,
+    KEY_SETTINGS_MOTION_SPEED,
+    "settings_page_background_path",
+    "settings_page_background_name",
+    KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT,
+    KEY_SETTINGS_BACKGROUND_BRIGHTNESS,
+    KEY_SETTINGS_BACKGROUND_SCALE_MODE
+)
+private const val KEY_PREVIEW_DROP_HIT_INSET_FRACTION = 0.0f
+private const val KEY_PREVIEW_DRAG_SLOP_MULTIPLIER = 1.25f
+private const val KEY_LAYOUT_SWAP_VISIBLE_LIMIT = 8
 private val APPEARANCE_SECTION_GATE_KEYS = listOf(
     ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED,
     ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED,
@@ -1398,9 +1380,10 @@ private val APPEARANCE_SECTION_GATE_KEYS = listOf(
     ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED,
     ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED,
     ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED,
+    ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED,
     ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED
 )
-private val SETTINGS_EXPANDABLE_DEFAULT_OPEN_KEYS = listOf(
+private val SETTINGS_EXPANDABLE_DEFAULT_CLOSED_KEYS = listOf(
     KEY_SETTINGS_BACKGROUND_CARD_EXPANDED,
     KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED,
     KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED,
@@ -1415,13 +1398,14 @@ private val SETTINGS_EXPANDABLE_DEFAULT_OPEN_KEYS = listOf(
     KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED,
     KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED,
     KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED,
+    KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED,
     KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED
 )
-private fun SharedPreferences.settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, true) else true
+private fun SharedPreferences.settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, false) else false
 private object SettingsSceneShapeTokens {
-    val Page: Shape = Rectangle
-    val Capsule: Shape = Capsule(RoundedCornerStyle.Continuous)
-    val Circle: Shape = Capsule(RoundedCornerStyle.Continuous)
+    val Page: Shape = RectangleShape
+    val Capsule: Shape = RoundedCornerShape(percent = 50)
+    val Circle: Shape = CircleShape
 
     fun card(engine: Int, soft: Boolean = false, emphasized: Boolean = false): Shape {
         val token = SettingsThemeRendererPolicy.tokensFor(engine)
@@ -1430,18 +1414,18 @@ private object SettingsSceneShapeTokens {
             soft -> token.softCardCornerDp
             else -> token.cardCornerDp
         }
-        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
+        return RoundedCornerShape(radius.dp)
     }
 
     fun secondaryOverlay(engine: Int): Shape {
         val radius = SettingsThemeRendererPolicy.tokensFor(engine).secondaryOverlayCornerDp
-        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
+        return RoundedCornerShape(radius.dp)
     }
 
     fun control(engine: Int, small: Boolean = false): Shape {
         val token = SettingsThemeRendererPolicy.tokensFor(engine)
         val radius = if (small) token.smallControlCornerDp else token.controlCornerDp
-        return RoundedRectangle(radius.dp, RoundedCornerStyle.Continuous)
+        return RoundedCornerShape(radius.dp)
     }
 }
 
@@ -1487,32 +1471,24 @@ private fun settingsRenderQualityScale(quality: Int): Float = when (quality.coer
 }
 
 private fun settingsMotionScale(speed: Int): Float = when (speed.coerceIn(0, 2)) {
-    0 -> 0.68f
+    0 -> 0.72f
     1 -> 1.0f
-    else -> 1.20f
+    else -> 1.16f
 }
 
 private fun settingsMotionDuration(baseMs: Int, speed: Int): Int =
-    (baseMs * settingsMotionScale(speed)).roundToInt().coerceAtLeast(18)
+    (baseMs * settingsMotionScale(speed)).roundToInt().coerceAtLeast(42)
 
 private fun settingsMotionSpringStiffness(base: Float, speed: Int): Float =
-    (base / settingsMotionScale(speed)).coerceAtLeast(50f)
+    (base / settingsMotionScale(speed)).coerceIn(80f, 1_200f)
 
 private fun materialStartupSnapshot(prefs: SharedPreferences, explicitUserAttempt: Boolean): MaterialStartupRecoveryPolicy.Snapshot {
     val hasCanonical = prefs.contains(KEY_SETTINGS_BOTTOM_BAR_EFFECT)
-    val hasLegacyCardGlass = prefs.contains("settings_card_glass_enabled")
     return MaterialStartupRecoveryPolicy.Snapshot(
         hasAttemptMarker = prefs.getBoolean(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER, false),
         requestedEffect = if (hasCanonical) prefs.getInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID) else null,
-        legacyCardGlassEnabled = if (hasLegacyCardGlass) prefs.getBoolean("settings_card_glass_enabled", false) else null,
-        migrated = prefs.getBoolean(KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED, false),
         lastKnownGoodEffect = if (prefs.contains(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_EFFECT)) {
             prefs.getInt(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_EFFECT, SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID)
-        } else {
-            null
-        },
-        lastKnownGoodCardGlassEnabled = if (prefs.contains(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_CARD_GLASS_ENABLED)) {
-            prefs.getBoolean(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_CARD_GLASS_ENABLED, false)
         } else {
             null
         },
@@ -1534,8 +1510,6 @@ private fun applyMaterialStartupRecovery(
     val decision = MaterialStartupRecoveryPolicy.decide(materialStartupSnapshot(prefs, explicitUserAttempt))
     prefs.edit().apply {
         putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, decision.effectiveEffect)
-        putBoolean("settings_card_glass_enabled", decision.cardGlassEnabled)
-        putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED, true)
         if (decision.shouldSetAttemptMarker) {
             putBoolean(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER, true)
             putInt(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REQUESTED_EFFECT, decision.attemptRequestedEffect)
@@ -1560,8 +1534,8 @@ private fun applyMaterialStartupRecovery(
     return decision.effectiveEffect
 }
 
-private fun migrateAndPersistSettingsMaterialSettings(prefs: SharedPreferences): Int =
-    applyMaterialStartupRecovery(prefs, explicitUserAttempt = false, stage = "startup_migration")
+private fun applyAndPersistSettingsMaterialStartupPolicy(prefs: SharedPreferences): Int =
+    applyMaterialStartupRecovery(prefs, explicitUserAttempt = false, stage = "startup_policy")
 
 private fun markSettingsMaterialStartupSuccess(prefs: SharedPreferences, effect: Int) {
     val update = MaterialStartupRecoveryPolicy.success(effect)
@@ -1571,7 +1545,6 @@ private fun markSettingsMaterialStartupSuccess(prefs: SharedPreferences, effect:
         .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REASON)
         .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_STAGE)
         .putInt(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_EFFECT, update.lastKnownGoodEffect)
-        .putBoolean(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_CARD_GLASS_ENABLED, update.lastKnownGoodCardGlassEnabled)
         .remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT)
         .remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON)
         .apply()
@@ -1598,16 +1571,7 @@ internal fun WeTyperSettingsApp(
     var themeRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(settingsPrefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "settings_color_spec" || key == "settings_palette_style" ||
-                key == "settings_ui_engine" || key == "settings_page_background_path" ||
-                key == "settings_page_background_name" ||
-                key == "settings_background_blur_preset" || key == "settings_card_glass_enabled" ||
-                key == KEY_SETTINGS_CARD_SOLID_OPACITY || key == KEY_SETTINGS_CARD_BLUR_AMOUNT ||
-                key == KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT || key == KEY_SETTINGS_BACKGROUND_BRIGHTNESS ||
-                key == KEY_SETTINGS_BACKGROUND_SCALE_MODE ||
-                key == KEY_SETTINGS_RENDER_QUALITY || key == KEY_SETTINGS_MOTION_SPEED ||
-                key == KEY_SETTINGS_BOTTOM_BAR_EFFECT || key == KEY_SETTINGS_THEME_MODE
-            ) {
+            if (key != null && key in SETTINGS_VISUAL_RECOMPOSITION_KEYS) {
                 themeRevision++
             }
         }
@@ -1615,19 +1579,33 @@ internal fun WeTyperSettingsApp(
         onDispose { settingsPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val backgroundPath = settingsPrefs.getString("settings_page_background_path", "").orEmpty()
-    val backgroundIsVideo = remember(backgroundPath) { isVideoResourcePath(backgroundPath) }
-    val backgroundBitmap = remember(backgroundPath, backgroundIsVideo) {
-        if (backgroundIsVideo) {
-            null
-        } else {
-            backgroundPath.takeIf { it.isNotBlank() }?.let { path ->
-                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-            }
+    var backgroundResource by remember(backgroundPath) {
+        mutableStateOf<SettingsBackgroundResource?>(null)
+    }
+    LaunchedEffect(backgroundPath) {
+        if (backgroundPath.isBlank()) {
+            backgroundResource = null
+            return@LaunchedEffect
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            resolveSettingsBackgroundResource(backgroundPath)
+        }
+        backgroundResource = resolved
+        if (resolved == null) {
+            clearInvalidSettingsBackgroundPreference(settingsPrefs, backgroundPath)
         }
     }
-    val wallpaperSeed = remember(backgroundPath) {
-        backgroundPath.takeIf(String::isNotBlank)?.let(::extractSettingsWallpaperSeed)
+    val backgroundIsVideo = backgroundResource?.kind == SettingsBackgroundResourceKind.Video
+    val wallpaperSample = rememberSettingsWallpaperSample(backgroundResource) {
+        val invalidPath = backgroundResource?.path.orEmpty()
+        backgroundResource = null
+        if (invalidPath.isNotBlank()) {
+            clearInvalidSettingsBackgroundPreference(settingsPrefs, invalidPath)
+        }
     }
+    val backgroundBitmap = wallpaperSample.bitmap
+    val backgroundAvailable = backgroundBitmap != null || backgroundIsVideo
+    val wallpaperSeed = wallpaperSample.seed
     val settingsThemeMode = settingsPrefs.getInt(KEY_SETTINGS_THEME_MODE, SETTINGS_THEME_MODE_SYSTEM)
         .coerceIn(SETTINGS_THEME_MODE_SYSTEM, SETTINGS_THEME_MODE_DARK)
     val effectiveDark = when (settingsThemeMode) {
@@ -1647,7 +1625,7 @@ internal fun WeTyperSettingsApp(
         activity?.applySettingsSystemBarAppearance(effectiveDark)
     }
     val hazeState = rememberHazeState()
-    val cardBlurPercent = readAndMigrateSettingsCardBlurPercent(settingsPrefs)
+    val cardBlurPercent = readSettingsCardBlurPercent(settingsPrefs)
     val backgroundBlurAmount = SettingsBackgroundSamplingPolicy.sanitizeBlurPercent(
         settingsPrefs.getInt(
             KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT,
@@ -1658,8 +1636,8 @@ internal fun WeTyperSettingsApp(
     val backgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
         settingsPrefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
     )
-    var settingsBottomBarEffect by remember(settingsPrefs) {
-        mutableIntStateOf(migrateAndPersistSettingsMaterialSettings(prefs))
+    var settingsBottomBarEffect by remember(settingsPrefs, themeRevision) {
+        mutableIntStateOf(applyAndPersistSettingsMaterialStartupPolicy(prefs))
     }
     SideEffect {
         SettingsCrashDiagnostics.recordMaterialInitialization(settingsBottomBarEffect, "compose_material_surface")
@@ -1686,8 +1664,8 @@ internal fun WeTyperSettingsApp(
         SettingsCrashDiagnostics.recordEvent("settings_material_stable_frame effect=$settingsBottomBarEffect")
         markSettingsMaterialStartupSuccess(prefs, settingsBottomBarEffect)
     }
-    // The legacy boolean remains persisted only for migration/recovery. The visible selector is
-    // canonical; card and bottom-bar renderers consume the same value through separate policies.
+    // The visible selector is canonical; card and bottom-bar renderers consume the same effect
+    // through separate policies.
     val cardGlassEnabled = settingsBottomBarEffect != SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID
     val cardSolidOpacity = settingsPrefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(0, 255)
     val uiEngine = settingsPrefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
@@ -1710,26 +1688,11 @@ internal fun WeTyperSettingsApp(
         )
     }
     MaterialTheme(colorScheme = colorScheme) {
-        val settingsSurfacePlan = SettingsSurfaceMaterialPolicy.plan(
-            settingsBottomBarEffect,
-            SettingsSurfaceMaterialPolicy.Capabilities(
-                // The settings list always owns one shared LayerBackdrop. Liquid/frosted cards do
-                // not require a custom wallpaper; the backdrop samples the real page beneath them.
-                backdropAvailable = true,
-                renderEffectAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                runtimeShaderAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
-                highQualityAllowed = renderQuality >= 1,
-                singleSharedBackdropAvailable = true
-            )
-        )
-        val settingsDynamicGlowActive = settingsSurfacePlan.usesDynamicPhase && renderQuality > 0
-        val settingsCardDynamicGlowPhase = rememberCardDynamicGlowPhase(settingsDynamicGlowActive)
-        val pristineSettingsBackdrop = rememberLayerBackdrop()
+        val settingsSurfacePlan = SettingsSurfaceMaterialPolicy.plan(settingsBottomBarEffect)
         CompositionLocalProvider(
-            LocalSettingsBackdrop provides pristineSettingsBackdrop,
             LocalSettingsHazeState provides hazeState,
             LocalSettingsUiEngine provides uiEngine,
-            LocalSettingsBackgroundEnabled provides (backgroundBitmap != null || backgroundIsVideo),
+            LocalSettingsBackgroundEnabled provides backgroundAvailable,
             LocalSettingsCardBlurPercent provides cardBlurPercent,
             LocalSettingsInterfaceEffect provides settingsBottomBarEffect,
             LocalSettingsInterfaceEffectSetter provides { effect ->
@@ -1737,20 +1700,15 @@ internal fun WeTyperSettingsApp(
             },
             LocalSettingsSurfacePlan provides settingsSurfacePlan,
             LocalSettingsEffectiveSurfaceRenderer provides settingsSurfacePlan.primaryRenderer,
-            LocalSettingsCardDynamicGlowPhase provides settingsCardDynamicGlowPhase,
-            LocalSettingsDynamicGlowActive provides settingsDynamicGlowActive,
             LocalSettingsCardGlassEnabled provides cardGlassEnabled,
             LocalSettingsCardSolidOpacity provides cardSolidOpacity,
             LocalSettingsRenderQuality provides renderQuality,
             LocalSettingsMotionSpeed provides motionSpeed
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Only this sibling is a backdrop source. The composed settings Surface below is
-                // outside it, so cards/dialogs/bars can never be captured back into the source.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(pristineSettingsBackdrop)
                 ) {
                 val pageBase = when (settingsSurfacePlan.effectiveRenderer) {
                     SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass ->
@@ -1776,7 +1734,7 @@ internal fun WeTyperSettingsApp(
                             }
                     )
                 }
-                if (backgroundBitmap != null || backgroundIsVideo) {
+                if (backgroundAvailable) {
                     // This private Haze source contains only the pristine wallpaper. It is placed
                     // before every card/dialog/bar and never receives composed UI, preventing the
                     // page blur slider from feeding material consumers back into their own source.
@@ -1785,21 +1743,31 @@ internal fun WeTyperSettingsApp(
                             .fillMaxSize()
                             .hazeSource(state = hazeState, zIndex = 0f)
                         if (backgroundBitmap != null) {
+                            key(backgroundResource?.cacheKey.orEmpty(), backgroundScaleMode) {
                             Image(
                                 bitmap = backgroundBitmap,
                                 contentDescription = null,
                                 contentScale = settingsWallpaperContentScale(backgroundScaleMode),
                                 modifier = wallpaperHazeModifier
                             )
+                            }
                         } else {
-                            SettingsVideoBackground(
-                                path = backgroundPath,
-                                scaleMode = backgroundScaleMode,
-                                modifier = wallpaperHazeModifier
-                            )
+                            backgroundResource?.takeIf { it.kind == SettingsBackgroundResourceKind.Video }?.let { videoResource ->
+                                key(videoResource.cacheKey, backgroundScaleMode) {
+                                SettingsVideoBackground(
+                                    resource = videoResource,
+                                    scaleMode = backgroundScaleMode,
+                                    onInvalidResource = {
+                                        backgroundResource = null
+                                        clearInvalidSettingsBackgroundPreference(settingsPrefs, videoResource.path)
+                                    },
+                                    modifier = wallpaperHazeModifier
+                                )
+                                }
+                            }
                         }
                         if (backgroundBitmap != null && SettingsBackgroundSamplingPolicy.shouldRenderPageBlur(backgroundBlurAmount, true)) {
-                            key(backgroundPath, backgroundBlurAmount, renderQuality, backgroundScaleMode) {
+                            key(backgroundResource?.cacheKey.orEmpty(), backgroundBlurAmount, renderQuality, backgroundScaleMode) {
                                 Box(
                                     Modifier
                                         .fillMaxSize()
@@ -1825,71 +1793,159 @@ internal fun WeTyperSettingsApp(
                     modifier = Modifier.fillMaxSize(),
                     color = Color.Transparent
                 ) {
-                    // Material card/bottom-bar sampling is owned inside WeTyperSettingsScreen and
-                    // can only consume the already-rendered clean page. It never feeds hazeState.
-                    WeTyperSettingsScreen(settingsPrefs, colors)
+                    WeTyperSettingsScreen(
+                        prefs = settingsPrefs,
+                        colors = colors
+                    )
                 }
             }
         }
     }
 }
 
+private data class SettingsWallpaperSample(
+    val bitmap: ImageBitmap? = null,
+    val seed: Color? = null
+)
+
+private enum class SettingsBackgroundResourceKind { Image, Video }
+
+private data class SettingsBackgroundResource(
+    val path: String,
+    val kind: SettingsBackgroundResourceKind,
+    val length: Long,
+    val width: Int = 0,
+    val height: Int = 0
+) {
+    val cacheKey: String = "$path:$length:${width}x$height:${kind.name}"
+}
+
+private const val SETTINGS_WALLPAPER_MAX_SOURCE_PIXELS = 120_000_000L
+private const val SETTINGS_WALLPAPER_MAX_DECODED_SIDE = 960
+private const val SETTINGS_WALLPAPER_MAX_IMAGE_BYTES = 48L * 1024L * 1024L
+private const val SETTINGS_WALLPAPER_MAX_VIDEO_BYTES = 256L * 1024L * 1024L
+
+private val settingsWallpaperSampleCache = Collections.synchronizedMap(
+    object : LinkedHashMap<String, SettingsWallpaperSample>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SettingsWallpaperSample>?): Boolean =
+            size > 2
+    }
+)
+
+@Composable
+private fun rememberSettingsWallpaperSample(
+    resource: SettingsBackgroundResource?,
+    onInvalidResource: () -> Unit = {}
+): SettingsWallpaperSample {
+    if (resource == null || resource.kind == SettingsBackgroundResourceKind.Video) return SettingsWallpaperSample()
+    val cacheKey = resource.cacheKey
+    val cached = remember(cacheKey) { settingsWallpaperSampleCache[cacheKey] }
+    var sample by remember(cacheKey) { mutableStateOf(cached ?: SettingsWallpaperSample()) }
+    LaunchedEffect(cacheKey) {
+        if (sample.bitmap == null || sample.seed == null) {
+            val loaded = withContext(Dispatchers.IO) { loadSettingsWallpaperSample(resource) }
+            if (loaded != null) {
+                settingsWallpaperSampleCache[cacheKey] = loaded
+                sample = loaded
+            } else {
+                SettingsCrashDiagnostics.recordEvent("settings_background_image_sample_failed")
+                onInvalidResource()
+            }
+        }
+    }
+    return sample
+}
+
+private fun loadSettingsWallpaperSample(resource: SettingsBackgroundResource): SettingsWallpaperSample? = runCatching {
+    if (resource.kind != SettingsBackgroundResourceKind.Image) return@runCatching null
+    val sample = computeSettingsWallpaperSampleSize(
+        resource.width,
+        resource.height,
+        SETTINGS_WALLPAPER_MAX_DECODED_SIDE
+    )
+    val bitmap = BitmapFactory.decodeFile(
+        resource.path,
+        BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+    ) ?: return@runCatching null
+    SettingsWallpaperSample(
+        bitmap = bitmap.asImageBitmap(),
+        seed = extractSettingsWallpaperSeed(bitmap)
+    )
+}.getOrNull()
+
 private fun extractSettingsWallpaperSeed(path: String): Color? = runCatching {
     if (isVideoResourcePath(path)) return@runCatching null
     val options = BitmapFactory.Options().apply { inSampleSize = 8 }
     val bitmap = BitmapFactory.decodeFile(path, options) ?: return@runCatching null
     try {
-        val width = bitmap.width
-        val height = bitmap.height
-        if (width <= 0 || height <= 0) return@runCatching null
-        val xSteps = 8
-        val ySteps = 10
-        var totalWeight = 0.0
-        var red = 0.0
-        var green = 0.0
-        var blue = 0.0
-        for (yi in 0 until ySteps) {
-            val y = ((yi + 0.5f) * height / ySteps).toInt().coerceIn(0, height - 1)
-            val verticalWeight = 0.8 + (yi.toDouble() / (ySteps - 1).coerceAtLeast(1)) * 1.2
-            for (xi in 0 until xSteps) {
-                val x = ((xi + 0.5f) * width / xSteps).toInt().coerceIn(0, width - 1)
-                val pixel = bitmap.getPixel(x, y)
-                val alpha = AndroidColor.alpha(pixel) / 255.0
-                val weight = verticalWeight * alpha
-                red += AndroidColor.red(pixel) * weight
-                green += AndroidColor.green(pixel) * weight
-                blue += AndroidColor.blue(pixel) * weight
-                totalWeight += weight
-            }
-        }
-        if (totalWeight <= 0.0) null else Color(
-            red = (red / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
-            green = (green / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
-            blue = (blue / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
-            alpha = 1f
-        )
+        extractSettingsWallpaperSeed(bitmap)
     } finally {
         bitmap.recycle()
     }
 }.getOrNull()
 
+private fun extractSettingsWallpaperSeed(bitmap: Bitmap): Color? = runCatching {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width <= 0 || height <= 0) return@runCatching null
+    val xSteps = 8
+    val ySteps = 10
+    var totalWeight = 0.0
+    var red = 0.0
+    var green = 0.0
+    var blue = 0.0
+    for (yi in 0 until ySteps) {
+        val y = ((yi + 0.5f) * height / ySteps).toInt().coerceIn(0, height - 1)
+        val verticalWeight = 0.8 + (yi.toDouble() / (ySteps - 1).coerceAtLeast(1)) * 1.2
+        for (xi in 0 until xSteps) {
+            val x = ((xi + 0.5f) * width / xSteps).toInt().coerceIn(0, width - 1)
+            val pixel = bitmap.getPixel(x, y)
+            val alpha = AndroidColor.alpha(pixel) / 255.0
+            val weight = verticalWeight * alpha
+            red += AndroidColor.red(pixel) * weight
+            green += AndroidColor.green(pixel) * weight
+            blue += AndroidColor.blue(pixel) * weight
+            totalWeight += weight
+        }
+    }
+    if (totalWeight <= 0.0) null else Color(
+        red = (red / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
+        green = (green / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
+        blue = (blue / totalWeight / 255.0).toFloat().coerceIn(0f, 1f),
+        alpha = 1f
+    )
+}.getOrNull()
+
+private fun computeSettingsWallpaperSampleSize(width: Int, height: Int, maxSide: Int): Int {
+    var sample = 1
+    while (width / sample > maxSide || height / sample > maxSide) {
+        sample *= 2
+    }
+    return sample.coerceAtLeast(1)
+}
+
 @Composable
 private fun SettingsVideoBackground(
-    path: String,
+    resource: SettingsBackgroundResource,
     scaleMode: Int,
+    onInvalidResource: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var preview by remember(path) {
-        mutableStateOf(settingsVideoPreviewCache[path])
+    val cacheKey = resource.cacheKey
+    var preview by remember(cacheKey) {
+        mutableStateOf(settingsVideoPreviewCache[cacheKey])
     }
     val fallbackColor = MaterialTheme.colorScheme.surfaceVariant
-    LaunchedEffect(path) {
+    LaunchedEffect(cacheKey) {
         if (preview == null) {
             val loaded = withContext(Dispatchers.IO) {
-                loadSettingsVideoPreview(path)
+                loadSettingsVideoPreview(resource)
             }
             if (loaded != null) {
-                settingsVideoPreviewCache[path] = loaded
+                settingsVideoPreviewCache[cacheKey] = loaded
                 preview = loaded
             }
         }
@@ -1909,7 +1965,8 @@ private fun SettingsVideoBackground(
                 SettingsWallpaperVideoView(context)
             },
             update = { view ->
-                view.play(path, scaleMode)
+                view.onPlaybackError = onInvalidResource
+                view.play(resource.path, scaleMode)
             }
         )
     }
@@ -1922,17 +1979,20 @@ private val settingsVideoPreviewCache = Collections.synchronizedMap(
     }
 )
 
-private fun loadSettingsVideoPreview(path: String): ImageBitmap? = runCatching {
+private fun loadSettingsVideoPreview(resource: SettingsBackgroundResource): ImageBitmap? = runCatching {
+    if (resource.kind != SettingsBackgroundResourceKind.Video) return@runCatching null
     val retriever = MediaMetadataRetriever()
     try {
-        retriever.setDataSource(path)
-        val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-            ?.toIntOrNull()
-            ?.takeIf { it > 0 }
-        val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-            ?.toIntOrNull()
-            ?.takeIf { it > 0 }
-        val maxSide = 1280
+        retriever.setDataSource(resource.path)
+        val width = resource.width.takeIf { it > 0 }
+            ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+        val height = resource.height.takeIf { it > 0 }
+            ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+        val maxSide = SETTINGS_WALLPAPER_MAX_DECODED_SIDE
         val frame = if (width != null && height != null) {
             val scale = minOf(1f, maxSide.toFloat() / maxOf(width, height))
             retriever.getScaledFrameAtTime(
@@ -1996,6 +2056,7 @@ private class SettingsWallpaperVideoView(context: Context) : TextureView(context
     private var scaleMode: Int = DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE
     private var generation = 0
     private var videoReady = false
+    var onPlaybackError: (() -> Unit)? = null
 
     init {
         surfaceTextureListener = this
@@ -2009,7 +2070,10 @@ private class SettingsWallpaperVideoView(context: Context) : TextureView(context
         scaleMode = nextScaleMode
         if (pendingPath == path && preparedPath == path) {
             if (scaleChanged) updateScaleTransform()
-            mediaPlayer?.takeUnless { it.isPlaying }?.let { runCatching { it.start() } }
+            mediaPlayer?.takeUnless { it.isPlaying }?.let { player ->
+                runCatching { player.start() }
+                    .onFailure { handlePlaybackFailure(path, "settings_background_video_restart_failed") }
+            }
             return
         }
         pendingPath = path
@@ -2048,23 +2112,31 @@ private class SettingsWallpaperVideoView(context: Context) : TextureView(context
                     videoSize = SettingsVideoSize(mp.videoWidth, mp.videoHeight)
                     updateScaleTransform()
                     runCatching { mp.start() }
+                        .onFailure { handlePlaybackFailure(path, "settings_background_video_start_failed") }
                     postDelayed({ revealWhenCurrent(mp, path, currentGeneration) }, 220L)
                 }
                 player.setOnErrorListener { mp, _, _ ->
                     if (mp === mediaPlayer) {
-                        preparedPath = null
-                        videoReady = false
-                        alpha = 0f
+                        handlePlaybackFailure(path, "settings_background_video_player_error")
                     }
                     true
                 }
                 player.prepareAsync()
             }
         }.onFailure {
-            preparedPath = null
-            videoReady = false
-            alpha = 0f
+            handlePlaybackFailure(path, "settings_background_video_prepare_failed")
         }
+    }
+
+    private fun handlePlaybackFailure(path: String, event: String) {
+        if (pendingPath != path) return
+        SettingsCrashDiagnostics.recordEvent(event)
+        preparedPath = null
+        videoSize = null
+        videoReady = false
+        alpha = 0f
+        releasePlayer()
+        onPlaybackError?.invoke()
     }
 
     private fun revealWhenCurrent(player: MediaPlayer, path: String, playerGeneration: Int) {
@@ -2167,7 +2239,7 @@ private fun settingsColorScheme(
     prefs: SharedPreferences
 ): ColorScheme {
     val paletteStyle = prefs.getInt("settings_palette_style", 0).coerceIn(0, 8)
-    val requestedColorSpec = prefs.getInt("settings_color_spec", 1).coerceIn(0, 1)
+    val requestedColorSpec = prefs.getInt("settings_color_spec", 0).coerceIn(0, 1)
     val colorSpec = if (requestedColorSpec == 1 && paletteStyle in 4..8) 0 else requestedColorSpec
     val uiEngine = prefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
     if (paletteStyle == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2411,9 +2483,10 @@ private fun blueFallbackPalette(dark: Boolean): M3Palette =
 private enum class ConfigCategory(val id: String, val title: String, val summary: String) {
     QUICK_GESTURES("quick_gestures", "快捷手势", "上滑、下滑、长按、手势阈值与下滑文字"),
     PANELS("panels", "面板功能", "剪贴板、表情面板及自动返回行为"),
-    HAPTICS("haptics", "震动反馈", "按下与抬起的震动风格、时长和强度"),
+    HAPTICS("haptics", "点击反馈", "按键音效、按下与抬起的震动风格、时长和强度"),
     KEYBOARD_APPEARANCE("keyboard_appearance", "键盘外观", "背景与壁纸、候选栏、键帽色彩、底栏、Logo 与字体"),
     SETTINGS_UI("settings_ui", "设置界面", "Material 3、MIUI X、调色板与统一界面效果"),
+    CONFIG_DATA("config_data", "配置与数据", "本地配置备份、WebDAV 同步、剪贴板历史与词库工具"),
     MODULE_BEHAVIOR("module_behavior", "模块行为", "桌面图标、静默后台与调试内容");
 
     companion object {
@@ -2421,15 +2494,136 @@ private enum class ConfigCategory(val id: String, val title: String, val summary
     }
 }
 
+private data class ConfigSelectionLeaf(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val category: ConfigCategory
+)
+
+private data class ConfigSelectionGroup(
+    val category: ConfigCategory,
+    val leaves: List<ConfigSelectionLeaf>
+)
+
+private object ConfigSelection {
+    const val QUICK_KEYMAP = "quick_keymap"
+    const val QUICK_THRESHOLDS = "quick_thresholds"
+    const val QUICK_SWIPE_LABELS = "quick_swipe_labels"
+    const val QUICK_SWIPE_IMAGES = "quick_swipe_images"
+    const val QUICK_KEY_LAYOUT = "quick_key_layout"
+    const val PANEL_BEHAVIOR = "panel_behavior"
+    const val PANEL_CLIPBOARD = "panel_clipboard"
+    const val PANEL_EMOJI = "panel_emoji"
+    const val FEEDBACK_SOUND = "feedback_sound"
+    const val FEEDBACK_HAPTIC = "feedback_haptic"
+    const val APPEARANCE_WINDOW = "appearance_window"
+    const val APPEARANCE_BACKGROUND = "appearance_background"
+    const val APPEARANCE_KEY_SHAPE = "appearance_key_shape"
+    const val APPEARANCE_KEY_COLOR = "appearance_key_color"
+    const val APPEARANCE_KEY_DISPLAY = "appearance_key_display"
+    const val APPEARANCE_CANDIDATE = "appearance_candidate"
+    const val APPEARANCE_EXPANDED_CANDIDATE = "appearance_expanded_candidate"
+    const val APPEARANCE_POPUP = "appearance_popup"
+    const val APPEARANCE_TOOLBAR_ICON = "appearance_toolbar_icon"
+    const val APPEARANCE_BOTTOM_BAR = "appearance_bottom_bar"
+    const val APPEARANCE_LOGO_FONT = "appearance_logo_font"
+    const val SETTINGS_THEME = "settings_theme"
+    const val SETTINGS_BACKGROUND = "settings_background"
+    const val SETTINGS_BACKUP = "settings_backup"
+    const val SETTINGS_EXPERIMENTAL = "settings_experimental"
+    const val MODULE_ENABLEMENT = "module_enablement"
+    const val MODULE_ENTRY = "module_entry"
+    const val MODULE_DEBUG = "module_debug"
+
+    private fun leaf(id: String, title: String, summary: String, category: ConfigCategory) =
+        ConfigSelectionLeaf(id, title, summary, category)
+
+    val groups: List<ConfigSelectionGroup> = listOf(
+        ConfigSelectionGroup(
+            ConfigCategory.QUICK_GESTURES,
+            listOf(
+                leaf(QUICK_KEYMAP, "快捷键位图", "上滑、下滑、长按及 26/9/笔画布局键位", ConfigCategory.QUICK_GESTURES),
+                leaf(QUICK_THRESHOLDS, "手势阈值", "不同布局的触发距离与识别参数", ConfigCategory.QUICK_GESTURES),
+                leaf(QUICK_SWIPE_LABELS, "上下滑文本", "上下滑文本显示、颜色、大小与位置", ConfigCategory.QUICK_GESTURES),
+                leaf(QUICK_SWIPE_IMAGES, "上下滑图片资源", "下滑图标/图片绑定及尺寸偏移", ConfigCategory.QUICK_GESTURES),
+                leaf(QUICK_KEY_LAYOUT, "键位布局互换", "拖动互换键位位置、导入布局 JSON", ConfigCategory.QUICK_GESTURES)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.PANELS,
+            listOf(
+                leaf(PANEL_BEHAVIOR, "面板行为", "面板隐藏、自动返回与行为参数", ConfigCategory.PANELS),
+                leaf(PANEL_CLIPBOARD, "剪贴板面板", "剪贴板固定、历史与返回行为", ConfigCategory.PANELS),
+                leaf(PANEL_EMOJI, "表情面板", "表情面板返回与显示行为", ConfigCategory.PANELS)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.HAPTICS,
+            listOf(
+                leaf(FEEDBACK_SOUND, "按键音效", "按键音效开关与槽位资源", ConfigCategory.HAPTICS),
+                leaf(FEEDBACK_HAPTIC, "按键震动", "按下/抬起震动模式、时长与强度", ConfigCategory.HAPTICS)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.KEYBOARD_APPEARANCE,
+            listOf(
+                leaf(APPEARANCE_WINDOW, "窗口与边缘", "控制键盘窗口透明、模糊、背景圆角和边缘高光", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_BACKGROUND, "背景与壁纸", "按主键盘、剪贴板、表情面板设置壁纸、纯色和渐变", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_KEY_SHAPE, "键帽形状", "统一键帽圆角、不透明度，并同步文字大小与粗细", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_KEY_COLOR, "键帽色彩与边框", "按普通、功能、搜索、动作键配置填充、文本、按下反馈和边框", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_KEY_DISPLAY, "单键显示", "在真实键位图中替换文本/图标，并微调九键左侧符号栏", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_CANDIDATE, "候选栏", "配置首选词、普通候选词、拼音栏的文本、背景、圆角和间距", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_EXPANDED_CANDIDATE, "候选展开面板", "适配展开界面的根背景、拼音栏、首笔画栏和删除键", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_POPUP, "按键气泡", "按下气泡背景、文本色与不透明度", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_TOOLBAR_ICON, "工具栏图标", "调整候选工具区图标背景颜色、不透明度及浅深色复制", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_BOTTOM_BAR, "系统底栏", "MIUI/OPPO 底栏优化、图标替换与自定义资源", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_LOGO_FONT, "Logo 与字体", "切换工具栏 Logo 模式，并选择跟随系统或自定义字体", ConfigCategory.KEYBOARD_APPEARANCE)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.SETTINGS_UI,
+            listOf(
+                leaf(SETTINGS_THEME, "主题与界面引擎", "切换浅色、深色、跟随系统，以及 M3/MIUIX 渲染与动画", ConfigCategory.SETTINGS_UI),
+                leaf(SETTINGS_BACKGROUND, "设置页背景", "静态/动态背景、比例、模糊与亮度", ConfigCategory.SETTINGS_UI)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.CONFIG_DATA,
+            listOf(
+                leaf(SETTINGS_BACKUP, "配置备份", "按分类和选项卡精细导入导出，并管理 WebDAV 同步", ConfigCategory.CONFIG_DATA),
+                leaf(SETTINGS_EXPERIMENTAL, "数据工具", "剪贴板历史、Root 词库及实验性数据能力", ConfigCategory.CONFIG_DATA)
+            )
+        ),
+        ConfigSelectionGroup(
+            ConfigCategory.MODULE_BEHAVIOR,
+            listOf(
+                leaf(MODULE_ENABLEMENT, "模块启用", "模块总开关与重载状态", ConfigCategory.MODULE_BEHAVIOR),
+                leaf(MODULE_ENTRY, "入口与后台", "桌面图标、设置入口与静默后台", ConfigCategory.MODULE_BEHAVIOR),
+                leaf(MODULE_DEBUG, "调试与诊断", "调试日志、诊断开关与辅助状态", ConfigCategory.MODULE_BEHAVIOR)
+            )
+        )
+    )
+
+    val allIds: Set<String> = groups.flatMap { it.leaves }.mapTo(linkedSetOf()) { it.id }
+    val categoryIds: Set<String> = ConfigCategory.allIds
+}
+
 private fun configCategoryForKey(key: String): ConfigCategory {
     val normalized = key.lowercase(Locale.ROOT)
     return when {
         normalized.endsWith("_expression") -> ConfigCategory.KEYBOARD_APPEARANCE
+        normalized.contains("backup") || normalized.contains("export") || normalized.contains("import") ||
+            normalized.contains("webdav") || normalized.contains("clipboard_history") ||
+            normalized.contains("dictionary") || normalized.contains("root_dictionary") ||
+            normalized == KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED -> ConfigCategory.CONFIG_DATA
         normalized.startsWith("settings_") -> ConfigCategory.SETTINGS_UI
         normalized == "show_launcher_icon" || normalized == "silent_background_enabled" ||
             normalized == "debug_input" || normalized == ActionConfig.KEY_MODULE_USER_ENABLED -> ConfigCategory.MODULE_BEHAVIOR
         normalized.startsWith("haptic_") || normalized.startsWith(ActionConfig.KEY_HAPTIC_SLOT_PREFIX) -> ConfigCategory.HAPTICS
         normalized == ActionConfig.KEY_SOUND_ENABLED || normalized.startsWith(ActionConfig.KEY_SOUND_SLOT_PREFIX) -> ConfigCategory.HAPTICS
+        normalized.startsWith("key_layout_") -> ConfigCategory.QUICK_GESTURES
+        normalized.startsWith("key_display_") || normalized.startsWith("punct_offset_") -> ConfigCategory.KEYBOARD_APPEARANCE
         normalized.startsWith("key_up_") || normalized.startsWith("key_down_") ||
             normalized.startsWith("key_long_press_") || normalized.startsWith("qwerty_up_symbol_") ||
             normalized.startsWith("host_up_symbols") || normalized.startsWith("swipe_") ||
@@ -2449,6 +2643,162 @@ private fun configCategoryForKey(key: String): ConfigCategory {
         normalized.startsWith("ui_") -> ConfigCategory.KEYBOARD_APPEARANCE
         else -> ConfigCategory.MODULE_BEHAVIOR
     }
+}
+
+private fun normalizeConfigSelectionIds(selectedIds: Set<String>): Set<String> {
+    if (selectedIds.isEmpty()) return emptySet()
+    val normalized = linkedSetOf<String>()
+    selectedIds.forEach { id ->
+        when {
+            id in ConfigSelection.allIds -> normalized += id
+            id in ConfigSelection.categoryIds -> {
+                ConfigSelection.groups.firstOrNull { it.category.id == id }?.leaves
+                    ?.mapTo(normalized) { it.id }
+            }
+        }
+    }
+    return normalized
+}
+
+private fun selectedConfigCategoryIds(selectedIds: Set<String>): Set<String> {
+    val normalized = normalizeConfigSelectionIds(selectedIds)
+    return ConfigSelection.groups
+        .filter { group -> group.leaves.any { it.id in normalized } }
+        .mapTo(linkedSetOf()) { it.category.id }
+}
+
+private fun configSelectionForKey(prefsName: String, key: String): String {
+    val normalized = key.lowercase(Locale.ROOT)
+    return when {
+        normalized == ActionConfig.KEY_MODULE_USER_ENABLED -> ConfigSelection.MODULE_ENABLEMENT
+        normalized == "show_launcher_icon" || normalized == "silent_background_enabled" ||
+            normalized.contains("module_settings") || normalized.contains("modulesettings") -> ConfigSelection.MODULE_ENTRY
+        normalized == "debug_input" || normalized.startsWith("debug_") ||
+            normalized == "disable_hot_update" -> ConfigSelection.MODULE_DEBUG
+
+        normalized == "settings_page_background_path" ||
+            normalized == "settings_page_background_name" ||
+            normalized == KEY_SETTINGS_BACKGROUND_CARD_EXPANDED ||
+            normalized == KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT ||
+            normalized == KEY_SETTINGS_BACKGROUND_BRIGHTNESS ||
+            normalized == KEY_SETTINGS_BACKGROUND_SCALE_MODE -> ConfigSelection.SETTINGS_BACKGROUND
+        normalized == KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED -> ConfigSelection.SETTINGS_EXPERIMENTAL
+        normalized.contains("backup") || normalized.contains("export") || normalized.contains("import") -> ConfigSelection.SETTINGS_BACKUP
+        normalized.startsWith("settings_") -> when (normalized) {
+            KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_WINDOW
+            KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_BACKGROUND
+            KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_CANDIDATE
+            KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_EXPANDED_CANDIDATE
+            KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_POPUP
+            KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_TOOLBAR_ICON
+            KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_BOTTOM_BAR
+            KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED,
+            KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_KEY_COLOR
+            KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_KEY_DISPLAY
+            KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED -> ConfigSelection.APPEARANCE_LOGO_FONT
+            KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED -> ConfigSelection.FEEDBACK_SOUND
+            KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED -> ConfigSelection.FEEDBACK_HAPTIC
+            else -> ConfigSelection.SETTINGS_THEME
+        }
+
+        normalized == ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED ||
+            normalized.startsWith("ui_window_") || normalized.startsWith("ui_edge_") -> ConfigSelection.APPEARANCE_WINDOW
+        normalized == ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED ||
+            normalized == ActionConfig.KEY_UI_APPEARANCE_ENABLED ||
+            normalized.startsWith("background_") || normalized.contains("wallpaper") ||
+            normalized.startsWith("ui_bg_") || normalized.startsWith("ui_light_bg_") ||
+            normalized.startsWith("ui_dark_bg_") || normalized.startsWith("light_color") ||
+            normalized.startsWith("dark_color") || normalized.contains("gradient") ||
+            normalized == ActionConfig.KEY_UI_BRAND_COLOR ||
+            normalized == ActionConfig.KEY_UI_BRAND_COLOR_DIRECT ||
+            normalized == "appearance_color_theme_color" ||
+            normalized == "brand_color_direct" -> ConfigSelection.APPEARANCE_BACKGROUND
+        normalized == ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED ||
+            normalized == ActionConfig.KEY_UI_KEY_BG_ALPHA ||
+            normalized.startsWith("ui_light_key_") || normalized.startsWith("ui_dark_key_") ||
+            normalized.startsWith("ui_light_function_key_") || normalized.startsWith("ui_dark_function_key_") ||
+            normalized.startsWith("ui_light_search_key_") || normalized.startsWith("ui_dark_search_key_") ||
+            normalized.startsWith("ui_light_send_key_") || normalized.startsWith("ui_dark_send_key_") ||
+            normalized.startsWith("appearance_color_") || normalized.startsWith("key_color_") -> ConfigSelection.APPEARANCE_KEY_COLOR
+        normalized == ActionConfig.KEY_UI_KEY_CORNER_RADIUS ||
+            normalized == "corner_radius" || normalized.contains("key_corner") -> ConfigSelection.APPEARANCE_KEY_SHAPE
+        normalized == ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED ||
+            normalized.startsWith("key_display_") || normalized.startsWith("punct_offset_") -> ConfigSelection.APPEARANCE_KEY_DISPLAY
+        normalized == ActionConfig.KEY_KEY_LAYOUT_ENABLED ||
+            normalized == ActionConfig.KEY_KEY_LAYOUT_JSON ||
+            normalized.startsWith("key_layout_") -> ConfigSelection.QUICK_KEY_LAYOUT
+        normalized == ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED ||
+            normalized.startsWith("ui_candidate_") || normalized.startsWith("ui_normal_candidate_") ||
+            normalized.startsWith("candidate_") || normalized.startsWith("normal_candidate_") -> ConfigSelection.APPEARANCE_CANDIDATE
+        normalized == ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED ||
+            normalized.startsWith("ui_expanded_") || normalized.startsWith("expanded_") -> ConfigSelection.APPEARANCE_EXPANDED_CANDIDATE
+        normalized == ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED ||
+            normalized.startsWith("ui_popup_") || normalized.startsWith("popup_") -> ConfigSelection.APPEARANCE_POPUP
+        normalized == ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED ||
+            normalized.startsWith("ui_toolbar_icon_") || normalized.startsWith("toolbar_icon_") -> ConfigSelection.APPEARANCE_TOOLBAR_ICON
+        normalized == ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED ||
+            normalized.startsWith("miui_bottom_") || normalized.startsWith("oppo_bottom_") ||
+            normalized.startsWith("bottom_bar_") -> ConfigSelection.APPEARANCE_BOTTOM_BAR
+        normalized == ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED ||
+            normalized.startsWith("ui_logo_") || normalized.startsWith("ui_force_p_logo") ||
+            normalized.startsWith("ui_custom_logo_") || normalized.startsWith("custom_logo_") ||
+            normalized.startsWith("logo_") || normalized.startsWith("ui_system_font") ||
+            normalized.startsWith("ui_custom_font_") || normalized.startsWith("custom_font_") ||
+            normalized.startsWith("system_font") -> ConfigSelection.APPEARANCE_LOGO_FONT
+
+        normalized == ActionConfig.KEY_SOUND_ENABLED || normalized.startsWith(ActionConfig.KEY_SOUND_SLOT_PREFIX) -> ConfigSelection.FEEDBACK_SOUND
+        normalized.startsWith("haptic_") || normalized.startsWith(ActionConfig.KEY_HAPTIC_SLOT_PREFIX) -> ConfigSelection.FEEDBACK_HAPTIC
+
+        normalized == ActionConfig.KEY_UI_PANEL_HIDE_ENABLED || normalized.startsWith("ui_panel_") ||
+            normalized.startsWith("panel_") -> ConfigSelection.PANEL_BEHAVIOR
+        normalized.startsWith("ui_clipboard_") || normalized.startsWith("clipboard_") -> ConfigSelection.PANEL_CLIPBOARD
+        normalized.startsWith("ui_emoji_") || normalized.startsWith("emoji_") -> ConfigSelection.PANEL_EMOJI
+
+        normalized.startsWith("swipe_image_") -> ConfigSelection.QUICK_SWIPE_IMAGES
+        normalized.startsWith("swipe_label_") || normalized.startsWith("up_swipe_label_") ||
+            normalized.startsWith("down_swipe_label_") || normalized.startsWith("key_up_label_") ||
+            normalized.startsWith("key_down_label_") -> ConfigSelection.QUICK_SWIPE_LABELS
+        normalized.startsWith("swipe_threshold") -> ConfigSelection.QUICK_THRESHOLDS
+        normalized.startsWith("key_up_") || normalized.startsWith("key_down_") ||
+            normalized.startsWith("key_long_press_") || normalized.startsWith("qwerty_up_symbol_") ||
+            normalized.startsWith("host_up_symbols") || Regex("^s[0-9]+_key_").containsMatchIn(normalized) ->
+            ConfigSelection.QUICK_KEYMAP
+
+        normalized.endsWith("_expression") -> ConfigSelection.APPEARANCE_KEY_COLOR
+        normalized.contains("color") -> ConfigSelection.APPEARANCE_KEY_COLOR
+        normalized.startsWith("ui_") -> ConfigSelection.APPEARANCE_BACKGROUND
+        prefsName == ActionConfig.PERSONALIZATION_PREFS_NAME -> ConfigSelection.SETTINGS_THEME
+        else -> when (configCategoryForKey(key)) {
+            ConfigCategory.QUICK_GESTURES -> ConfigSelection.QUICK_KEYMAP
+            ConfigCategory.PANELS -> ConfigSelection.PANEL_BEHAVIOR
+            ConfigCategory.HAPTICS -> ConfigSelection.FEEDBACK_HAPTIC
+            ConfigCategory.KEYBOARD_APPEARANCE -> ConfigSelection.APPEARANCE_KEY_COLOR
+            ConfigCategory.SETTINGS_UI -> ConfigSelection.SETTINGS_THEME
+            ConfigCategory.CONFIG_DATA -> ConfigSelection.SETTINGS_BACKUP
+            ConfigCategory.MODULE_BEHAVIOR -> ConfigSelection.MODULE_ENTRY
+        }
+    }
+}
+
+private fun shouldIncludeConfigKey(prefsName: String, key: String, selectedIds: Set<String>): Boolean {
+    if (!shouldShareConfigKey(prefsName, key)) return false
+    val normalizedSelected = normalizeConfigSelectionIds(selectedIds)
+    if (normalizedSelected.isEmpty()) return false
+    return configSelectionForKey(prefsName, key) in normalizedSelected
+}
+
+private fun shouldIncludeResourceBundleItem(id: String, selectedIds: Set<String>): Boolean {
+    val normalizedSelected = normalizeConfigSelectionIds(selectedIds)
+    if (normalizedSelected.isEmpty()) return false
+    val selection = when {
+        id == "custom_logo" -> ConfigSelection.APPEARANCE_LOGO_FONT
+        id.startsWith("wallpaper_") -> ConfigSelection.APPEARANCE_BACKGROUND
+        id == "settings_background" -> ConfigSelection.SETTINGS_BACKGROUND
+        id.startsWith("key_display_") -> ConfigSelection.APPEARANCE_KEY_DISPLAY
+        id.startsWith("bottom_bar_") -> ConfigSelection.APPEARANCE_BOTTOM_BAR
+        else -> return false
+    }
+    return selection in normalizedSelected
 }
 
 private enum class WallpaperTarget(
@@ -2502,17 +2852,25 @@ private enum class WallpaperTarget(
 }
 
 @Composable
-private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
+private fun WeTyperSettingsScreen(
+    prefs: SharedPreferences,
+    colors: M3Palette
+) {
     val interfaceEffectSetter = LocalSettingsInterfaceEffectSetter.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var feedback by remember { mutableStateOf("等待操作") }
+    var showFirstInstallGuide by remember {
+        mutableStateOf(!readOnboardingCompleted(prefs))
+    }
+    var onboardingAutoActivationRequested by rememberSaveable { mutableStateOf(false) }
     var actionResetToken by remember { mutableIntStateOf(0) }
     var actionKeyboardTab by remember { mutableIntStateOf(0) }
     var qwertyPreviewEnglish by remember { mutableStateOf(false) }
     var globalThemeTab by remember { mutableIntStateOf(0) }
     // Keep the selected page across Logo picker/settings subpages instead of rebuilding page 0.
     var settingsPage by rememberSaveable { mutableIntStateOf(0) }
+    var bottomBarTargetPage by rememberSaveable { mutableIntStateOf(0) }
     var settingsSearchQuery by remember { mutableStateOf("") }
     val settingsSearchResults = remember(settingsSearchQuery) {
         SettingsSearchIndexPolicy.search(settingsSearchQuery)
@@ -2604,6 +2962,112 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var publishedSwipeThresholdT9 by remember { mutableIntStateOf(swipeThresholdT9) }
     var publishedSwipeThresholdStroke by remember { mutableIntStateOf(swipeThresholdStroke) }
     var swipeThresholdAutosaveRevision by remember { mutableIntStateOf(0) }
+    var keyDisplayEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(
+                ActionConfig.KEY_KEY_DISPLAY_ENABLED,
+                ActionConfig.DEFAULT_KEY_DISPLAY_ENABLED
+            )
+        )
+    }
+    var keyDisplayColorEnabled by remember {
+        mutableStateOf(prefs.getBoolean(
+            ActionConfig.KEY_KEY_DISPLAY_COLOR_ENABLED,
+            ActionConfig.DEFAULT_KEY_DISPLAY_COLOR_ENABLED
+        ))
+    }
+    var keyDisplaySelectedKeyId by rememberSaveable { mutableStateOf("S2_key_a") }
+    var keyDisplayColorSelectedKeyId by rememberSaveable { mutableStateOf("S2_key_a") }
+    var keyLayoutSelectedKeyId by rememberSaveable { mutableStateOf("S2_key_a") }
+    var keyDisplayMode by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(
+            prefs.getString(
+                ActionConfig.keyDisplayModeKey(keyDisplaySelectedKeyId),
+                ActionConfig.DEFAULT_KEY_DISPLAY_MODE
+            ) ?: ActionConfig.DEFAULT_KEY_DISPLAY_MODE
+        )
+    }
+    var keyDisplayText by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.keyDisplayTextKey(keyDisplaySelectedKeyId), "") ?: "")
+    }
+    var keyDisplayIcon by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(
+            prefs.getString(
+                ActionConfig.keyDisplayIconKey(keyDisplaySelectedKeyId),
+                ActionConfig.DEFAULT_KEY_DISPLAY_ICON
+            ) ?: ActionConfig.DEFAULT_KEY_DISPLAY_ICON
+        )
+    }
+    var keyDisplayCustomIconPath by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.keyDisplayCustomIconKey(keyDisplaySelectedKeyId), "") ?: "")
+    }
+    var keyDisplayCustomIconData by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.keyDisplayCustomIconDataKey(keyDisplaySelectedKeyId), "") ?: "")
+    }
+    var keyDisplayCustomIconExt by remember(keyDisplaySelectedKeyId, actionResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.keyDisplayCustomIconExtKey(keyDisplaySelectedKeyId), "") ?: "")
+    }
+    var keyDisplayBgColorLight by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayBgColorKey(keyDisplayColorSelectedKeyId, false),
+            ActionConfig.defaultKeyDisplayBgColor(keyDisplayColorSelectedKeyId, false)
+        ))
+    }
+    var keyDisplayBgColorDark by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayBgColorKey(keyDisplayColorSelectedKeyId, true),
+            ActionConfig.defaultKeyDisplayBgColor(keyDisplayColorSelectedKeyId, true)
+        ))
+    }
+    var keyDisplayPressedColorLight by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayPressedColorKey(keyDisplayColorSelectedKeyId, false),
+            ActionConfig.defaultKeyDisplayPressedColor(keyDisplayColorSelectedKeyId, false)
+        ))
+    }
+    var keyDisplayPressedColorDark by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayPressedColorKey(keyDisplayColorSelectedKeyId, true),
+            ActionConfig.defaultKeyDisplayPressedColor(keyDisplayColorSelectedKeyId, true)
+        ))
+    }
+    var keyDisplayTextColorLight by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayTextColorKey(keyDisplayColorSelectedKeyId, false),
+            ActionConfig.defaultKeyDisplayTextColor(keyDisplayColorSelectedKeyId, false)
+        ))
+    }
+    var keyDisplayTextColorDark by remember(keyDisplayColorSelectedKeyId, actionResetToken) {
+        mutableIntStateOf(prefs.getInt(
+            ActionConfig.keyDisplayTextColorKey(keyDisplayColorSelectedKeyId, true),
+            ActionConfig.defaultKeyDisplayTextColor(keyDisplayColorSelectedKeyId, true)
+        ))
+    }
+    var keyLayoutEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(
+                ActionConfig.KEY_KEY_LAYOUT_ENABLED,
+                ActionConfig.DEFAULT_KEY_LAYOUT_ENABLED
+            )
+        )
+    }
+    var keyLayoutJson by remember {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_KEY_LAYOUT_JSON, ActionConfig.DEFAULT_KEY_LAYOUT_JSON) ?: ActionConfig.DEFAULT_KEY_LAYOUT_JSON)
+    }
+    var punctOffsetEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(
+                ActionConfig.KEY_PUNCT_OFFSET_ENABLED,
+                ActionConfig.DEFAULT_PUNCT_OFFSET_ENABLED
+            )
+        )
+    }
+    var punctOffsetX by remember {
+        mutableIntStateOf(PunctuationOffsetPolicy.clampDp(prefs.getInt(ActionConfig.KEY_PUNCT_OFFSET_X, ActionConfig.DEFAULT_PUNCT_OFFSET_X)))
+    }
+    var punctOffsetY by remember {
+        mutableIntStateOf(PunctuationOffsetPolicy.clampDp(prefs.getInt(ActionConfig.KEY_PUNCT_OFFSET_Y, ActionConfig.DEFAULT_PUNCT_OFFSET_Y)))
+    }
     var labelColorLight by remember {
         mutableStateOf(prefs.getString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
             ?: ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
@@ -2658,6 +3122,42 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     }
     var oppoBottomEnabled by remember(appearanceResetToken) {
         mutableStateOf(prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED))
+    }
+    var systemBottomColorEnabled by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED))
+    }
+    var systemBottomAutoColor by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR))
+    }
+    var systemBottomCustomColor by remember(appearanceResetToken) {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR))
+    }
+    var systemBottomSampleBlur by remember(appearanceResetToken) {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR).coerceIn(0, 100))
+    }
+    var systemBottomColorBlend by remember(appearanceResetToken) {
+        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND).coerceIn(0, 100))
+    }
+    var bottomBarIconPreset by remember(appearanceResetToken) {
+        mutableIntStateOf(SystemBottomBarIconPolicy.sanitizePreset(
+            prefs.getInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
+        ))
+    }
+    var bottomBarCustomBackIconPath by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+            ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+    }
+    var bottomBarCustomBackIconName by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+            ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+    }
+    var bottomBarCustomRecentIconPath by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+            ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+    }
+    var bottomBarCustomRecentIconName by remember(appearanceResetToken) {
+        mutableStateOf(prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+            ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
     }
     var backgroundColorCount by remember(appearanceResetToken) {
         mutableIntStateOf(prefs.getInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, ActionConfig.DEFAULT_UI_BG_COLOR_COUNT).coerceIn(1, 3))
@@ -2746,7 +3246,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(silentBackgroundListener) }
     }
     var settingsColorSpec by remember {
-        mutableIntStateOf(prefs.getInt("settings_color_spec", 1).coerceIn(0, 1))
+        mutableIntStateOf(prefs.getInt("settings_color_spec", 0).coerceIn(0, 1))
     }
     var settingsPaletteStyle by remember {
         mutableIntStateOf(prefs.getInt("settings_palette_style", 0).coerceIn(0, 8))
@@ -2767,7 +3267,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         mutableIntStateOf(prefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2))
     }
     var settingsBottomBarEffect by remember {
-        mutableIntStateOf(migrateAndPersistSettingsMaterialSettings(prefs))
+        mutableIntStateOf(applyAndPersistSettingsMaterialStartupPolicy(prefs))
     }
     var settingsBackgroundPath by remember {
         mutableStateOf(prefs.getString("settings_page_background_path", "").orEmpty())
@@ -2783,7 +3283,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         )
     }
     var settingsCardBlurPercent by remember {
-        mutableIntStateOf(readAndMigrateSettingsCardBlurPercent(prefs))
+        mutableIntStateOf(readSettingsCardBlurPercent(prefs))
     }
     var settingsCardSolidOpacity by remember {
         mutableIntStateOf(prefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(0, 255))
@@ -2844,6 +3344,27 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         publishTopbarPublication(message)
     }
 
+    fun confirmFirstInstallGuide() {
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putBoolean(KEY_FIRST_INSTALL_GUIDE_ACCEPTED, true)
+            .putBoolean(KEY_ONBOARDING_COMPLETED, true)
+            .putBoolean(KEY_ONBOARDING_TERMS_ACCEPTED, true)
+            .putBoolean(KEY_ONBOARDING_PRIVACY_ACCEPTED, true)
+            .putBoolean(KEY_ONBOARDING_DISCLAIMER_ACCEPTED, true)
+            .putString(KEY_ONBOARDING_TERMS_VERSION, ONBOARDING_TERMS_VERSION)
+            .putString(KEY_ONBOARDING_PRIVACY_VERSION, ONBOARDING_PRIVACY_VERSION)
+            .putString(KEY_ONBOARDING_DISCLAIMER_VERSION, ONBOARDING_DISCLAIMER_VERSION)
+            .putLong(KEY_ONBOARDING_TERMS_ACCEPTED_AT, now)
+            .putLong(KEY_ONBOARDING_PRIVACY_ACCEPTED_AT, now)
+            .putLong(KEY_ONBOARDING_DISCLAIMER_ACCEPTED_AT, now)
+            .putLong(KEY_ONBOARDING_COMPLETED_AT, now)
+            .putString(KEY_ONBOARDING_COMPLETED_APP_VERSION, context.moduleVersionLabel())
+            .apply()
+        showFirstInstallGuide = false
+        publishTopbarStatus("首次使用向导已完成")
+    }
+
     val controllerContext = context.applicationContext
     val imeRestartController = remember(controllerContext) {
         ShizukuImeRestartController(controllerContext) { publication ->
@@ -2890,14 +3411,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             }
         }
         val filter = IntentFilter(ActionConfig.ACTION_RELOAD_RESULT)
-        if (Build.VERSION.SDK_INT >= 33) {
-            // Result originates in the separately-UIDed injected WeType process. The unguessable
-            // per-operation request id is still required before the state machine accepts it.
-            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
-        }
+        // Result originates in the separately-UIDed injected WeType process. The unguessable
+        // per-operation request id is still required before the state machine accepts it.
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     var settingsReadOnly by remember {
@@ -2925,9 +3441,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var dictionaryBusy by remember { mutableStateOf(false) }
     var pendingDictionaryRestore by remember { mutableStateOf<Uri?>(null) }
     var showDictionaryRestoreConfirm by remember { mutableStateOf(false) }
-    var exportCategories by remember { mutableStateOf(ConfigCategory.allIds) }
-    var importCategories by remember { mutableStateOf(ConfigCategory.allIds) }
+    var exportCategories by remember { mutableStateOf(ConfigSelection.allIds) }
+    var importCategories by remember { mutableStateOf(ConfigSelection.allIds) }
     var pendingWallpaperTarget by remember { mutableStateOf(WallpaperTarget.MAIN) }
+    var wallpaperEditorTarget by remember { mutableStateOf(WallpaperTarget.MAIN) }
+    var pendingBottomBarIconTarget by remember { mutableStateOf(BottomBarIconTarget.BACK) }
     var showLogoUrlDialog by remember { mutableStateOf(false) }
     var logoUrlInput by remember { mutableStateOf("") }
     var showWallpaperUrlDialog by remember { mutableStateOf(false) }
@@ -2944,6 +3462,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
     var keyToolbarAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED)) }
     var logoFontAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED)) }
     var colorAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED)) }
+    var keyDisplayAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED)) }
     var soundFeedbackExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED)) }
     var hapticFeedbackExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED)) }
 
@@ -2969,6 +3488,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             .putBoolean(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED, bottomBarAppearanceExpanded)
             .putBoolean(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, keyToolbarAppearanceExpanded)
             .putBoolean(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED, colorAppearanceExpanded)
+            .putBoolean(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED, keyDisplayAppearanceExpanded)
             .putBoolean(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED, logoFontAppearanceExpanded)
             .apply()
     }
@@ -2993,6 +3513,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 bottomBarAppearanceExpanded = false
                 keyToolbarAppearanceExpanded = false
                 colorAppearanceExpanded = false
+                keyDisplayAppearanceExpanded = false
                 logoFontAppearanceExpanded = false
                 persistAppearanceExpandedStates()
             }
@@ -3073,6 +3594,137 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         return requestId
     }
 
+    fun refreshActivationRuntimeState(
+        activated: Boolean,
+        successMessage: String? = null,
+        publishSuccess: Boolean = false,
+        reload: Boolean = true
+    ) {
+        isActivated = activated
+        settingsReadOnly = activated &&
+            !NetworkAccessGuard.isAppNetworkBlocked(context) &&
+            !ActivationService.hasValidatedNetwork(context)
+        if (activated) {
+            runCatching { ModuleActivationTracker.syncActivationFromUiContext(context) }
+        }
+        ActivationService.makePrefsReadable(context)
+        ActivationService.syncActivationToHookConfig(context, activated)
+        ActionConfig.makePrefsReadable(context)
+        if (reload) {
+            broadcast(ActionConfig.ACTION_RELOAD)
+        }
+        if (publishSuccess && activated) {
+            publishActivationSuccessIfTransitioned(successMessage.orEmpty(), true)
+        } else if (!activated) {
+            ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, false)
+        }
+    }
+
+    suspend fun refreshActivationFromStoredOrDevice(
+        autoActivateMissing: Boolean = true,
+        publishFailures: Boolean = false,
+        afterActivated: (() -> Unit)? = null
+    ) {
+        if (activationLoading) return
+        val wasActivated = ActivationManager.isActivated(context)
+        ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, wasActivated)
+        activationLoading = true
+        val result = try {
+            if (wasActivated) {
+                ActivationManager.verifyStoredActivation(context, force = publishFailures)
+            } else if (autoActivateMissing) {
+                withTimeoutOrNull(AUTO_ACTIVATION_REFRESH_TIMEOUT_MS) {
+                    ActivationManager.autoActivateByDeviceId(context)
+                } ?: ActivationManager.ActivationResult.Error("自动激活响应超时，可稍后重试或手动输入激活码")
+            } else {
+                ActivationManager.ActivationResult.Invalid("未激活")
+            }
+        } catch (e: Exception) {
+            ActivationManager.ActivationResult.Error("激活状态刷新失败，请稍后重试")
+        } finally {
+            activationLoading = false
+        }
+        val nowActivated = ActivationManager.isActivated(context)
+        settingsReadOnly = nowActivated &&
+            !NetworkAccessGuard.isAppNetworkBlocked(context) &&
+            !ActivationService.hasValidatedNetwork(context)
+        when (result) {
+            is ActivationManager.ActivationResult.Success -> {
+                refreshActivationRuntimeState(
+                    activated = nowActivated,
+                    successMessage = result.message,
+                    publishSuccess = true
+                )
+                activationMessage = if (nowActivated) null else "❌ 激活状态未同步，请重试"
+                if (nowActivated) {
+                    afterActivated?.invoke()
+                }
+            }
+            is ActivationManager.ActivationResult.Invalid -> {
+                refreshActivationRuntimeState(false)
+                if (publishFailures || wasActivated) {
+                    activationMessage = "❌ ${result.message}"
+                    publishTopbarStatus(result.message)
+                }
+            }
+            is ActivationManager.ActivationResult.InvalidFormat -> {
+                refreshActivationRuntimeState(false)
+                if (publishFailures) {
+                    activationMessage = "❌ ${result.message}"
+                    publishTopbarStatus(result.message)
+                }
+            }
+            is ActivationManager.ActivationResult.Error -> {
+                refreshActivationRuntimeState(wasActivated)
+                if (publishFailures || wasActivated) {
+                    activationMessage = "❌ ${result.message}"
+                    publishTopbarStatus(result.message)
+                }
+            }
+        }
+    }
+
+    fun requestActivationRefresh(
+        autoActivateMissing: Boolean = true,
+        publishFailures: Boolean = false,
+        afterActivated: (() -> Unit)? = null
+    ) {
+        scope.launch {
+            refreshActivationFromStoredOrDevice(
+                autoActivateMissing = autoActivateMissing,
+                publishFailures = publishFailures,
+                afterActivated = afterActivated
+            )
+        }
+    }
+
+    fun submitActivationCode(afterSuccess: (() -> Unit)? = null) {
+        if (activationInput.isBlank() || activationLoading) return
+        activationLoading = true
+        activationMessage = null
+        val code = activationInput.trim()
+        scope.launch {
+            val result = ActivationManager.activate(context, code)
+            activationLoading = false
+            activationMessage = when (result) {
+                is ActivationManager.ActivationResult.Success -> {
+                    refreshActivationRuntimeState(
+                        activated = true,
+                        successMessage = result.message,
+                        publishSuccess = true
+                    )
+                    activationInput = ""
+                    showActivationDialog = false
+                    afterSuccess?.invoke()
+                    null
+                }
+                is ActivationManager.ActivationResult.Invalid -> "❌ " + result.message
+                is ActivationManager.ActivationResult.InvalidFormat -> "❌ " + result.message
+                is ActivationManager.ActivationResult.Error -> "❌ " + result.message
+            }
+        }
+    }
+
     fun setWallpaperLocalState(target: WallpaperTarget, enabled: Boolean, name: String) {
         when (target) {
             WallpaperTarget.MAIN -> {
@@ -3104,18 +3756,178 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             WallpaperTarget.EMOJI -> emojiWallpaperName
         }
 
+    fun keyDisplayPreferenceKeyIds(keyId: String): List<String> {
+        val normalized = ActionConfig.normalizeKeyIdForKeyDisplay(keyId) ?: return emptyList()
+        return listOf(keyId, normalized)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
+
+    fun SharedPreferences.Editor.putIntOrRemoveDefault(key: String, value: Int, defaultValue: Int): SharedPreferences.Editor = apply {
+        if (value == defaultValue) remove(key) else putInt(key, value)
+    }
+
+    fun SharedPreferences.Editor.putStringOrRemoveBlank(key: String, value: String?): SharedPreferences.Editor = apply {
+        val clean = value.orEmpty().trim()
+        if (clean.isBlank()) remove(key) else putString(key, clean)
+    }
+
+    fun SharedPreferences.Editor.putStringOrRemoveDefault(
+        key: String,
+        value: String?,
+        defaultValue: String
+    ): SharedPreferences.Editor = apply {
+        val clean = value.orEmpty().trim()
+        if (clean.isBlank() || clean == defaultValue) remove(key) else putString(key, clean)
+    }
+
+    fun SharedPreferences.Editor.putBooleanOrRemoveDefault(
+        key: String,
+        value: Boolean,
+        defaultValue: Boolean
+    ): SharedPreferences.Editor = apply {
+        if (value == defaultValue) remove(key) else putBoolean(key, value)
+    }
+
+    fun SharedPreferences.Editor.putFeatureGateForDiff(
+        key: String,
+        enabled: Boolean,
+        hasCurrentDiff: Boolean,
+        hasOtherDiff: Boolean
+    ): SharedPreferences.Editor = apply {
+        when {
+            !hasCurrentDiff && !hasOtherDiff -> remove(key)
+            enabled -> putBoolean(key, true)
+            else -> putBoolean(key, false)
+        }
+    }
+
+    fun currentKeyDisplayReplacementChanged(): Boolean =
+        keyDisplayPreferenceKeyIds(keyDisplaySelectedKeyId).isNotEmpty() &&
+            when (KeyDisplayCustomizationPolicy.Mode.from(keyDisplayMode)) {
+            KeyDisplayCustomizationPolicy.Mode.Text ->
+                KeyDisplayCustomizationPolicy.sanitizeText(keyDisplayText).isNotBlank()
+            KeyDisplayCustomizationPolicy.Mode.Icon -> {
+                val icon = keyDisplayIcon.trim().lowercase(Locale.ROOT)
+                if (icon == "custom") {
+                    keyDisplayCustomIconPath.isNotBlank() || keyDisplayCustomIconData.isNotBlank()
+                } else {
+                    icon.isNotBlank() && icon != ActionConfig.DEFAULT_KEY_DISPLAY_ICON
+                }
+            }
+        }
+
+    fun currentKeyDisplayColorChanged(): Boolean =
+        keyDisplayPreferenceKeyIds(keyDisplayColorSelectedKeyId).any { alias ->
+            keyDisplayBgColorLight != ActionConfig.defaultKeyDisplayBgColor(alias, false) ||
+                keyDisplayBgColorDark != ActionConfig.defaultKeyDisplayBgColor(alias, true) ||
+                keyDisplayPressedColorLight != ActionConfig.defaultKeyDisplayPressedColor(alias, false) ||
+                keyDisplayPressedColorDark != ActionConfig.defaultKeyDisplayPressedColor(alias, true) ||
+                keyDisplayTextColorLight != ActionConfig.defaultKeyDisplayTextColor(alias, false) ||
+                keyDisplayTextColorDark != ActionConfig.defaultKeyDisplayTextColor(alias, true)
+        }
+
+    fun SharedPreferences.Editor.putKeyDisplayColorForAllAliases(keyId: String): SharedPreferences.Editor = apply {
+        keyDisplayPreferenceKeyIds(keyId).forEach { alias ->
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayBgColorKey(alias, false),
+                keyDisplayBgColorLight,
+                ActionConfig.defaultKeyDisplayBgColor(alias, false)
+            )
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayBgColorKey(alias, true),
+                keyDisplayBgColorDark,
+                ActionConfig.defaultKeyDisplayBgColor(alias, true)
+            )
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayPressedColorKey(alias, false),
+                keyDisplayPressedColorLight,
+                ActionConfig.defaultKeyDisplayPressedColor(alias, false)
+            )
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayPressedColorKey(alias, true),
+                keyDisplayPressedColorDark,
+                ActionConfig.defaultKeyDisplayPressedColor(alias, true)
+            )
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayTextColorKey(alias, false),
+                keyDisplayTextColorLight,
+                ActionConfig.defaultKeyDisplayTextColor(alias, false)
+            )
+            putIntOrRemoveDefault(
+                ActionConfig.keyDisplayTextColorKey(alias, true),
+                keyDisplayTextColorDark,
+                ActionConfig.defaultKeyDisplayTextColor(alias, true)
+            )
+        }
+    }
+
+    fun SharedPreferences.Editor.putKeyDisplayReplacementForAllAliases(keyId: String): SharedPreferences.Editor = apply {
+        keyDisplayPreferenceKeyIds(keyId).forEach { alias ->
+            remove(ActionConfig.keyDisplayModeKey(alias))
+                .remove(ActionConfig.keyDisplayTextKey(alias))
+                .remove(ActionConfig.keyDisplayIconKey(alias))
+                .remove(ActionConfig.keyDisplayCustomIconKey(alias))
+                .remove(ActionConfig.keyDisplayCustomIconDataKey(alias))
+                .remove(ActionConfig.keyDisplayCustomIconExtKey(alias))
+
+            when (KeyDisplayCustomizationPolicy.Mode.from(keyDisplayMode)) {
+                KeyDisplayCustomizationPolicy.Mode.Text -> {
+                    val cleanText = KeyDisplayCustomizationPolicy.sanitizeText(keyDisplayText)
+                    if (cleanText.isNotBlank()) {
+                        putString(ActionConfig.keyDisplayModeKey(alias), KeyDisplayCustomizationPolicy.Mode.Text.id)
+                        putString(ActionConfig.keyDisplayTextKey(alias), cleanText)
+                    }
+                }
+                KeyDisplayCustomizationPolicy.Mode.Icon -> {
+                    val icon = keyDisplayIcon.trim().lowercase(Locale.ROOT)
+                    val hasCustomIcon = icon == "custom" &&
+                        (keyDisplayCustomIconPath.isNotBlank() || keyDisplayCustomIconData.isNotBlank())
+                    if (hasCustomIcon) {
+                        putString(ActionConfig.keyDisplayModeKey(alias), KeyDisplayCustomizationPolicy.Mode.Icon.id)
+                        putString(ActionConfig.keyDisplayIconKey(alias), "custom")
+                        putStringOrRemoveBlank(ActionConfig.keyDisplayCustomIconKey(alias), keyDisplayCustomIconPath)
+                        putStringOrRemoveBlank(ActionConfig.keyDisplayCustomIconDataKey(alias), keyDisplayCustomIconData)
+                        putStringOrRemoveBlank(ActionConfig.keyDisplayCustomIconExtKey(alias), keyDisplayCustomIconExt)
+                    } else if (icon.isNotBlank() && icon != ActionConfig.DEFAULT_KEY_DISPLAY_ICON) {
+                        putString(ActionConfig.keyDisplayModeKey(alias), KeyDisplayCustomizationPolicy.Mode.Icon.id)
+                        putString(ActionConfig.keyDisplayIconKey(alias), icon)
+                    }
+                }
+            }
+        }
+    }
+
     fun performSettingsSave(restartIme: Boolean = false) {
         if (!requireActivated()) return
         val saved = bump(
             prefs.edit()
                 .putString("debug_input", debugText)
-                .putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, swipeLabelEnabled)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, swipeTextSize)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, swipeTextSizeQwerty)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, swipeTextSizeT9)
-                .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, swipeTextSizeStroke)
-                .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)
-                .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)
+                .putBooleanOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_ENABLED,
+                    swipeLabelEnabled,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
+                    swipeTextSize,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY,
+                    swipeTextSizeQwerty,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9,
+                    swipeTextSizeT9,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE,
+                    swipeTextSizeStroke,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                )
                 .let { editor ->
                     ActionConfig.setSwipeLabelOffset(editor, true, true, ActionConfig.LABEL_LAYOUT_QWERTY, swipeOffsetQwertyUpX)
                     ActionConfig.setSwipeLabelOffset(editor, true, false, ActionConfig.LABEL_LAYOUT_QWERTY, swipeOffsetQwertyUpY)
@@ -3131,16 +3943,98 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     ActionConfig.setSwipeLabelOffset(editor, false, false, ActionConfig.LABEL_LAYOUT_STROKE, swipeOffsetStrokeDownY)
                     editor
                 }
-                .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, swipeThresholdQwerty)
-                .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY, swipeThresholdQwerty)
-                .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9, swipeThresholdT9)
-                .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE, swipeThresholdStroke)
-                .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, labelColorLight)
-                .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, labelColorDark)
-                .putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, upLabelColorLight)
-                .putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, upLabelColorDark)
-                .putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, downLabelColorLight)
-                .putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK, downLabelColorDark)
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                    swipeThresholdQwerty,
+                    ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY,
+                    swipeThresholdQwerty,
+                    ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9,
+                    swipeThresholdT9,
+                    ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                )
+                .putIntOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE,
+                    swipeThresholdStroke,
+                    ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                )
+                .putKeyDisplayColorForAllAliases(keyDisplayColorSelectedKeyId)
+                .putKeyDisplayReplacementForAllAliases(keyDisplaySelectedKeyId)
+                .let { editor ->
+                    val displaySelectedAliases = keyDisplayPreferenceKeyIds(keyDisplaySelectedKeyId).toSet()
+                    val colorSelectedAliases = keyDisplayPreferenceKeyIds(keyDisplayColorSelectedKeyId).toSet()
+                    editor
+                        .putFeatureGateForDiff(
+                            ActionConfig.KEY_KEY_DISPLAY_ENABLED,
+                            keyDisplayEnabled,
+                            currentKeyDisplayReplacementChanged(),
+                            hasAnyKeyDisplayReplacementPref(prefs, displaySelectedAliases)
+                        )
+                        .putFeatureGateForDiff(
+                            ActionConfig.KEY_KEY_DISPLAY_COLOR_ENABLED,
+                            keyDisplayColorEnabled,
+                            currentKeyDisplayColorChanged(),
+                            hasAnyKeyDisplayColorPref(prefs, colorSelectedAliases)
+                        )
+                }
+                .let { editor ->
+                    val cleanLayoutJson = sanitizeKeyLayoutJsonForPrefs(keyLayoutJson)
+                    if (cleanLayoutJson.isNotBlank()) {
+                        editor.putString(ActionConfig.KEY_KEY_LAYOUT_JSON, cleanLayoutJson)
+                        editor.putBoolean(ActionConfig.KEY_KEY_LAYOUT_ENABLED, keyLayoutEnabled)
+                    } else {
+                        editor.remove(ActionConfig.KEY_KEY_LAYOUT_JSON)
+                            .remove(ActionConfig.KEY_KEY_LAYOUT_ENABLED)
+                    }
+                }
+                .let { editor ->
+                    val offsetX = PunctuationOffsetPolicy.clampDp(punctOffsetX)
+                    val offsetY = PunctuationOffsetPolicy.clampDp(punctOffsetY)
+                    if (offsetX != 0 || offsetY != 0) {
+                        editor.putInt(ActionConfig.KEY_PUNCT_OFFSET_X, offsetX)
+                            .putInt(ActionConfig.KEY_PUNCT_OFFSET_Y, offsetY)
+                            .putBoolean(ActionConfig.KEY_PUNCT_OFFSET_ENABLED, punctOffsetEnabled)
+                    } else {
+                        editor.remove(ActionConfig.KEY_PUNCT_OFFSET_X)
+                            .remove(ActionConfig.KEY_PUNCT_OFFSET_Y)
+                            .remove(ActionConfig.KEY_PUNCT_OFFSET_ENABLED)
+                    }
+                }
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
+                    labelColorLight,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT
+                )
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK,
+                    labelColorDark,
+                    ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK
+                )
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT,
+                    upLabelColorLight,
+                    ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT
+                )
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK,
+                    upLabelColorDark,
+                    ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_DARK
+                )
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT,
+                    downLabelColorLight,
+                    ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT
+                )
+                .putStringOrRemoveDefault(
+                    ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK,
+                    downLabelColorDark,
+                    ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_DARK
+                )
                 .putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, hapticEnabled)
                 .putInt(ActionConfig.KEY_HAPTIC_DOWN_MODE, hapticDownMode)
                 .putInt(ActionConfig.KEY_HAPTIC_UP_MODE, hapticUpMode)
@@ -3167,6 +4061,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, emojiWallpaperName)
                 .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)
                 .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)
+                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, systemBottomColorEnabled)
+                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, systemBottomAutoColor)
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, systemBottomCustomColor)
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, systemBottomSampleBlur.coerceIn(0, 100))
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, systemBottomColorBlend.coerceIn(0, 100))
+                .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset))
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, bottomBarCustomBackIconPath)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, bottomBarCustomBackIconName)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, bottomBarCustomRecentIconPath)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, bottomBarCustomRecentIconName)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)
                 .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)
@@ -3229,6 +4133,16 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 .putString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, emojiWallpaperName)
                 .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)
                 .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)
+                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, systemBottomColorEnabled)
+                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, systemBottomAutoColor)
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, systemBottomCustomColor)
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, systemBottomSampleBlur.coerceIn(0, 100))
+                .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, systemBottomColorBlend.coerceIn(0, 100))
+                .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset))
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, bottomBarCustomBackIconPath)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, bottomBarCustomBackIconName)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, bottomBarCustomRecentIconPath)
+                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, bottomBarCustomRecentIconName)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)
                 .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)
                 .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)
@@ -3643,12 +4557,36 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         emojiWallpaperName = prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME
         miuiBottomEnabled = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED)
         oppoBottomEnabled = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED) && !miuiBottomEnabled
+        systemBottomColorEnabled = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED)
+        systemBottomAutoColor = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR)
+        systemBottomCustomColor = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR)
+        systemBottomSampleBlur = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR).coerceIn(0, 100)
+        systemBottomColorBlend = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND).coerceIn(0, 100)
+        bottomBarIconPreset = SystemBottomBarIconPolicy.sanitizePreset(
+            prefs.getInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
+        )
+        bottomBarCustomBackIconPath = prefs.getString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH,
+            ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        ) ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        bottomBarCustomBackIconName = prefs.getString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME,
+            ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+        ) ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+        bottomBarCustomRecentIconPath = prefs.getString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH,
+            ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        ) ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        bottomBarCustomRecentIconName = prefs.getString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME,
+            ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+        ) ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
         moduleEnablement = ModuleEnablementOperation.idle(
             prefs.getBoolean(ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED)
         )
         showLauncherIcon = prefs.getBoolean("show_launcher_icon", true)
         silentBackgroundEnabled = SilentBackgroundPreference.read(prefs)
-        settingsColorSpec = prefs.getInt("settings_color_spec", 1).coerceIn(0, 1)
+        settingsColorSpec = prefs.getInt("settings_color_spec", 0).coerceIn(0, 1)
         settingsPaletteStyle = prefs.getInt("settings_palette_style", 0).coerceIn(0, 8)
         settingsUiEngine = prefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
         settingsThemeMode = prefs.getInt(KEY_SETTINGS_THEME_MODE, SETTINGS_THEME_MODE_SYSTEM)
@@ -3660,8 +4598,8 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         settingsBackgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
             prefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         )
-        settingsCardBlurPercent = readAndMigrateSettingsCardBlurPercent(prefs)
-        settingsBottomBarEffect = migrateAndPersistSettingsMaterialSettings(prefs)
+        settingsCardBlurPercent = readSettingsCardBlurPercent(prefs)
+        settingsBottomBarEffect = applyAndPersistSettingsMaterialStartupPolicy(prefs)
         settingsBackgroundBlurAmount = SettingsBackgroundSamplingPolicy.sanitizeBlurPercent(
             prefs.getInt(
                 KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT,
@@ -3682,9 +4620,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         val importedAppearance = readAppearanceEnabled(context, prefs)
         syncPersonalizationPrefs(context, prefs, importedAppearance)
         isActivated = ActivationManager.isActivated(context)
-        ActivationService.syncActivationToHookConfig(context, isActivated)
-        ActionConfig.makePrefsReadable(context)
-        broadcast(ActionConfig.ACTION_RELOAD)
+        refreshActivationRuntimeState(isActivated)
     }
 
     fun applyWallpaperImport(target: WallpaperTarget, copied: Pair<String, String>) {
@@ -3871,6 +4807,74 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         publishTopbarStatus("已导入 Logo：${copied.first}")
     }
 
+    val bottomBarIconPickerLauncher = rememberLauncherForActivityResult(
+        contract = BottomBarIconOpenDocumentContract
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!requireActivated()) return@rememberLauncherForActivityResult
+        val target = pendingBottomBarIconTarget
+        val copied = copyBottomBarIconToInternalStorage(context, uri, target)
+        if (copied == null) {
+            publishTopbarStatus("${target.title}导入失败，请选择 128KB 内的 png/webp/Android vector xml/svg")
+            return@rememberLauncherForActivityResult
+        }
+        when (target) {
+            BottomBarIconTarget.BACK -> {
+                bottomBarCustomBackIconName = copied.first
+                bottomBarCustomBackIconPath = copied.second
+            }
+            BottomBarIconTarget.RECENT_APPS -> {
+                bottomBarCustomRecentIconName = copied.first
+                bottomBarCustomRecentIconPath = copied.second
+            }
+        }
+        bottomBarIconPreset = SystemBottomBarIconPolicy.PRESET_CUSTOM
+        val saved = prefs.edit()
+            .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.PRESET_CUSTOM)
+            .putString(target.pathKey, copied.second)
+            .putString(target.nameKey, copied.first)
+            .commit()
+        if (saved) {
+            saveAppearanceRuntimeSettings()
+            publishTopbarStatus("已导入${target.title}：${copied.first}")
+        }
+    }
+
+    val keyDisplayIconPickerLauncher = rememberLauncherForActivityResult(
+        contract = KeyDisplayIconOpenDocumentContract
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!requireActivated()) return@rememberLauncherForActivityResult
+        val copied = copyKeyDisplayIconToInternalStorage(context, uri, keyDisplaySelectedKeyId)
+        if (copied == null) {
+            publishTopbarStatus("按键图标导入失败，请选择 128KB 内的 png/webp/Android vector xml/svg")
+            return@rememberLauncherForActivityResult
+        }
+        keyDisplayCustomIconPath = copied.path
+        keyDisplayCustomIconData = copied.data
+        keyDisplayCustomIconExt = copied.extension
+        keyDisplayMode = KeyDisplayCustomizationPolicy.Mode.Icon.id
+        keyDisplayIcon = "custom"
+        saveSettings(false)
+        publishTopbarStatus("已导入按键图标：${copied.displayName}")
+    }
+
+    val keyLayoutPickerLauncher = rememberLauncherForActivityResult(
+        contract = KeyLayoutOpenDocumentContract
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!requireActivated()) return@rememberLauncherForActivityResult
+        val imported = copyKeyLayoutJsonFromUri(context, uri)
+        if (imported == null) {
+            publishTopbarStatus("键位布局导入失败，请选择 256KB 内的有效 JSON")
+            return@rememberLauncherForActivityResult
+        }
+        keyLayoutJson = imported
+        keyLayoutEnabled = true
+        saveSettings(false)
+        publishTopbarStatus("已导入键位布局 JSON")
+    }
+
     val soundPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -3929,56 +4933,17 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        val wasActivated = ActivationManager.isActivated(context)
-        ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, wasActivated)
-        activationLoading = true
-        val result = if (wasActivated) {
-            ActivationManager.verifyStoredActivation(context, force = true)
-        } else {
-            ActivationManager.autoActivateByDeviceId(context)
-        }
-        activationLoading = false
-        settingsReadOnly = ActivationManager.isActivated(context) &&
-            !NetworkAccessGuard.isAppNetworkBlocked(context) &&
-            !ActivationService.hasValidatedNetwork(context)
-        when (result) {
-            is ActivationManager.ActivationResult.Success -> {
-                isActivated = ActivationManager.isActivated(context)
-                ActivationService.makePrefsReadable(context)
-                ActivationService.syncActivationToHookConfig(context, isActivated)
-                broadcast(ActionConfig.ACTION_RELOAD)
-                publishActivationSuccessIfTransitioned(result.message, isActivated)
-            }
-            is ActivationManager.ActivationResult.Invalid -> {
-                isActivated = false
-                ActivationService.syncActivationToHookConfig(context, false)
-                broadcast(ActionConfig.ACTION_RELOAD)
-                if (wasActivated) {
-                    activationMessage = "❌ ${result.message}"
-                    publishTopbarStatus(result.message)
-                }
-                ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, false)
-            }
-            is ActivationManager.ActivationResult.InvalidFormat -> {
-                isActivated = false
-                ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, false)
-            }
-            is ActivationManager.ActivationResult.Error -> {
-                isActivated = wasActivated
-                ActivationService.syncActivationToHookConfig(context, wasActivated)
-                broadcast(ActionConfig.ACTION_RELOAD)
-                if (wasActivated) {
-                    activationMessage = "❌ ${result.message}"
-                    publishTopbarStatus(result.message)
-                }
-                ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, false)
-            }
+    LaunchedEffect(showFirstInstallGuide, isActivated, activationLoading) {
+        if (showFirstInstallGuide && !isActivated && !activationLoading && !onboardingAutoActivationRequested) {
+            onboardingAutoActivationRequested = true
+            refreshActivationFromStoredOrDevice(autoActivateMissing = true)
+        } else if (!showFirstInstallGuide && !isActivated) {
+            refreshActivationFromStoredOrDevice(autoActivateMissing = true)
         }
     }
 
-    LaunchedEffect(silentBackgroundEnabled, disableHotUpdate) {
-        if (disableHotUpdate) {
+    LaunchedEffect(silentBackgroundEnabled, disableHotUpdate, showFirstInstallGuide) {
+        if (disableHotUpdate || showFirstInstallGuide) {
             updatePrompt = null
             return@LaunchedEffect
         }
@@ -3989,6 +4954,22 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 else -> Unit
             }
         }
+    }
+
+    if (showFirstInstallGuide) {
+        FirstInstallGuideScreen(
+            colors = colors,
+            isActivated = isActivated,
+            activationInput = activationInput,
+            activationLoading = activationLoading,
+            activationMessage = activationMessage,
+            onActivationInputChange = { activationInput = formatActivationCodeInput(it) },
+            onActivate = { afterSuccess -> submitActivationCode(afterSuccess) },
+            onAutoActivate = { requestActivationRefresh(autoActivateMissing = true) },
+            onConfirm = { confirmFirstInstallGuide() },
+            onExit = { (context as? Activity)?.finish() }
+        )
+        return
     }
 
     if (showLogoUrlDialog) {
@@ -4042,7 +5023,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         )
     }
 
-    updatePrompt.takeUnless { disableHotUpdate }?.let { prompt ->
+    updatePrompt.takeUnless { disableHotUpdate || showFirstInstallGuide }?.let { prompt ->
         val forceUpdate = prompt is UpdateController.CheckResult.ForceUpdate
         val updateInfo = when (prompt) {
             is UpdateController.CheckResult.ForceUpdate -> prompt.updateInfo
@@ -4065,15 +5046,12 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         )
     }
 
-    val settingsBackdrop = requireNotNull(LocalSettingsBackdrop.current) {
-        "settings clean backdrop must be provided above composed settings content"
-    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             // The coordinated page background is rendered exactly once by WeTyperSettingsApp.
             // This content root stays transparent so it cannot add a second tint/blur/material
-            // pass over the raw wallpaper before cards and dialogs sample the shared backdrop.
+            // pass over the raw wallpaper before cards and dialogs sample the shared haze source.
             .statusBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -4144,7 +5122,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             val anchor = searchHighlightAnchor ?: return@LaunchedEffect
             searchHighlightVisible = true
             if (reduceMotion) {
-                yield()
                 searchHighlightVisible = false
                 if (searchHighlightAnchor == anchor) searchHighlightAnchor = null
             } else {
@@ -4191,19 +5168,30 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             targetValue = if (bottomBarVisible) 1f else 0f,
             animationSpec = tween(
                 durationMillis = settingsMotionDuration(if (bottomBarVisible) 180 else 140, motionSpeed),
-                easing = EaseOut
+                easing = FastOutSlowInEasing
             ),
             label = "settings-bottom-bar-visibility"
         )
         val settingsPageLabels = remember { listOf("快捷", "面板", "外观", "关于") }
+        LaunchedEffect(bottomBarTargetPage, settingsPage, motionSpeed) {
+            val target = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex)
+            if (target == settingsPage) return@LaunchedEffect
+            if (motionSpeed != 0) {
+                delay(settingsMotionDuration(160, motionSpeed).toLong())
+            }
+            if (bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex) == target && settingsPage != target) {
+                settingsPage = target
+                listState.scrollToItem(0)
+            }
+        }
         val bottomBarSelectedPosition by animateFloatAsState(
-            targetValue = settingsPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat(),
+            targetValue = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat(),
             animationSpec = if (motionSpeed == 0) {
                 snap()
             } else {
                 tween(
-                    durationMillis = settingsMotionDuration(90, motionSpeed),
-                    easing = EaseOut
+                    durationMillis = settingsMotionDuration(120, motionSpeed),
+                    easing = FastOutSlowInEasing
                 )
             },
             label = "settings-bottom-bar-selected-position"
@@ -4213,16 +5201,21 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
             SettingsCrashDiagnostics.updatePage(settingsPageLabels[settingsPage.coerceIn(0, settingsPageLabels.lastIndex)])
         }
         CompositionLocalProvider(
-            LocalSettingsPageKey provides settingsPage,
-            LocalSettingsBackdrop provides settingsBackdrop
+            LocalSettingsPageKey provides settingsPage
         ) {
+        val pageHorizontalPadding = settingsPageHorizontalPadding(availableWidthDp)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .width(contentWidth)
                 .fillMaxHeight(),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 176.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(
+                start = pageHorizontalPadding,
+                top = 10.dp,
+                end = pageHorizontalPadding,
+                bottom = SettingsTabletLayoutPolicy.bottomContentPaddingDp(availableWidthDp).dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(SettingsTabletLayoutPolicy.listVerticalSpacingDp(availableWidthDp).dp)
         ) {
             item {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -4253,7 +5246,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     onSearchQueryChange = { settingsSearchQuery = it },
                     onSearchResultClick = { entry ->
                         val target = SettingsSearchIndexPolicy.navigationTarget(entry, settingsSearchQuery)
-                        settingsPage = target.page
+                        bottomBarTargetPage = target.page
                         focusedSearchTarget = target
                         requestSearchHighlight(target)
                         when (target.destination) {
@@ -4282,6 +5275,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 keyToolbarAppearanceExpanded = target.cardAnchor == "appearance-key-toolbar"
                                 logoFontAppearanceExpanded = target.cardAnchor == "appearance-logo-font"
                                 colorAppearanceExpanded = target.cardAnchor == "appearance-color-border"
+                                keyDisplayAppearanceExpanded = target.cardAnchor == "appearance-key-display"
                             }
                             SettingsSearchIndexPolicy.Destination.SettingsUi -> {
                                 settingsBackgroundCardExpanded = target.cardAnchor == "settings-ui-background"
@@ -4367,28 +5361,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             activationMessage = null
                         },
                         onActivate = {
-                            if (activationInput.isBlank() || activationLoading) return@ActivationDialog
-                            activationLoading = true
-                            activationMessage = null
-                            scope.launch {
-                                val result = ActivationManager.activate(context, activationInput.trim())
-                                activationLoading = false
-                                activationMessage = when (result) {
-                                    is ActivationManager.ActivationResult.Success -> {
-                                        isActivated = true
-                                        ActivationService.makePrefsReadable(context)
-                                        ActivationService.syncActivationToHookConfig(context, true)
-                                        broadcast(ActionConfig.ACTION_RELOAD)
-                                        publishActivationSuccessIfTransitioned(result.message, true)
-                                        activationInput = ""
-                                        showActivationDialog = false
-                                        null
-                                    }
-                                    is ActivationManager.ActivationResult.Invalid -> "❌ " + result.message
-                                    is ActivationManager.ActivationResult.InvalidFormat -> "❌ " + result.message
-                                    is ActivationManager.ActivationResult.Error -> "❌ " + result.message
-                                }
-                            }
+                            submitActivationCode()
                         }
                     )
                 }
@@ -4436,8 +5409,10 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 else -> "S7"
                             },
                             transitionSpec = {
-                                (slideInHorizontally(initialOffsetX = { it / 7 }) + fadeIn(tween(settingsMotionDuration(150, motionSpeed)))) togetherWith
-                                    (slideOutHorizontally(targetOffsetX = { -it / 8 }) + fadeOut(tween(settingsMotionDuration(100, motionSpeed))))
+                                (slideInHorizontally(initialOffsetX = { it / 7 }) +
+                                    fadeIn(tween(settingsMotionDuration(180, motionSpeed), easing = FastOutSlowInEasing))) togetherWith
+                                    (slideOutHorizontally(targetOffsetX = { -it / 8 }) +
+                                        fadeOut(tween(settingsMotionDuration(140, motionSpeed), easing = FastOutSlowInEasing)))
                             },
                             label = "keyboard-preview-layout"
                         ) { previewLayout ->
@@ -4501,19 +5476,39 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             when (actionKeyboardTab.coerceIn(0, 2)) {
                                 1 -> if (value != swipeThresholdT9) {
                                     swipeThresholdT9 = value
-                                    prefs.edit().putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9, value).apply()
+                                    prefs.edit()
+                                        .putIntOrRemoveDefault(
+                                            ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9,
+                                            value,
+                                            ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                                        )
+                                        .apply()
                                     swipeThresholdAutosaveRevision++
                                 }
                                 2 -> if (value != swipeThresholdStroke) {
                                     swipeThresholdStroke = value
-                                    prefs.edit().putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE, value).apply()
+                                    prefs.edit()
+                                        .putIntOrRemoveDefault(
+                                            ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE,
+                                            value,
+                                            ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                                        )
+                                        .apply()
                                     swipeThresholdAutosaveRevision++
                                 }
                                 else -> if (value != swipeThresholdQwerty) {
                                     swipeThresholdQwerty = value
                                     prefs.edit()
-                                        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, value)
-                                        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY, value)
+                                        .putIntOrRemoveDefault(
+                                            ActionConfig.KEY_SWIPE_THRESHOLD_DP,
+                                            value,
+                                            ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                                        )
+                                        .putIntOrRemoveDefault(
+                                            ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY,
+                                            value,
+                                            ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP
+                                        )
                                         .apply()
                                     swipeThresholdAutosaveRevision++
                                 }
@@ -4522,7 +5517,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     )
                 }
                 }, right = {
-                Section("快捷下滑标签外观", colors, index = 2, focused = focusedSearchTarget?.page == 0) {
+                Section("上下滑文本", colors, index = 2, focused = focusedSearchTarget?.page == 0) {
                     when (swipeLabelEditorLayout) {
                         ActionConfig.LABEL_LAYOUT_T9 -> SwipeLabelUnifiedEditorCard(
                             modifier = Modifier.searchCardAnchor("swipe-label-position-t9").searchHighlight("swipe-label-position-t9"),
@@ -4616,6 +5611,24 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         )
                     }
                 }
+                Section("键位布局互换", colors, index = 3, focused = focusedSearchTarget?.page == 0) {
+                    KeySwapLayoutEditorCard(
+                        modifier = Modifier.searchCardAnchor("quick-key-layout").searchHighlight("quick-key-layout"),
+                        enabled = keyLayoutEnabled,
+                        selectedKeyId = keyLayoutSelectedKeyId,
+                        layoutJson = keyLayoutJson,
+                        colors = colors,
+                        onEnabledChange = { keyLayoutEnabled = it; saveSettings(false) },
+                        onSelectedKeyChange = { keyLayoutSelectedKeyId = it },
+                        onLayoutJsonChange = { keyLayoutJson = it; saveSettings(false) },
+                        onImport = { if (requireActivated()) keyLayoutPickerLauncher.launch(Unit) },
+                        onClear = {
+                            keyLayoutJson = ActionConfig.DEFAULT_KEY_LAYOUT_JSON
+                            keyLayoutEnabled = false
+                            saveSettings(false)
+                        }
+                    )
+                }
                 })
                             }
                             1 -> {
@@ -4697,7 +5710,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-window").searchHighlight("appearance-window"),
                                 title = "窗口与边缘",
-                                summary = "模糊、高光、键盘外轮廓",
+                                summary = "控制键盘窗口透明、模糊、背景圆角和边缘高光",
                                 expanded = windowAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
@@ -4710,7 +5723,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, it) }
                                 }
                             ) {
-                                M3Divider(colors)
                                 AppearanceWindowEffectsCard(
                                     prefs = prefs,
                                     backgroundAlphaKey = if (globalThemeTab == 1) ActionConfig.KEY_UI_DARK_BG_ALPHA else ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
@@ -4724,7 +5736,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-background").searchHighlight("appearance-background"),
                                 title = "背景与壁纸",
-                                summary = "壁纸、纯色、渐变",
+                                summary = "按目标面板导入壁纸，并配置浅深色纯色或渐变",
                                 expanded = backgroundAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
@@ -4737,43 +5749,40 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, it) }
                                 }
                             ) {
-                            M3Divider(colors)
                             ColorPrefRow(prefs, ActionConfig.KEY_UI_BRAND_COLOR, "品牌色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             M3Divider(colors)
-                            WallpaperTarget.values().forEach { target ->
-                                val enabled = wallpaperEnabledFor(target)
-                                val currentName = wallpaperNameFor(target)
-                                WallpaperTaskCard(
-                                    target = target,
-                                    enabled = enabled,
-                                    currentName = currentName,
-                                    colors = colors,
-                                    onCheckedChange = { checked ->
-                                        setWallpaperLocalState(target, checked, currentName)
-                                        prefs.edit()
-                                            .putBoolean(target.enabledKey, checked)
-                                            .commit()
-                                        saveAppearanceRuntimeSettings()
-                                    },
-                                    onImportLocal = {
-                                        if (requireActivated()) {
-                                            pendingWallpaperTarget = target
-                                            wallpaperPickerLauncher.launch(arrayOf("image/*", "image/gif"))
-                                        }
-                                    },
-                                    onImportUrl = {
-                                        if (requireActivated()) {
-                                            wallpaperUrlTarget = target
-                                            wallpaperUrlInput = ""
-                                            showWallpaperUrlDialog = true
-                                        }
-                                    },
-                                    onClear = {
-                                        clearWallpaper(target)
+                            WallpaperTaskCard(
+                                target = wallpaperEditorTarget,
+                                enabled = wallpaperEnabledFor(wallpaperEditorTarget),
+                                currentName = wallpaperNameFor(wallpaperEditorTarget),
+                                colors = colors,
+                                onTargetChange = { wallpaperEditorTarget = it },
+                                onCheckedChange = { checked ->
+                                    val target = wallpaperEditorTarget
+                                    setWallpaperLocalState(target, checked, wallpaperNameFor(target))
+                                    prefs.edit()
+                                        .putBoolean(target.enabledKey, checked)
+                                        .commit()
+                                    saveAppearanceRuntimeSettings()
+                                },
+                                onImportLocal = {
+                                    if (requireActivated()) {
+                                        pendingWallpaperTarget = wallpaperEditorTarget
+                                        wallpaperPickerLauncher.launch(arrayOf("image/*", "image/gif"))
                                     }
-                                )
-                                M3Divider(colors)
-                            }
+                                },
+                                onImportUrl = {
+                                    if (requireActivated()) {
+                                        wallpaperUrlTarget = wallpaperEditorTarget
+                                        wallpaperUrlInput = ""
+                                        showWallpaperUrlDialog = true
+                                    }
+                                },
+                                onClear = {
+                                    clearWallpaper(wallpaperEditorTarget)
+                                }
+                            )
+                            M3Divider(colors)
                             SliderPrefRow(prefs, ActionConfig.KEY_UI_BG_WALLPAPER_ALPHA, "壁纸不透明度", "", 0, 255, appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
                             M3Divider(colors)
                             SegmentedPreferenceRow(
@@ -4787,6 +5796,15 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     prefs.edit().putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount).apply()
                                     saveAppearanceRuntimeSettings()
                                 }
+                            )
+                            M3Divider(colors)
+                            KeyboardBackgroundPaletteRows(
+                                prefs = prefs,
+                                darkMode = globalThemeTab == 1,
+                                colorCount = backgroundColorCount,
+                                resetToken = appearanceResetToken,
+                                colors = colors,
+                                onChanged = { saveAppearanceRuntimeSettings() }
                             )
                             if (backgroundColorCount >= 2) {
                                 M3Divider(colors)
@@ -4818,7 +5836,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-key-toolbar").searchHighlight("appearance-key-toolbar"),
                                 title = "键帽形状",
-                                summary = "键帽圆角、键帽不透明度",
+                                summary = "统一键帽圆角、不透明度、文字大小和粗细",
                                 expanded = keyToolbarAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
@@ -4837,10 +5855,17 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 ActionConfig.KEY_UI_KEY_BG_ALPHA, "键帽不透明度", "", 0, 255,
                                 appearanceResetToken, colors
                             ) { saveAppearanceRuntimeSettings() }
+                            M3Divider(colors)
+                            PairedSliderPrefRow(
+                                prefs,
+                                ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT, "键帽文字大小", "%", 70, 150,
+                                ActionConfig.KEY_UI_KEY_TEXT_WEIGHT, "键帽文字粗细", "", 100, 900,
+                                appearanceResetToken, colors
+                            ) { saveAppearanceRuntimeSettings() }
                             }
                             ExpandableSettingsGroup(
                                 title = "键帽色彩与边框",
-                                summary = "浅深色背景、键帽边框与键帽填充",
+                                summary = "普通、功能、搜索、动作键的填充、文本、反馈和边框",
                                 expanded = colorAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
@@ -4854,109 +5879,95 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, it) }
                                 }
                             ) {
+                            KeySurfaceColorEditorCard(
+                                prefs = prefs,
+                                darkMode = globalThemeTab == 1,
+                                resetToken = appearanceResetToken,
+                                colors = colors,
+                                onChanged = { saveAppearanceRuntimeSettings() }
+                            )
                             M3Divider(colors)
-                            if (globalThemeTab == 0) {
-                                if (backgroundColorCount == 1) {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
-                                        title = "浅色键盘背景",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                } else {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_LIGHT_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_LIGHT_BG_ALPHA,
-                                        title = "浅色键盘背景颜色 1",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
+                            KeyDisplayColorEditorCard(
+                                colorEnabled = keyDisplayColorEnabled,
+                                selectedKeyId = keyDisplayColorSelectedKeyId,
+                                backgroundColorLight = keyDisplayBgColorLight,
+                                backgroundColorDark = keyDisplayBgColorDark,
+                                pressedColorLight = keyDisplayPressedColorLight,
+                                pressedColorDark = keyDisplayPressedColorDark,
+                                textColorLight = keyDisplayTextColorLight,
+                                textColorDark = keyDisplayTextColorDark,
+                                darkColorMode = globalThemeTab == 1,
+                                colors = colors,
+                                onColorEnabledChange = { keyDisplayColorEnabled = it; saveSettings(false) },
+                                onSelectedKeyChange = { keyDisplayColorSelectedKeyId = it },
+                                onDarkColorModeChange = { globalThemeTab = if (it) 1 else 0 },
+                                onBackgroundColorChange = {
+                                    if (globalThemeTab == 1) keyDisplayBgColorDark = it else keyDisplayBgColorLight = it
+                                    saveSettings(false)
+                                },
+                                onPressedColorChange = {
+                                    if (globalThemeTab == 1) keyDisplayPressedColorDark = it else keyDisplayPressedColorLight = it
+                                    saveSettings(false)
+                                },
+                                onTextColorChange = {
+                                    if (globalThemeTab == 1) keyDisplayTextColorDark = it else keyDisplayTextColorLight = it
+                                    saveSettings(false)
                                 }
-                                if (backgroundColorCount >= 2) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 3) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, "普通键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, "功能键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, "搜索/发送键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, "普通键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, "功能键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, "搜索/发送键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, "普通键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, "功能键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, "搜索/发送键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                            } else {
-                                if (backgroundColorCount == 1) {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
-                                        title = "深色键盘背景",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                } else {
-                                    BackgroundColorPrefRow(
-                                        prefs = prefs,
-                                        colorKey = ActionConfig.KEY_UI_DARK_BG_COLOR,
-                                        alphaKey = ActionConfig.KEY_UI_DARK_BG_ALPHA,
-                                        title = "深色键盘背景颜色 1",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 2) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_2, "背景颜色 2", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                if (backgroundColorCount >= 3) {
-                                    M3Divider(colors)
-                                    ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_BG_COLOR_3, "背景颜色 3", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_COLOR, "普通键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, "功能键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, "搜索/发送键背景", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, "普通键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, "功能键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, "搜索/发送键按下色", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, "键帽边框", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, "普通键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, "功能键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                                M3Divider(colors)
-                                ColorPrefRow(prefs, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, "搜索/发送键阴影", appearanceResetToken, colors) { saveAppearanceRuntimeSettings() }
-                            }
+                            )
                         }
+                            ExpandableSettingsGroup(
+                                modifier = Modifier.searchCardAnchor("appearance-key-display").searchHighlight("appearance-key-display"),
+                                title = "单键显示",
+                                summary = "按真实键位图替换文本/图标，并微调九键左侧符号栏",
+                                expanded = keyDisplayAppearanceExpanded,
+                                colors = colors,
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED] ?: true,
+                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED, !keyDisplayAppearanceExpanded) { keyDisplayAppearanceExpanded = it } },
+                                trailingContent = {
+                                    AppearanceSectionSwitch(
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED] ?: true,
+                                        title = "单键显示",
+                                        colors = colors
+                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED, it) }
+                                }
+                            ) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    KeyDisplayVisualEditorCard(
+                                        displayEnabled = keyDisplayEnabled,
+                                        selectedKeyId = keyDisplaySelectedKeyId,
+                                        mode = keyDisplayMode,
+                                        text = keyDisplayText,
+                                        icon = keyDisplayIcon,
+                                        customIconPath = keyDisplayCustomIconPath,
+                                        colors = colors,
+                                        onDisplayEnabledChange = { keyDisplayEnabled = it; saveSettings(false) },
+                                        onSelectedKeyChange = { keyDisplaySelectedKeyId = it },
+                                        onModeChange = { keyDisplayMode = it; saveSettings(false) },
+                                        onTextChange = { keyDisplayText = it; saveSettings(false) },
+                                        onIconChange = { keyDisplayIcon = it; saveSettings(false) },
+                                        onCustomIconPick = { if (requireActivated()) keyDisplayIconPickerLauncher.launch(Unit) },
+                                        onCustomIconClear = {
+                                            keyDisplayCustomIconPath = ""
+                                            keyDisplayCustomIconData = ""
+                                            keyDisplayCustomIconExt = ""
+                                            saveSettings(false)
+                                        }
+                                    )
+                                    PunctuationOffsetCard(
+                                        enabled = punctOffsetEnabled,
+                                        offsetX = punctOffsetX,
+                                        offsetY = punctOffsetY,
+                                        colors = colors,
+                                        onEnabledChange = { punctOffsetEnabled = it; saveSettings(false) },
+                                        onOffsetXChange = { punctOffsetX = it; saveSettings(false) },
+                                        onOffsetYChange = { punctOffsetY = it; saveSettings(false) }
+                                    )
+                                }
+                            }
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-candidate").searchHighlight("appearance-candidate"),
                                 title = "候选栏",
-                                summary = "首选词、普通候选词、拼音栏",
+                                summary = "首选词、普通候选词与拼音栏的文本、背景、圆角和间距",
                                 expanded = candidateAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED] ?: true,
@@ -4969,7 +5980,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED, it) }
                                 }
                             ) {
-                            M3Divider(colors)
                             if (globalThemeTab == 0) {
                                 ColorPrefRow(prefs, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, "首选词文本颜色", appearanceResetToken, colors) {
                                     saveAppearanceRuntimeSettings()
@@ -5070,7 +6080,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-expanded-candidate").searchHighlight("appearance-expanded-candidate"),
                                 title = "候选展开面板",
-                                summary = "展开根背景、拼音栏、首笔画和删除键",
+                                summary = "展开界面的根背景、拼音栏、首笔画栏和删除键样式",
                                 expanded = expandedCandidateAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
@@ -5140,7 +6150,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             ExpandableSettingsGroup(
                                 modifier = Modifier.searchCardAnchor("appearance-toolbar-icon").searchHighlight("appearance-toolbar-icon"),
                                 title = "工具栏图标",
-                                summary = "候选工具区图标背景与透明度",
+                                summary = "候选工具区图标背景颜色、不透明度及浅深色复制",
                                 expanded = toolbarIconAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
@@ -5154,7 +6164,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 }
                             ) {
                             val toolbarDark = globalThemeTab == 1
-                            M3Divider(colors)
                             BackgroundColorPrefRow(
                                 prefs,
                                 if (toolbarDark) ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_DARK else ActionConfig.KEY_UI_TOOLBAR_ICON_BG_COLOR_LIGHT,
@@ -5196,9 +6205,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                 modifier = Modifier.searchCardAnchor("appearance-bottom-bar").searchHighlight("appearance-bottom-bar"),
                                 title = "系统底栏",
                                 summary = when {
-                                    miuiBottomEnabled -> "当前：MIUI / HyperOS"
-                                    oppoBottomEnabled -> "当前：ColorOS / realme UI"
-                                    else -> "当前：关闭"
+                                    miuiBottomEnabled -> "适配：MIUI · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
+                                    oppoBottomEnabled -> "适配：通用 · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
+                                    else -> "适配：关闭 · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
                                 },
                                 expanded = bottomBarAppearanceExpanded,
                                 colors = colors,
@@ -5212,12 +6221,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, it) }
                                 }
                             ) {
-                                M3Divider(colors)
                                 ToolboxItemSurface(colors = colors) {
                                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                         M3Text("适配类型", colors.onSurface, 15, FontWeight.SemiBold)
                                         Spacer(Modifier.height(3.dp))
-                                        M3Text("再次点击当前类型可关闭对应底栏优化", colors.onSurfaceVariant, 12, maxLines = 2)
+                                        M3Text("通用适配 ColorOS、realme UI、荣耀/HarmonyOS 等系统底栏；再次点击当前类型可关闭", colors.onSurfaceVariant, 12, maxLines = 2)
                                         Spacer(Modifier.height(10.dp))
                                         val bottomBarType = when (BottomBarModePolicy.fromLegacy(miuiBottomEnabled, oppoBottomEnabled)) {
                                             BottomBarMode.MIUI -> 0
@@ -5225,7 +6233,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             BottomBarMode.OFF -> -1
                                         }
                                         InlineSegmentedTabs(
-                                            labels = listOf("MIUI / HyperOS", "ColorOS / realme UI"),
+                                            labels = listOf("MIUI", "通用"),
                                             selectedIndex = bottomBarType,
                                             colors = colors,
                                             onSelect = { selected ->
@@ -5247,10 +6255,170 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                         )
                                     }
                                 }
+                                Spacer(Modifier.height(10.dp))
+                                ToolboxItemSurface(colors = colors) {
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                        TaskSwitchLine(
+                                            title = "底栏颜色",
+                                            summary = "让系统底栏内容跟随键盘背景、壁纸或模糊层自动反色",
+                                            checked = systemBottomColorEnabled,
+                                            colors = colors
+                                        ) { enabled ->
+                                            systemBottomColorEnabled = enabled
+                                            prefs.edit()
+                                                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, enabled)
+                                                .commit()
+                                            saveAppearanceRuntimeSettings()
+                                        }
+                                        if (systemBottomColorEnabled) {
+                                            Spacer(Modifier.height(6.dp))
+                                            TaskSwitchLine(
+                                                title = "跟随键盘背景",
+                                                summary = "优先使用键盘底栏源色，再从壁纸、渐变和模糊背景采样",
+                                                checked = systemBottomAutoColor,
+                                                colors = colors
+                                            ) { enabled ->
+                                                systemBottomAutoColor = enabled
+                                                prefs.edit()
+                                                    .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, enabled)
+                                                    .commit()
+                                                saveAppearanceRuntimeSettings()
+                                            }
+                                        }
+                                    }
+                                }
+                                if (systemBottomColorEnabled && systemBottomAutoColor) {
+                                    Spacer(Modifier.height(10.dp))
+                                    SliderPrefRow(
+                                        prefs = prefs,
+                                        key = ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR,
+                                        title = "采样平滑",
+                                        unit = "%",
+                                        min = 0,
+                                        max = 100,
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) {
+                                        systemBottomSampleBlur = prefs.getInt(
+                                            ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR,
+                                            ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR
+                                        ).coerceIn(0, 100)
+                                        saveAppearanceRuntimeSettings()
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    SliderPrefRow(
+                                        prefs = prefs,
+                                        key = ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND,
+                                        title = "动态混合强度",
+                                        unit = "%",
+                                        min = 0,
+                                        max = 100,
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) {
+                                        systemBottomColorBlend = prefs.getInt(
+                                            ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND,
+                                            ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND
+                                        ).coerceIn(0, 100)
+                                        saveAppearanceRuntimeSettings()
+                                    }
+                                }
+                                if (systemBottomColorEnabled && !systemBottomAutoColor) {
+                                    Spacer(Modifier.height(10.dp))
+                                    ColorPrefRow(
+                                        prefs = prefs,
+                                        key = ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR,
+                                        title = "手动底栏底色",
+                                        resetToken = appearanceResetToken,
+                                        colors = colors
+                                    ) {
+                                        systemBottomCustomColor = prefs.getInt(
+                                            ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR,
+                                            ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR
+                                        )
+                                        saveAppearanceRuntimeSettings()
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                ToolboxItemSurface(colors = colors) {
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                        M3Text("图标替换", colors.onSurface, 15, FontWeight.SemiBold)
+                                        Spacer(Modifier.height(3.dp))
+                                        M3Text("独立控制系统底栏左侧与右侧图标，和底栏适配类型分开保存", colors.onSurfaceVariant, 12, maxLines = 2)
+                                        Spacer(Modifier.height(10.dp))
+                                        InlineSegmentedTabs(
+                                            labels = listOf("关闭", "VIVO", "iOS", "自定义"),
+                                            selectedIndex = SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset),
+                                            colors = colors,
+                                            onSelect = { selected ->
+                                                val preset = SystemBottomBarIconPolicy.sanitizePreset(selected)
+                                                bottomBarIconPreset = preset
+                                                if (prefs.edit()
+                                                        .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, preset)
+                                                        .commit()
+                                                ) {
+                                                    saveAppearanceRuntimeSettings()
+                                                }
+                                            }
+                                        )
+                                        if (bottomBarIconPreset == SystemBottomBarIconPolicy.PRESET_CUSTOM) {
+                                            Spacer(Modifier.height(12.dp))
+                                            BottomBarIconResourceRow(
+                                                title = "左侧图标",
+                                                currentName = bottomBarCustomBackIconName,
+                                                colors = colors,
+                                                onPick = {
+                                                    pendingBottomBarIconTarget = BottomBarIconTarget.BACK
+                                                    if (requireActivated()) bottomBarIconPickerLauncher.launch(Unit)
+                                                },
+                                                onClear = {
+                                                    bottomBarCustomBackIconPath = ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+                                                    bottomBarCustomBackIconName = ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+                                                    prefs.edit()
+                                                        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+                                                        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+                                                        .commit()
+                                                    saveAppearanceRuntimeSettings()
+                                                }
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            BottomBarIconResourceRow(
+                                                title = "右侧图标",
+                                                currentName = bottomBarCustomRecentIconName,
+                                                colors = colors,
+                                                onPick = {
+                                                    pendingBottomBarIconTarget = BottomBarIconTarget.RECENT_APPS
+                                                    if (requireActivated()) bottomBarIconPickerLauncher.launch(Unit)
+                                                },
+                                                onClear = {
+                                                    bottomBarCustomRecentIconPath = ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+                                                    bottomBarCustomRecentIconName = ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+                                                    prefs.edit()
+                                                        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+                                                        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+                                                        .commit()
+                                                    saveAppearanceRuntimeSettings()
+                                                }
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            val customReady = SystemBottomBarIconPolicy.isCustomAvailable(
+                                                bottomBarCustomBackIconPath,
+                                                bottomBarCustomRecentIconPath
+                                            )
+                                            M3Text(
+                                                if (customReady) "自定义图标已就绪，将优先使用导入资源" else "自定义需要同时导入左侧图标和右侧图标",
+                                                if (customReady) colors.primary else colors.onSurfaceVariant,
+                                                12,
+                                                FontWeight.Medium,
+                                                maxLines = 2
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             ExpandableSettingsGroup(
                                 title = "Logo 与字体",
-                                summary = "无标、P 标、自定义 Logo 与字体",
+                                summary = "切换无标、P 标或自定义 Logo，并选择系统/自定义字体",
                                 expanded = logoFontAppearanceExpanded,
                                 colors = colors,
                                 contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED] ?: true,
@@ -5264,7 +6432,6 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, it) }
                                 }
                             ) {
-                            M3Divider(colors)
                             ToolboxItemSurface(colors = colors) {
                                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                     val logoMode = when (LogoModePolicy.fromLegacy(
@@ -5308,7 +6475,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             ) {
                                                 TaskActionButton(
                                                     title = "选择 Logo 文件",
-                                                    summary = "导入本地图片或 GIF",
+                                                    summary = "导入工具栏 Logo，保存到模块私有缓存",
                                                     colors = colors,
                                                     modifier = Modifier.fillMaxWidth(),
                                                     onClick = {
@@ -5319,7 +6486,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                                 )
                                                 TaskActionButton(
                                                     title = "从 URL 导入 Logo",
-                                                    summary = "粘贴图片或 GIF 链接",
+                                                    summary = "下载图片/GIF 作为自定义工具栏 Logo",
                                                     colors = colors,
                                                     modifier = Modifier.fillMaxWidth(),
                                                     onClick = {
@@ -5337,7 +6504,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             ) {
                                                 TaskActionButton(
                                                     title = "选择 Logo 文件",
-                                                    summary = "导入本地图片或 GIF",
+                                                    summary = "导入工具栏 Logo，保存到模块私有缓存",
                                                     colors = colors,
                                                     modifier = Modifier.weight(1f),
                                                     onClick = {
@@ -5348,7 +6515,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                                 )
                                                 TaskActionButton(
                                                     title = "从 URL 导入 Logo",
-                                                    summary = "粘贴图片或 GIF 链接",
+                                                    summary = "下载图片/GIF 作为自定义工具栏 Logo",
                                                     colors = colors,
                                                     modifier = Modifier.weight(1f),
                                                     onClick = {
@@ -5365,7 +6532,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                         Spacer(Modifier.height(8.dp))
                                         TaskActionButton(
                                             title = "清除自定义 Logo",
-                                            summary = "恢复原 Logo / P 标逻辑",
+                                            summary = "清除自定义资源，恢复默认/无标/P 标逻辑",
                                             colors = colors,
                                             modifier = Modifier.fillMaxWidth(),
                                             onClick = {
@@ -5401,7 +6568,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             Spacer(Modifier.height(10.dp))
                                             TaskActionButton(
                                                 title = "选择字体文件",
-                                                summary = "选择 .ttf/.otf 文件",
+                                                summary = "导入 .ttf/.otf，键盘文字走自定义字体",
                                                 colors = colors,
                                                 modifier = Modifier.fillMaxWidth(),
                                                 onClick = {
@@ -5413,7 +6580,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                                             Spacer(Modifier.height(8.dp))
                                             TaskActionButton(
                                                 title = "清除自定义字体",
-                                                summary = "恢复默认 / 系统字体模式",
+                                                summary = "清除字体文件，回到默认或系统字体",
                                                 colors = colors,
                                                 modifier = Modifier.fillMaxWidth(),
                                                 onClick = {
@@ -5470,7 +6637,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                 Column(Modifier.fillMaxWidth()) {
                     AboutGroupTitle(
                         title = "界面呈现",
-                        summary = "主题、渲染与动画",
+                        summary = "主题模式、UI 引擎、调色板、材质渲染与动画速率",
                         colors = colors
                     )
                 ResponsiveSettingsTwoColumnLayout(enabled = responsiveTwoPane, left = {
@@ -5589,25 +6756,29 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                         },
                         onEffectSelect = { effect ->
                             showInterfaceEffectMenu = false
-                            scope.launch {
-                                yield()
-                                settingsBottomBarEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
-                                prefs.edit()
-                                    .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, settingsBottomBarEffect)
-                                    .putBoolean(
-                                        "settings_card_glass_enabled",
-                                        SettingsSurfaceMaterialPolicy.legacyCardGlassEnabledFor(settingsBottomBarEffect)
-                                    )
-                                    .commit()
-                                settingsBottomBarEffect = applyMaterialStartupRecovery(
+                            val requestedEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
+                            settingsBottomBarEffect = requestedEffect
+                            interfaceEffectSetter(requestedEffect)
+                            prefs.edit()
+                                .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, requestedEffect)
+                                .apply()
+                            publishTopbarStatus(
+                                "已应用界面效果：${bottomBarEffectLabel(requestedEffect)}"
+                            )
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                val recoveredEffect = applyMaterialStartupRecovery(
                                     prefs,
                                     explicitUserAttempt = true,
                                     stage = "user_interface_effect_select"
                                 )
-                                interfaceEffectSetter(settingsBottomBarEffect)
-                                publishTopbarStatus(
-                                    "已应用界面效果：${bottomBarEffectLabel(settingsBottomBarEffect, settingsUiEngine)}"
-                                )
+                                val safeRecoveredEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(recoveredEffect)
+                                if (safeRecoveredEffect != settingsBottomBarEffect) {
+                                    settingsBottomBarEffect = safeRecoveredEffect
+                                    interfaceEffectSetter(safeRecoveredEffect)
+                                }
+                                prefs.edit()
+                                    .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, safeRecoveredEffect)
+                                    .apply()
                             }
                         },
                         onCardBlurChange = { percent ->
@@ -5724,7 +6895,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     M3Divider(colors)
                     AboutGroupTitle(
                         title = "配置与云同步",
-                        summary = "JSON、WebDAV 备份与恢复",
+                        summary = "按分类导入导出 JSON，并管理 WebDAV 远端同步",
                         colors = colors
                     )
                     LockedSettingsGroup(
@@ -5740,11 +6911,11 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                             secondSummary = "选择分类应用 JSON",
                             colors = colors,
                             onFirstClick = {
-                                exportCategories = ConfigCategory.allIds
+                                exportCategories = ConfigSelection.allIds
                                 showExportCategoryDialog = true
                             },
                             onSecondClick = {
-                                importCategories = ConfigCategory.allIds
+                                importCategories = ConfigSelection.allIds
                                 showImportCategoryDialog = true
                             }
                         )
@@ -5768,10 +6939,9 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
         }
         FloatingSettingsBottomBar(
             labels = settingsPageLabels,
-            selectedIndex = settingsPage.coerceIn(0, settingsPageLabels.lastIndex),
+            selectedIndex = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex),
             animatedSelectedPosition = bottomBarSelectedPosition,
             colors = colors,
-            backdrop = settingsBackdrop,
             effectType = settingsBottomBarEffect,
             visible = bottomBarVisible,
             modifier = Modifier
@@ -5791,13 +6961,7 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
                     settingsSearchExpanded = false
                     focusManager.clearFocus(force = true)
                 }
-                if (settingsPage != page) {
-                    settingsPage = page
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        yield()
-                        listState.scrollToItem(0)
-                    }
-                }
+                bottomBarTargetPage = page
             }
         )
     }
@@ -5898,19 +7062,31 @@ private fun WeTyperSettingsScreen(prefs: SharedPreferences, colors: M3Palette) {
 private fun settingsCardOpacityFactor(): Float =
     LocalSettingsCardSolidOpacity.current.coerceIn(0, 255) / 255f
 
+private fun settingsPageHorizontalPadding(availableWidthDp: Int): Dp =
+    SettingsTabletLayoutPolicy.pageHorizontalPaddingDp(availableWidthDp).dp
+
+@Composable
+private fun settingsCardContentPadding(): PaddingValues {
+    val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
+    return PaddingValues(
+        horizontal = token.horizontalPaddingDp.dp,
+        vertical = (token.verticalPaddingDp + 7).dp
+    )
+}
+
 @Composable
 private fun Modifier.settingsSceneMaterial(
     scene: SettingsSurfaceMaterialPolicy.Scene,
     containerColor: Color,
     shape: Shape,
-    modifierFallbackAlpha: Float = 1f,
-    dynamicGlowAlpha: Float = 1f
+    modifierFallbackAlpha: Float = 1f
 ): Modifier {
     val plan = LocalSettingsSurfacePlan.current
     val uiEngine = LocalSettingsUiEngine.current
     val uiRenderer = SettingsThemeRendererPolicy.rendererFor(uiEngine)
     val material3Ui = uiRenderer == SettingsThemeRendererPolicy.Renderer.Material3
     val miuixUi = uiRenderer == SettingsThemeRendererPolicy.Renderer.MiuiX
+    val renderQuality = LocalSettingsRenderQuality.current
     val requestedRenderer = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PageBackground -> plan.effectiveRenderer
         SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
@@ -5939,23 +7115,35 @@ private fun Modifier.settingsSceneMaterial(
         uiEngine,
         renderer,
         materialBlurPercent = LocalSettingsCardBlurPercent.current,
-        renderQuality = LocalSettingsRenderQuality.current
+        renderQuality = renderQuality
     )
-    val phase = LocalSettingsCardDynamicGlowPhase.current
-    val activeGlow = LocalSettingsDynamicGlowActive.current &&
-        renderer == SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow
-    val glowModel = SettingsSurfaceMaterialPolicy.dynamicGlowMotion(
-        phaseRadians = phase,
-        quality = LocalSettingsRenderQuality.current,
-        visible = activeGlow,
-        reduceMotion = LocalSettingsMotionSpeed.current == 0,
-        secondarySurface = variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    var glassPointerDown by remember { mutableStateOf(false) }
+    var glassTouchX by remember { mutableFloatStateOf(0.50f) }
+    var glassTouchY by remember { mutableFloatStateOf(0.38f) }
+    val glassTouchProgress by animateFloatAsState(
+        targetValue = if (
+            renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
+            motionSpeed != 0 &&
+            glassPointerDown
+        ) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = settingsMotionSpringStiffness(520f, motionSpeed),
+            visibilityThreshold = 0.001f
+        ),
+        label = "settings-frosted-surface-touch"
     )
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val outlineColor = MaterialTheme.colorScheme.outline
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceTintColor = MaterialTheme.colorScheme.surfaceTint
-    val sharedBackdrop = LocalSettingsBackdrop.current
+    val frostedOptics = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics(
+        tokens = tokens,
+        quality = renderQuality,
+        isLight = isLight,
+        interactionProgress = glassTouchProgress
+    )
     val opacityFactor = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
         SettingsSurfaceMaterialPolicy.Scene.ExpandableCard,
@@ -5971,51 +7159,9 @@ private fun Modifier.settingsSceneMaterial(
     val effectiveFallbackAlpha = modifierFallbackAlpha * opacityFactor
     val fallback = when (renderer) {
         SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> containerColor.copy(alpha = effectiveFallbackAlpha)
-        SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow -> if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) {
-            containerColor.copy(alpha = glowModel.secondaryTintAlpha * effectiveFallbackAlpha)
-        } else Color.Transparent
-        SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
-        SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass -> containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha)
+        SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha)
     }
-    val materialBase = clip(shape)
-        .then(
-            when {
-                renderer == SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass && sharedBackdrop != null -> {
-                    Modifier.drawBackdrop(
-                        backdrop = sharedBackdrop,
-                        shape = { shape },
-                        effects = {
-                            vibrancy()
-                            blur(tokens.blurRadiusDp.dp.toPx())
-                        },
-                        highlight = { Highlight.Default.copy(alpha = tokens.highlightAlpha.coerceAtLeast(0.20f)) },
-                        innerShadow = { InnerShadow(radius = 4.dp, alpha = if (isLight) 0.14f else 0.20f) },
-                        onDrawSurface = {
-                            val neutralSurface = if (isLight) Color.White else Color.Black
-                            drawRect(neutralSurface.copy(alpha = (if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.10f else 0.075f) * opacityFactor))
-                        }
-                    )
-                }
-                renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass && sharedBackdrop != null -> {
-                    Modifier.drawBackdrop(
-                        backdrop = sharedBackdrop,
-                        shape = { shape },
-                        effects = { blur(tokens.blurRadiusDp.dp.toPx()) },
-                        highlight = { Highlight.Default.copy(alpha = tokens.highlightAlpha.coerceAtLeast(0.14f)) },
-                        innerShadow = { InnerShadow(radius = 3.dp, alpha = if (isLight) 0.10f else 0.16f) },
-                        onDrawSurface = {
-                            val neutralSurface = if (isLight) Color.White else Color.Black
-                            drawRect(
-                                neutralSurface.copy(
-                                    alpha = (if (variant == SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay) 0.12f else 0.095f) * opacityFactor
-                                )
-                            )
-                        }
-                    )
-                }
-                else -> Modifier.background(fallback)
-            }
-        )
+    val materialBase = clip(shape).background(fallback)
     return materialBase
         .drawWithCache {
             val radius = tokens.cornerRadiusDp.dp.toPx()
@@ -6025,10 +7171,14 @@ private fun Modifier.settingsSceneMaterial(
             val primary = containerColor
             val tertiary = if (containerColor.luminance() >= 0.5f) lerp(containerColor, Color.Black, 0.34f) else lerp(containerColor, Color.White, 0.34f)
             val border = when (renderer) {
-                SettingsSurfaceMaterialPolicy.Renderer.DynamicGlow -> primary.copy(alpha = tokens.borderAlpha.coerceAtLeast(0.18f))
-                SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
-                SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass -> Color.White.copy(alpha = if (isLight) 0.16f else 0.09f)
-                SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> outlineColor.copy(alpha = tokens.borderAlpha)
+                SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> Color.White.copy(alpha = if (isLight) 0.16f else 0.09f)
+                SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> outlineColor.copy(
+                    alpha = if (miuixUi) {
+                        tokens.borderAlpha.coerceAtMost(if (isLight) 0.10f else 0.14f)
+                    } else {
+                        tokens.borderAlpha
+                    }
+                )
             }
             val material3Tonal = if (material3Ui && renderer == SettingsSurfaceMaterialPolicy.Renderer.FollowSolid &&
                 variant != SettingsSurfaceMaterialPolicy.Variant.PageBackground
@@ -6046,53 +7196,103 @@ private fun Modifier.settingsSceneMaterial(
             ) {
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isLight) 0.18f else 0.055f),
+                        Color.White.copy(alpha = if (isLight) 0.075f else 0.035f),
                         Color.Transparent,
-                        Color.Black.copy(alpha = if (isLight) 0.020f else 0.10f)
+                        if (isLight) {
+                            surfaceTintColor.copy(alpha = 0.022f)
+                        } else {
+                            Color.Black.copy(alpha = 0.045f)
+                        }
                     )
                 )
             } else null
-            val glow = if (activeGlow) Brush.radialGradient(
-                listOf(
-                    Color.White.copy(alpha = glowModel.ambientAlpha * 0.64f * dynamicGlowAlpha),
-                    primary.copy(alpha = glowModel.ambientAlpha * dynamicGlowAlpha),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * glowModel.primaryX, size.height * glowModel.primaryY),
-                radius = size.maxDimension * 0.92f
-            ) else null
-            val secondaryGlow = if (activeGlow && glowModel.drawSecondary) Brush.radialGradient(
-                listOf(
-                    tertiary.copy(alpha = glowModel.ambientAlpha * 0.58f * dynamicGlowAlpha),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * glowModel.secondaryX, size.height * glowModel.secondaryY),
-                radius = size.maxDimension * 0.68f
-            ) else null
-            val liquidCaustic = if (renderer == SettingsSurfaceMaterialPolicy.Renderer.LiquidGlass) {
+            val frostedSheen = if (renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass) {
                 Brush.linearGradient(
                     listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = if (isLight) 0.18f else 0.10f),
-                        primary.copy(alpha = 0.08f),
+                        Color.White.copy(alpha = frostedOptics.sheenAlpha),
+                        primaryColor.copy(alpha = frostedOptics.sheenAlpha * if (isLight) 0.38f else 0.52f),
                         Color.Transparent
                     ),
-                    start = Offset(-size.width * 0.12f, -size.height * 0.18f),
-                    end = Offset(size.width * 0.76f, size.height * 1.08f)
+                    start = Offset(-size.width * 0.10f, -size.height * 0.16f),
+                    end = Offset(size.width * 0.82f, size.height * 1.04f)
+                )
+            } else null
+            val frostedTouchBloom = if (
+                renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
+                glassTouchProgress > 0.001f
+            ) {
+                Brush.radialGradient(
+                    listOf(
+                        Color.White.copy(alpha = glassTouchProgress * frostedOptics.touchBloomAlpha * if (isLight) 1.00f else 0.72f),
+                        primaryColor.copy(alpha = glassTouchProgress * frostedOptics.touchBloomAlpha * if (isLight) 0.42f else 0.60f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * glassTouchX, size.height * glassTouchY),
+                    radius = size.maxDimension * (0.30f + glassTouchProgress * 0.08f)
+                )
+            } else null
+            val frostedRim = if (renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass) {
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = frostedOptics.rimAlpha * if (isLight) 1.00f else 0.74f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = if (isLight) 0.020f else 0.060f)
+                    ),
+                    start = Offset(size.width * 0.08f, 0f),
+                    end = Offset(size.width * 0.92f, size.height)
                 )
             } else null
             onDrawBehind {
-                drawRoundRect(highlight, cornerRadius = CornerRadius(radius, radius))
+                if (tokens.highlightAlpha > 0f) {
+                    drawRoundRect(highlight, cornerRadius = CornerRadius(radius, radius))
+                }
                 material3Tonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
                 miuixTonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
-                liquidCaustic?.let {
+                frostedSheen?.let {
                     drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus)
                 }
-                glow?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus) }
-                secondaryGlow?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus) }
+                frostedTouchBloom?.let {
+                    drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus)
+                }
+                frostedRim?.let {
+                    drawRoundRect(
+                        it,
+                        style = Stroke(width = 0.92.dp.toPx()),
+                        cornerRadius = CornerRadius(radius, radius)
+                    )
+                }
                 drawRoundRect(border, style = Stroke(width = 1.dp.toPx()), cornerRadius = CornerRadius(radius, radius))
             }
         }
+        .then(
+            if (
+                renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
+                motionSpeed != 0
+            ) {
+                Modifier.pointerInput(scene, renderQuality) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        fun updateTouch(position: Offset) {
+                            val width = size.width.coerceAtLeast(1)
+                            val height = size.height.coerceAtLeast(1)
+                            glassTouchX = (position.x / width).coerceIn(0f, 1f)
+                            glassTouchY = (position.y / height).coerceIn(0f, 1f)
+                        }
+                        updateTouch(down.position)
+                        glassPointerDown = true
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            updateTouch(change.position)
+                        } while (change.pressed)
+                        glassPointerDown = false
+                    }
+                }
+            } else {
+                Modifier
+            }
+        )
 }
 
 @Composable
@@ -6110,8 +7310,8 @@ private fun Modifier.settingsSecondarySurfaceMaterial(
         renderQuality = LocalSettingsRenderQuality.current
     )
     val stableCorner = tokens.cornerRadiusDp
-    // Secondary popups/menus share the scene renderer: frosted/liquid use a light shared-backdrop
-    // equivalent, dynamic glow uses the single page clock, and no popup creates its own backdrop/lens.
+    // Secondary popups/menus share the scene renderer: frosted surfaces use the page haze source,
+    // dynamic glow uses the single page clock, and popups avoid creating extra material samplers.
     // Brush.verticalGradient is applied inside settingsSceneMaterial with stableCorner-token geometry.
     return settingsSceneMaterial(
         scene = SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
@@ -6229,7 +7429,7 @@ private fun AnchoredChoiceMenu(
         shape = menuShape,
         containerColor = Color.Transparent,
         tonalElevation = 0.dp,
-        shadowElevation = 10.dp
+        shadowElevation = 2.dp
     ) {
         // DropdownMenu already owns its bounded vertical scroll container. Wrapping its content in
         // another menu column caused two ScrollNodes to be measured through Popup with an infinite
@@ -6306,44 +7506,142 @@ private fun ConfigCategoryDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val normalizedSelected = remember(selected) { normalizeConfigSelectionIds(selected) }
+    val expandedGroups = remember {
+        mutableStateMapOf<String, Boolean>().apply {
+            ConfigSelection.groups.forEach { put(it.category.id, false) }
+        }
+    }
+    fun setGroupSelected(group: ConfigSelectionGroup, checked: Boolean) {
+        val ids = group.leaves.mapTo(linkedSetOf()) { it.id }
+        onSelectedChange(if (checked) normalizedSelected + ids else normalizedSelected - ids)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { M3Text(title, colors.onSurface, 20, FontWeight.SemiBold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-                ConfigCategory.values().forEach { category ->
-                    val checked = category.id in selected
-                    Row(
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton("全选", colors) { onSelectedChange(ConfigSelection.allIds) }
+                    TextButton("清空", colors) { onSelectedChange(emptySet()) }
+                }
+                ConfigSelection.groups.forEach { group ->
+                    val leafIds = group.leaves.mapTo(linkedSetOf()) { it.id }
+                    val selectedCount = leafIds.count { it in normalizedSelected }
+                    val groupChecked = selectedCount == leafIds.size
+                    val groupExpanded = expandedGroups[group.category.id] ?: false
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                onSelectedChange(
-                                    if (checked) selected - category.id else selected + category.id
-                                )
-                            }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(vertical = 3.dp)
+                            .clip(settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.PrimaryCard))
+                            .background(colors.surfaceVariant.copy(alpha = if (selectedCount > 0) 0.30f else 0.18f))
+                            .border(
+                                1.dp,
+                                colors.outline.copy(alpha = if (selectedCount > 0) 0.28f else 0.10f),
+                                settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.PrimaryCard)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { value ->
-                                onSelectedChange(
-                                    if (value) selected + category.id else selected - category.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = groupChecked,
+                                onCheckedChange = { value -> setGroupSelected(group, value) }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .settingsNoRippleClickable { setGroupSelected(group, !groupChecked) }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                M3Text(group.category.title, colors.onSurface, 15, FontWeight.SemiBold)
+                                M3Text(
+                                    "${selectedCount}/${leafIds.size} · ${group.category.summary}",
+                                    colors.onSurfaceVariant,
+                                    12,
+                                    maxLines = 2
                                 )
                             }
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            M3Text(category.title, colors.onSurface, 15, FontWeight.Medium)
-                            M3Text(category.summary, colors.onSurfaceVariant, 12, maxLines = 2)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .settingsNoRippleClickable(
+                                        role = Role.Button,
+                                        onClick = { expandedGroups[group.category.id] = !groupExpanded }
+                                    )
+                                    .semantics {
+                                        contentDescription = if (groupExpanded) {
+                                            "收起${group.category.title}"
+                                        } else {
+                                            "展开${group.category.title}"
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_expand_line),
+                                    contentDescription = null,
+                                    colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .graphicsLayer { rotationZ = if (groupExpanded) 180f else 0f }
+                                )
+                            }
+                        }
+                        AnimatedVisibility(visible = groupExpanded) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 42.dp, top = 6.dp)
+                                    .clip(settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay))
+                                    .background(colors.surface.copy(alpha = 0.28f))
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                group.leaves.forEach { leaf ->
+                                    val checked = leaf.id in normalizedSelected
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onSelectedChange(
+                                                    if (checked) normalizedSelected - leaf.id else normalizedSelected + leaf.id
+                                                )
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { value ->
+                                                onSelectedChange(
+                                                    if (value) normalizedSelected + leaf.id else normalizedSelected - leaf.id
+                                                )
+                                            }
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            M3Text(leaf.title, colors.onSurface, 14, FontWeight.Medium)
+                                            M3Text(leaf.summary, colors.onSurfaceVariant, 12, maxLines = 2)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 M3Text(
-                    "激活码、设备标识和验证时间始终不会导出或覆盖。",
+                    "支持按大类快速选择，也可展开精确到卡片/功能组。激活码、设备标识和验证时间始终不会导出或覆盖。",
                     colors.onSurfaceVariant,
                     12,
-                    maxLines = 2,
+                    maxLines = 4,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -6353,6 +7651,1901 @@ private fun ConfigCategoryDialog(
         containerColor = colors.surface,
         shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
     )
+}
+
+private enum class FirstInstallGuidePageKind {
+    Welcome,
+    Terms,
+    Permissions,
+    Activation,
+    Disclaimer,
+    Complete
+}
+
+private data class FirstInstallGuidePage(
+    val title: String,
+    val summary: String,
+    val badge: String,
+    val headerSubtitle: String,
+    val kind: FirstInstallGuidePageKind
+)
+
+private data class GuideNumberedCopy(
+    val title: String,
+    val body: String
+)
+
+private fun firstInstallGuidePages(): List<FirstInstallGuidePage> = listOf(
+    FirstInstallGuidePage(
+        title = "欢迎使用 WeTyper",
+        summary = "开始使用前，我们会引导你完成必要设置，让 WeTyper 更好地适配当前环境。",
+        badge = "欢迎",
+        headerSubtitle = "欢迎 · 准备开始",
+        kind = FirstInstallGuidePageKind.Welcome
+    ),
+    FirstInstallGuidePage(
+        title = "使用说明",
+        summary = "请先了解 WeTyper 的功能范围、适用环境和使用要求。",
+        badge = "说明",
+        headerSubtitle = "说明 · 了解要求",
+        kind = FirstInstallGuidePageKind.Terms
+    ),
+    FirstInstallGuidePage(
+        title = "权限与环境",
+        summary = "请确认当前设备、输入法和框架环境符合基本使用要求。",
+        badge = "环境",
+        headerSubtitle = "环境 · 检查适配",
+        kind = FirstInstallGuidePageKind.Permissions
+    ),
+    FirstInstallGuidePage(
+        title = "激活 WeTyper",
+        summary = "输入激活码以完成授权。之后也可以在设置中查看授权状态。",
+        badge = "激活",
+        headerSubtitle = "激活 · 确认授权",
+        kind = FirstInstallGuidePageKind.Activation
+    ),
+    FirstInstallGuidePage(
+        title = "使用前请确认",
+        summary = "请确认你已了解模块适用范围、兼容性差异和使用责任。",
+        badge = "确认",
+        headerSubtitle = "确认 · 使用边界",
+        kind = FirstInstallGuidePageKind.Disclaimer
+    ),
+    FirstInstallGuidePage(
+        title = "设置完成",
+        summary = "WeTyper 已准备就绪。你可以进入主界面继续调整输入体验。",
+        badge = "完成",
+        headerSubtitle = "完成 · 开始使用",
+        kind = FirstInstallGuidePageKind.Complete
+    )
+)
+
+@Composable
+private fun FirstInstallGuideScreen(
+    colors: M3Palette,
+    isActivated: Boolean,
+    activationInput: String,
+    activationLoading: Boolean,
+    activationMessage: String?,
+    onActivationInputChange: (String) -> Unit,
+    onActivate: (() -> Unit) -> Unit,
+    onAutoActivate: () -> Unit,
+    onConfirm: () -> Unit,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    val pages = remember { firstInstallGuidePages() }
+    var currentPage by rememberSaveable { mutableIntStateOf(0) }
+    var termsAccepted by rememberSaveable { mutableStateOf(false) }
+    var disclaimerAccepted by rememberSaveable { mutableStateOf(false) }
+    var termsRead by rememberSaveable { mutableStateOf(false) }
+    var disclaimerRead by rememberSaveable { mutableStateOf(false) }
+    var permissionsReviewed by rememberSaveable { mutableStateOf(false) }
+    var autoActivationRequested by rememberSaveable { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    var settledPage by remember { mutableIntStateOf(-1) }
+    val safePage = currentPage.coerceIn(0, pages.lastIndex)
+    val page = pages[safePage]
+    val codeReady = activationCodePlainLength(activationInput) == 16
+
+    fun goBack() {
+        if (safePage > 0) currentPage = safePage - 1 else onExit()
+    }
+
+    fun goNext() {
+        if (safePage < pages.lastIndex) currentPage = safePage + 1 else onConfirm()
+    }
+
+    BackHandler(onBack = ::goBack)
+
+    LaunchedEffect(safePage) {
+        settledPage = -1
+        scrollState.scrollTo(0)
+        awaitFrame()
+        settledPage = safePage
+    }
+    val pageRead by remember(safePage, settledPage, scrollState) {
+        derivedStateOf {
+            settledPage == safePage && (scrollState.maxValue <= 0 || scrollState.value >= scrollState.maxValue - 2)
+        }
+    }
+    LaunchedEffect(safePage, pageRead) {
+        if (!pageRead) return@LaunchedEffect
+        when (page.kind) {
+            FirstInstallGuidePageKind.Terms -> termsRead = true
+            FirstInstallGuidePageKind.Permissions -> permissionsReviewed = true
+            FirstInstallGuidePageKind.Disclaimer -> disclaimerRead = true
+            else -> Unit
+        }
+    }
+    LaunchedEffect(page.kind, isActivated, activationLoading) {
+        if (
+            page.kind == FirstInstallGuidePageKind.Activation &&
+            !isActivated &&
+            !activationLoading &&
+            !autoActivationRequested
+        ) {
+            autoActivationRequested = true
+            onAutoActivate()
+        }
+    }
+
+    val readRequirementMet = when (page.kind) {
+        FirstInstallGuidePageKind.Terms,
+        FirstInstallGuidePageKind.Permissions,
+        FirstInstallGuidePageKind.Disclaimer -> pageRead
+        else -> true
+    }
+    val canContinue = readRequirementMet && when (page.kind) {
+        FirstInstallGuidePageKind.Welcome -> true
+        FirstInstallGuidePageKind.Terms -> termsRead && termsAccepted
+        FirstInstallGuidePageKind.Permissions -> permissionsReviewed
+        FirstInstallGuidePageKind.Activation -> !activationLoading && (isActivated || activationInput.isBlank() || codeReady)
+        FirstInstallGuidePageKind.Disclaimer -> disclaimerRead && disclaimerAccepted
+        FirstInstallGuidePageKind.Complete -> true
+    }
+    val primaryText = when (page.kind) {
+        FirstInstallGuidePageKind.Welcome -> "开始设置"
+        FirstInstallGuidePageKind.Terms -> "同意并继续"
+        FirstInstallGuidePageKind.Permissions -> "继续"
+        FirstInstallGuidePageKind.Activation -> when {
+            activationLoading -> "正在验证..."
+            else -> "继续"
+        }
+        FirstInstallGuidePageKind.Disclaimer -> "确认并继续"
+        FirstInstallGuidePageKind.Complete -> "进入 WeTyper"
+    }
+    val requirementText = when {
+        page.kind == FirstInstallGuidePageKind.Welcome -> "准备好后即可开始。"
+        !readRequirementMet -> "请先阅读到页面底部。"
+        page.kind == FirstInstallGuidePageKind.Terms && !termsAccepted -> "请勾选同意后继续。"
+        page.kind == FirstInstallGuidePageKind.Terms -> "已了解，可以继续。"
+        page.kind == FirstInstallGuidePageKind.Permissions -> "已确认，可以继续。"
+        page.kind == FirstInstallGuidePageKind.Activation && activationLoading -> "正在验证激活码..."
+        page.kind == FirstInstallGuidePageKind.Activation && isActivated -> "已激活，可以继续。"
+        page.kind == FirstInstallGuidePageKind.Activation && activationInput.isNotBlank() && !codeReady -> "激活码格式不正确。"
+        page.kind == FirstInstallGuidePageKind.Activation && activationInput.isBlank() -> "你也可以稍后在设置中完成激活。"
+        page.kind == FirstInstallGuidePageKind.Disclaimer && !disclaimerAccepted -> "请勾选确认后继续。"
+        page.kind == FirstInstallGuidePageKind.Disclaimer -> "已确认，可以继续。"
+        else -> "设置已完成，可以进入 WeTyper。"
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        colors.primaryContainer.copy(alpha = 0.34f),
+                        colors.surface,
+                        colors.surfaceContainer.copy(alpha = 0.98f)
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val wide = maxWidth >= 720.dp || (maxWidth >= 600.dp && maxWidth > maxHeight)
+        val guideMaxHeight = maxHeight
+        val pagePadding = when {
+            maxWidth < 360.dp -> 14.dp
+            maxWidth < 600.dp -> 18.dp
+            else -> 24.dp
+        }
+        val contentMaxWidth = if (wide) 1060.dp else 600.dp
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = pagePadding),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            FirstInstallGuideTopBar(
+                colors = colors,
+                page = page,
+                currentPage = safePage,
+                pageCount = pages.size,
+                onBack = ::goBack,
+                onExit = onExit,
+                modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()
+            )
+            FirstInstallGuideProgress(
+                colors = colors,
+                pageCount = pages.size,
+                currentPage = safePage,
+                modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()
+            )
+            AnimatedContent(
+                targetState = safePage,
+                transitionSpec = {
+                    val direction = if (targetState >= initialState) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                        initialOffsetX = { direction * it / 6 }
+                    ) + fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            targetOffsetX = { -direction * it / 8 }
+                        ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)))
+                },
+                label = "first-install-guide-page",
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(max = contentMaxWidth)
+                    .fillMaxWidth()
+            ) { pageIndex ->
+                val animatedPage = pages[pageIndex]
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(Modifier.height(if (wide) 24.dp else 16.dp))
+                    if (wide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FirstInstallGuideHero(
+                                colors = colors,
+                                page = animatedPage,
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .height(firstInstallGuideHeroHeight(animatedPage.kind, wide, guideMaxHeight))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1.15f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                FirstInstallGuideTitleBlock(animatedPage, colors)
+                                FirstInstallGuidePageBody(
+                                    context = context,
+                                    colors = colors,
+                                    page = animatedPage,
+                                    isActivated = isActivated,
+                                    activationInput = activationInput,
+                                    activationLoading = activationLoading,
+                                    activationMessage = activationMessage,
+                                    activationReady = codeReady,
+                                    termsRead = termsRead,
+                                    termsAccepted = termsAccepted,
+                                    disclaimerRead = disclaimerRead,
+                                    disclaimerAccepted = disclaimerAccepted,
+                                    onTermsAcceptedChange = { termsAccepted = it },
+                                    onDisclaimerAcceptedChange = { disclaimerAccepted = it },
+                                    onActivationInputChange = onActivationInputChange,
+                                    onActivate = { onActivate {} },
+                                    onOpenAppSettings = { openApplicationDetails(context) },
+                                    onOpenInputSettings = { openInputMethodSettings(context) }
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            FirstInstallGuideHero(
+                                colors = colors,
+                                page = animatedPage,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(firstInstallGuideHeroHeight(animatedPage.kind, wide, guideMaxHeight))
+                            )
+                            FirstInstallGuideTitleBlock(animatedPage, colors)
+                            FirstInstallGuidePageBody(
+                                context = context,
+                                colors = colors,
+                                page = animatedPage,
+                                isActivated = isActivated,
+                                activationInput = activationInput,
+                                activationLoading = activationLoading,
+                                activationMessage = activationMessage,
+                                activationReady = codeReady,
+                                termsRead = termsRead,
+                                termsAccepted = termsAccepted,
+                                disclaimerRead = disclaimerRead,
+                                disclaimerAccepted = disclaimerAccepted,
+                                onTermsAcceptedChange = { termsAccepted = it },
+                                onDisclaimerAcceptedChange = { disclaimerAccepted = it },
+                                onActivationInputChange = onActivationInputChange,
+                                onActivate = { onActivate {} },
+                                onOpenAppSettings = { openApplicationDetails(context) },
+                                onOpenInputSettings = { openInputMethodSettings(context) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+            FirstInstallGuideActionBar(
+                colors = colors,
+                primaryText = primaryText,
+                primaryEnabled = canContinue,
+                currentPage = safePage,
+                pageCount = pages.size,
+                hint = requirementText,
+                onBack = ::goBack,
+                onExit = onExit,
+                onPrimary = {
+                    when (page.kind) {
+                        FirstInstallGuidePageKind.Activation -> {
+                            if (!isActivated && activationInput.isNotBlank()) {
+                                onActivate(::goNext)
+                            } else {
+                                goNext()
+                            }
+                        }
+                        FirstInstallGuidePageKind.Complete -> onConfirm()
+                        else -> goNext()
+                    }
+                },
+                modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()
+            )
+        }
+    }
+}
+
+private fun firstInstallGuideHeroHeight(
+    kind: FirstInstallGuidePageKind,
+    wide: Boolean,
+    maxHeight: Dp
+): Dp {
+    val compact = maxHeight < 620.dp
+    return when {
+        wide -> when (kind) {
+            FirstInstallGuidePageKind.Welcome -> 230.dp
+            FirstInstallGuidePageKind.Activation,
+            FirstInstallGuidePageKind.Complete -> 220.dp
+            FirstInstallGuidePageKind.Terms,
+            FirstInstallGuidePageKind.Permissions,
+            FirstInstallGuidePageKind.Disclaimer -> 204.dp
+        }
+        compact -> when (kind) {
+            FirstInstallGuidePageKind.Welcome,
+            FirstInstallGuidePageKind.Activation,
+            FirstInstallGuidePageKind.Complete -> 132.dp
+            FirstInstallGuidePageKind.Terms,
+            FirstInstallGuidePageKind.Permissions,
+            FirstInstallGuidePageKind.Disclaimer -> 112.dp
+        }
+        else -> when (kind) {
+            FirstInstallGuidePageKind.Welcome -> 184.dp
+            FirstInstallGuidePageKind.Activation,
+            FirstInstallGuidePageKind.Complete -> 176.dp
+            FirstInstallGuidePageKind.Terms,
+            FirstInstallGuidePageKind.Permissions,
+            FirstInstallGuidePageKind.Disclaimer -> 150.dp
+        }
+    }
+}
+
+private fun openApplicationDetails(context: Context) {
+    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(intent) }
+}
+
+private fun openInputMethodSettings(context: Context) {
+    runCatching {
+        context.startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS))
+    }
+}
+
+@Composable
+private fun FirstInstallGuideTopBar(
+    colors: M3Palette,
+    page: FirstInstallGuidePage,
+    currentPage: Int,
+    pageCount: Int,
+    onBack: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 92.dp)
+            .padding(top = 10.dp, bottom = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MaterialTextButton(
+                onClick = if (currentPage == 0) onExit else onBack,
+                shape = SettingsSceneShapeTokens.Capsule,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                M3Text(if (currentPage == 0) "退出" else "返回", colors.primary, 15, FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(4.dp))
+            FirstInstallGuideKeyboardIcon(colors)
+            Spacer(Modifier.width(10.dp))
+            M3Text(
+                "WeTyper 首次设置",
+                colors.onSurface,
+                18,
+                FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1
+            )
+            StatusChip(
+                text = "${currentPage + 1}/$pageCount",
+                colors = colors,
+                tone = colors.primary
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        M3Text(
+            page.headerSubtitle,
+            colors.onSurfaceVariant,
+            13,
+            FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 60.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideKeyboardIcon(colors: M3Palette) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.primaryContainer.copy(alpha = 0.62f))
+            .border(1.dp, colors.primary.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(22.dp)) {
+            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val keyColor = colors.primary
+            drawRoundRect(
+                color = keyColor.copy(alpha = 0.95f),
+                topLeft = Offset(2.5.dp.toPx(), 5.dp.toPx()),
+                size = Size(17.dp.toPx(), 12.5.dp.toPx()),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                style = stroke
+            )
+            drawLine(
+                color = keyColor.copy(alpha = 0.82f),
+                start = Offset(5.8.dp.toPx(), 8.7.dp.toPx()),
+                end = Offset(16.2.dp.toPx(), 8.7.dp.toPx()),
+                strokeWidth = 1.7.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = keyColor.copy(alpha = 0.82f),
+                start = Offset(5.8.dp.toPx(), 12.dp.toPx()),
+                end = Offset(12.4.dp.toPx(), 12.dp.toPx()),
+                strokeWidth = 1.7.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = keyColor.copy(alpha = 0.86f),
+                radius = 1.25.dp.toPx(),
+                center = Offset(16.2.dp.toPx(), 12.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+private fun FirstInstallGuideProgress(
+    colors: M3Palette,
+    pageCount: Int,
+    currentPage: Int,
+    modifier: Modifier = Modifier
+) {
+    val targetProgress = ((currentPage + 1).toFloat() / pageCount.toFloat()).coerceIn(0f, 1f)
+    val progress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "first-install-guide-progress"
+    )
+    Column(modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(SettingsSceneShapeTokens.Capsule)
+                .background(colors.surfaceVariant)
+                .semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(targetProgress, 0f..1f)
+                    contentDescription = "首次使用向导进度 ${currentPage + 1}/$pageCount"
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .clip(SettingsSceneShapeTokens.Capsule)
+                    .background(colors.primary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FirstInstallGuideTitleBlock(page: FirstInstallGuidePage, colors: M3Palette) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusChip(text = page.badge, colors = colors, tone = colors.primary)
+            Spacer(Modifier.width(8.dp))
+            M3Text("首次设置", colors.onSurfaceVariant, 14, FontWeight.SemiBold, maxLines = 1)
+        }
+        Spacer(Modifier.height(12.dp))
+        M3Text(page.title, colors.onSurface, 31, FontWeight.Bold, maxLines = 2)
+        Spacer(Modifier.height(8.dp))
+        OnboardingBodyText(page.summary, colors.onSurfaceVariant, maxLines = 4)
+    }
+}
+
+@Composable
+private fun FirstInstallGuidePageBody(
+    context: Context,
+    colors: M3Palette,
+    page: FirstInstallGuidePage,
+    isActivated: Boolean,
+    activationInput: String,
+    activationLoading: Boolean,
+    activationMessage: String?,
+    activationReady: Boolean,
+    termsRead: Boolean,
+    termsAccepted: Boolean,
+    disclaimerRead: Boolean,
+    disclaimerAccepted: Boolean,
+    onTermsAcceptedChange: (Boolean) -> Unit,
+    onDisclaimerAcceptedChange: (Boolean) -> Unit,
+    onActivationInputChange: (String) -> Unit,
+    onActivate: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenInputSettings: () -> Unit
+) {
+    when (page.kind) {
+        FirstInstallGuidePageKind.Welcome -> FirstInstallGuideWelcomePage(colors)
+        FirstInstallGuidePageKind.Terms -> FirstInstallGuideTermsPage(
+            colors = colors,
+            readToEnd = termsRead,
+            accepted = termsAccepted,
+            onAcceptedChange = onTermsAcceptedChange
+        )
+        FirstInstallGuidePageKind.Permissions -> FirstInstallGuidePermissionPage(
+            context = context,
+            colors = colors,
+            onOpenAppSettings = onOpenAppSettings,
+            onOpenInputSettings = onOpenInputSettings
+        )
+        FirstInstallGuidePageKind.Activation -> FirstInstallGuideActivationPage(
+            context = context,
+            colors = colors,
+            isActivated = isActivated,
+            input = activationInput,
+            loading = activationLoading,
+            message = activationMessage,
+            activationReady = activationReady,
+            onInputChange = onActivationInputChange,
+            onActivate = onActivate
+        )
+        FirstInstallGuidePageKind.Disclaimer -> FirstInstallGuideDisclaimerPage(
+            colors = colors,
+            readToEnd = disclaimerRead,
+            accepted = disclaimerAccepted,
+            onAcceptedChange = onDisclaimerAcceptedChange
+        )
+        FirstInstallGuidePageKind.Complete -> FirstInstallGuideCompletePage(colors, isActivated)
+    }
+}
+
+@Composable
+private fun FirstInstallGuideWelcomePage(colors: M3Palette) {
+    GuideCard(colors = colors, title = "即将完成") {
+        listOf(
+            "了解模块功能与适用环境",
+            "检查框架作用域与输入法状态",
+            "完成激活或稍后激活",
+            "确认使用边界与兼容性说明"
+        ).forEach { item ->
+            FirstInstallGuideChecklistItem(text = item, colors = colors)
+        }
+        Spacer(Modifier.height(8.dp))
+        OnboardingBodyText(
+            "完成后将进入主界面。后续你仍可在设置中调整相关选项。",
+            colors.onSurfaceVariant,
+            maxLines = 4
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideTermsPage(
+    colors: M3Palette,
+    readToEnd: Boolean,
+    accepted: Boolean,
+    onAcceptedChange: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    GuideCard(colors = colors, title = "模块说明") {
+        OnboardingBodyText("使用 WeTyper 前，请确认你已了解以下内容：", colors.onSurfaceVariant, maxLines = 3)
+        Spacer(Modifier.height(10.dp))
+        listOf(
+            GuideNumberedCopy("功能定位", "用于增强输入法体验，提供效率优化、界面美化和相关辅助设置能力。"),
+            GuideNumberedCopy("适用环境", "面向 Android 12 及以上系统。系统版本、厂商系统、输入法版本和框架环境都会影响实际效果。"),
+            GuideNumberedCopy("兼容性差异", "不同厂商系统策略并不一致，部分功能表现可能存在差异。HarmonyOS / 鸿蒙系统环境较特殊，请谨慎使用。"),
+            GuideNumberedCopy("框架作用域", "请在 LSPosed、NPatch 或对应免 root 框架中启用 WeTyper，并勾选目标输入法进程。"),
+            GuideNumberedCopy("正规渠道", "请通过指定正规渠道获取 WeTyper。非授权转发、倒卖或二次销售获取的资源，可能无法获得支持。"),
+            GuideNumberedCopy("禁止行为", "禁止倒卖、泄露、公开传播或恶意扩散本资源。违规行为可能导致账号限制、拉黑或影响后续维护。"),
+            GuideNumberedCopy("使用责任", "因个人系统环境、框架配置、输入法版本、改包名、第三方 ROM 或不当操作导致的问题，由使用者自行承担。")
+        ).forEachIndexed { index, copy ->
+            FirstInstallGuideNumberedItem(index + 1, copy.title, copy.body, colors)
+        }
+        Spacer(Modifier.height(12.dp))
+        GuideSubCard(colors) {
+            M3Text("版本与更新", colors.onSurface, 14, FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            OnboardingBodyText(
+                "当前模块版本：${context.moduleVersionLabel()}\n适用系统：Android 12 及以上\n更新说明：后续功能变化、适配调整和重要提醒会通过更新日志说明。",
+                colors.onSurfaceVariant,
+                maxLines = 5
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        OnboardingCheckRow(
+            text = "我已了解并同意以上使用说明",
+            colors = colors,
+            checked = accepted,
+            enabled = readToEnd,
+            onCheckedChange = onAcceptedChange
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuidePermissionPage(
+    context: Context,
+    colors: M3Palette,
+    onOpenAppSettings: () -> Unit,
+    onOpenInputSettings: () -> Unit
+) {
+    val androidReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val networkGranted = remember(context) {
+        context.checkCallingOrSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
+    }
+    GuideCard(colors = colors, title = "检查项") {
+        PermissionStatusItem(
+            colors = colors,
+            title = "Android 系统版本",
+            description = "WeTyper 面向 Android 12 及以上系统。较低版本可能影响基础功能。",
+            requiredLabel = "必要",
+            status = if (androidReady) "已满足" else "版本过低",
+            statusColor = if (androidReady) colors.success else colors.error,
+            actionText = "查看系统",
+            onAction = onOpenAppSettings
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "框架作用域",
+            description = "请在 LSPosed、NPatch 或对应免 root 框架中启用 WeTyper，并勾选目标输入法进程。",
+            requiredLabel = "必要",
+            status = "需要确认",
+            statusColor = colors.primary,
+            actionText = "去确认",
+            onAction = onOpenAppSettings
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "目标输入法",
+            description = "请确认目标输入法已安装并可正常打开。改包名或修改版输入法可能需要重新适配。",
+            requiredLabel = "必要",
+            status = "请确认",
+            statusColor = colors.primary,
+            actionText = "输入法设置",
+            onAction = onOpenInputSettings
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "网络访问",
+            description = "用于激活验证、授权状态检查和更新信息获取。",
+            requiredLabel = "按需",
+            status = if (networkGranted) "已声明" else "按需使用",
+            statusColor = if (networkGranted) colors.success else colors.primary,
+            actionText = "应用设置",
+            onAction = onOpenAppSettings
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "文件导入导出",
+            description = "用于配置备份、恢复、日志导出，以及选择壁纸、字体、图标等资源。",
+            requiredLabel = "按需",
+            status = "使用时授权",
+            statusColor = colors.primary,
+            actionText = "应用设置",
+            onAction = onOpenAppSettings
+        )
+        Spacer(Modifier.height(10.dp))
+        OnboardingBodyText(
+            "改包名输入法、修改版输入法或 HarmonyOS / 鸿蒙系统可能存在兼容性差异，建议启用后重载输入法并确认功能是否生效。",
+            colors.onSurfaceVariant,
+            maxLines = 5
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideActivationPage(
+    context: Context,
+    colors: M3Palette,
+    isActivated: Boolean,
+    input: String,
+    loading: Boolean,
+    message: String?,
+    activationReady: Boolean,
+    onInputChange: (String) -> Unit,
+    onActivate: () -> Unit
+) {
+    GuideCard(colors = colors, title = "激活码") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                M3Text(
+                    if (isActivated) "当前设备已激活" else "请输入你的激活码",
+                    if (isActivated) colors.success else colors.onSurface,
+                    16,
+                    FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+                OnboardingBodyText(
+                    if (isActivated) {
+                        "授权状态已保存，可以继续完成首次设置。"
+                    } else {
+                        "激活码由 16 位字母或数字组成，系统会自动大写并按 4 位分组。"
+                    },
+                    colors.onSurfaceVariant,
+                    maxLines = 4
+                )
+            }
+            StatusChip(
+                text = if (isActivated) "已激活" else "待激活",
+                colors = colors,
+                tone = if (isActivated) colors.success else colors.primary
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            enabled = !isActivated && !loading,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+            textStyle = TextStyle(
+                color = colors.onSurface,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 56.dp),
+            placeholder = { M3Text("XXXX-XXXX-XXXX-XXXX", colors.onSurfaceVariant.copy(alpha = 0.72f), 15) },
+            supportingText = {
+                M3Text(
+                    when {
+                        isActivated -> "授权已完成。"
+                        input.isBlank() -> "请输入激活码，或稍后在设置中完成激活。"
+                        activationReady -> "格式正确，可以验证。"
+                        else -> "当前已输入 ${activationCodePlainLength(input)}/16 位。"
+                    },
+                    if (activationReady || isActivated) colors.success else colors.onSurfaceVariant,
+                    12,
+                    maxLines = 1
+                )
+            },
+            shape = RoundedCornerShape(18.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = colors.onSurface,
+                unfocusedTextColor = colors.onSurface,
+                focusedBorderColor = colors.primary,
+                unfocusedBorderColor = colors.outline.copy(alpha = 0.42f),
+                cursorColor = colors.primary,
+                focusedContainerColor = colors.surface.copy(alpha = 0.68f),
+                unfocusedContainerColor = colors.surface.copy(alpha = 0.58f)
+            )
+        )
+        if (message != null) {
+            Spacer(Modifier.height(8.dp))
+            OnboardingBodyText(
+                message,
+                if (message.startsWith("✅")) colors.success else colors.error,
+                maxLines = 3
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MaterialButton(
+                onClick = onActivate,
+                enabled = !isActivated && !loading && activationReady,
+                shape = SettingsSceneShapeTokens.Capsule,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    disabledContainerColor = colors.surfaceVariant.copy(alpha = 0.42f),
+                    disabledContentColor = colors.onSurfaceVariant.copy(alpha = 0.54f)
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                M3Text(
+                    if (loading) "验证中..." else "验证激活码",
+                    if (!isActivated && !loading && activationReady) colors.onPrimaryContainer else colors.onSurfaceVariant.copy(alpha = 0.54f),
+                    15,
+                    FontWeight.Bold
+                )
+            }
+            MaterialTextButton(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)
+                        ?.coerceToText(context)
+                        ?.toString()
+                        .orEmpty()
+                    if (text.isNotBlank()) onInputChange(text)
+                },
+                enabled = !isActivated && !loading,
+                shape = SettingsSceneShapeTokens.Capsule
+            ) {
+                M3Text("粘贴", if (!isActivated && !loading) colors.primary else colors.onSurfaceVariant, 14, FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirstInstallGuideDisclaimerPage(
+    colors: M3Palette,
+    readToEnd: Boolean,
+    accepted: Boolean,
+    onAcceptedChange: (Boolean) -> Unit
+) {
+    GuideCard(colors = colors, title = "使用边界说明") {
+        listOf(
+            GuideNumberedCopy("模块用途", "WeTyper 是一个输入法增强模块，用于提升输入体验，并提供效率优化、界面美化和相关辅助设置能力。"),
+            GuideNumberedCopy("系统要求", "WeTyper 面向 Android 12 及以上系统。不同 Android 版本、厂商系统和输入法版本可能会影响实际效果。"),
+            GuideNumberedCopy("兼容性差异", "由于各厂商系统策略不同，部分功能可能会有设备差异。HarmonyOS / 鸿蒙系统环境较特殊，请谨慎使用。"),
+            GuideNumberedCopy("环境影响", "框架版本、作用域配置、目标输入法状态、改包名输入法、修改版输入法、第三方 ROM 或系统限制，都可能影响模块是否正常生效。"),
+            GuideNumberedCopy("资源保护", "请勿二次销售、倒卖、泄露、公开传播或恶意扩散本资源。违规行为可能导致账号拉黑，并可能影响后续维护与更新。"),
+            GuideNumberedCopy("使用责任", "继续使用即表示你已理解上述说明，并愿意自行承担因个人环境、错误配置、非正规来源、系统差异或不当操作导致的风险与后果。")
+        ).forEachIndexed { index, copy ->
+            FirstInstallGuideNumberedItem(index + 1, copy.title, copy.body, colors)
+        }
+        Spacer(Modifier.height(12.dp))
+        GuideSubCard(colors) {
+            M3Text("补充说明", colors.onSurface, 14, FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            OnboardingBodyText(
+                "如后续版本调整功能范围、适配情况或使用说明，请以更新日志和发布说明为准。",
+                colors.onSurfaceVariant,
+                maxLines = 4
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        OnboardingCheckRow(
+            text = "我已了解并接受上述说明",
+            colors = colors,
+            checked = accepted,
+            enabled = readToEnd,
+            onCheckedChange = onAcceptedChange
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideCompletePage(colors: M3Palette, isActivated: Boolean) {
+    GuideCard(colors = colors, title = "设置摘要") {
+        FirstInstallGuideChecklistItem("使用说明已确认", colors)
+        FirstInstallGuideChecklistItem("权限与环境已检查", colors)
+        FirstInstallGuideChecklistItem(
+            if (isActivated) "授权状态：已激活" else "授权状态：稍后激活",
+            colors
+        )
+        FirstInstallGuideChecklistItem("兼容性说明已了解", colors)
+        Spacer(Modifier.height(10.dp))
+        OnboardingBodyText(
+            "进入主界面后，你可以继续调整键盘增强、效率优化和界面美化相关设置。后续版本变化可在更新日志中查看。",
+            colors.onSurfaceVariant,
+            maxLines = 5
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideHero(
+    colors: M3Palette,
+    page: FirstInstallGuidePage,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(34.dp)
+    val dark = colors.background.luminance() < 0.5f
+    var entered by remember(page.kind) { mutableStateOf(false) }
+    LaunchedEffect(page.kind) { entered = true }
+    val enterProgress by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+        label = "first-install-guide-hero-enter"
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "first-install-guide-hero-breathe")
+    val breathe by infiniteTransition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "first-install-guide-hero-breathe-offset"
+    )
+    val motionAmount = when (page.kind) {
+        FirstInstallGuidePageKind.Welcome,
+        FirstInstallGuidePageKind.Activation,
+        FirstInstallGuidePageKind.Complete -> breathe
+        else -> 0f
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = enterProgress
+                translationY = (1f - enterProgress) * 12.dp.toPx()
+                val settleScale = 0.985f + 0.015f * enterProgress
+                scaleX = settleScale
+                scaleY = settleScale
+            }
+            .semantics { contentDescription = "${page.title} 引导插画" },
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (dark) 0.07f else 0.32f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawFirstInstallGuideBanner(
+                    kind = page.kind,
+                    colors = colors,
+                    dark = dark,
+                    motion = motionAmount
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawFirstInstallGuideBanner(
+    kind: FirstInstallGuidePageKind,
+    colors: M3Palette,
+    dark: Boolean,
+    motion: Float
+) {
+    drawGuideBannerBackground(colors, dark)
+    val w = size.width
+    val h = size.height
+    val lift = motion * h * 0.012f
+    when (kind) {
+        FirstInstallGuidePageKind.Welcome -> {
+            drawGuideInputPanel(colors, dark, w * 0.23f, h * 0.17f + lift, w * 0.54f, h * 0.34f)
+            drawGuideKeyboard(colors, dark, w * 0.18f, h * 0.58f - lift, w * 0.64f, h * 0.26f, primaryAction = true)
+            drawGuideDocumentBadge(colors, dark, Offset(w * 0.18f, h * 0.33f - lift * 0.4f), w * 0.13f)
+            drawGuideShieldBadge(colors, dark, Offset(w * 0.82f, h * 0.34f + lift * 0.5f), w * 0.13f)
+        }
+        FirstInstallGuidePageKind.Terms -> {
+            drawGuideDocumentPanel(colors, dark, w * 0.25f, h * 0.17f, w * 0.50f, h * 0.58f, checkLine = true)
+            drawGuideDocumentBadge(colors, dark, Offset(w * 0.22f, h * 0.38f), w * 0.12f)
+            drawGuideLockBadge(colors, dark, Offset(w * 0.78f, h * 0.34f), w * 0.12f)
+        }
+        FirstInstallGuidePageKind.Permissions -> {
+            drawGuideStatusPanel(colors, dark, w * 0.27f, h * 0.17f, w * 0.46f, h * 0.59f)
+            drawGuideShieldBadge(colors, dark, Offset(w * 0.20f, h * 0.45f), w * 0.13f)
+            drawGuideCheckCircle(colors, dark, Offset(w * 0.80f, h * 0.42f), w * 0.06f, filled = true)
+        }
+        FirstInstallGuidePageKind.Activation -> {
+            drawGuideLicenseCard(colors, dark, w * 0.25f, h * 0.23f + lift * 0.3f, w * 0.50f, h * 0.50f)
+            drawGuideKeyBadge(colors, dark, Offset(w * 0.23f, h * 0.31f + lift), w * 0.13f)
+            drawGuideLockBadge(colors, dark, Offset(w * 0.79f, h * 0.57f - lift * 0.5f), w * 0.12f)
+        }
+        FirstInstallGuidePageKind.Disclaimer -> {
+            drawGuideDocumentPanel(colors, dark, w * 0.30f, h * 0.22f, w * 0.42f, h * 0.50f, checkLine = false)
+            drawGuideShieldBadge(colors, dark, Offset(w * 0.24f, h * 0.50f), w * 0.13f)
+            drawGuideCheckCircle(colors, dark, Offset(w * 0.78f, h * 0.38f), w * 0.055f, filled = true)
+        }
+        FirstInstallGuidePageKind.Complete -> {
+            drawGuideCheckCircle(colors, dark, Offset(w * 0.50f, h * 0.31f + lift), w * 0.105f, filled = false)
+            drawGuideInputPanel(colors, dark, w * 0.30f, h * 0.47f + lift * 0.3f, w * 0.40f, h * 0.20f, compact = true)
+            drawGuideKeyboard(colors, dark, w * 0.21f, h * 0.68f - lift, w * 0.58f, h * 0.18f, primaryAction = true)
+        }
+    }
+    drawRect(
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (dark) 0.06f else 0.30f),
+            0.28f to Color.Transparent,
+            1f to Color.Transparent
+        )
+    )
+}
+
+private fun DrawScope.drawGuideBannerBackground(colors: M3Palette, dark: Boolean) {
+    val top = if (dark) Color(0xFF151B2A) else Color(0xFFF8FAFF)
+    val middle = if (dark) Color(0xFF12223A) else Color(0xFFEFF5FF)
+    val bottom = if (dark) Color(0xFF0D3537) else Color(0xFFDDE7FF)
+    val tealAccent = lerp(colors.primary, colors.success, 0.42f)
+    drawRect(
+        Brush.verticalGradient(
+            0f to top,
+            0.52f to middle,
+            1f to bottom
+        )
+    )
+    drawCircle(
+        color = colors.primary.copy(alpha = if (dark) 0.18f else 0.16f),
+        radius = size.minDimension * 0.62f,
+        center = Offset(size.width * 0.52f, size.height * 0.12f)
+    )
+    drawCircle(
+        color = tealAccent.copy(alpha = if (dark) 0.14f else 0.12f),
+        radius = size.minDimension * 0.38f,
+        center = Offset(size.width * 0.62f, size.height * 0.86f)
+    )
+}
+
+private fun DrawScope.drawGuideSoftCard(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    radius: Float,
+    fill: Color = if (dark) Color(0xFF1A2638) else Color.White,
+    strokeColor: Color = if (dark) Color.White.copy(alpha = 0.09f) else colors.outline.copy(alpha = 0.28f)
+) {
+    drawRoundRect(
+        color = Color.Black.copy(alpha = if (dark) 0.18f else 0.08f),
+        topLeft = Offset(left, top + height * 0.055f),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(radius, radius)
+    )
+    drawRoundRect(
+        color = fill,
+        topLeft = Offset(left, top),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(radius, radius)
+    )
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (dark) 0.10f else 0.42f),
+            0.42f to Color.Transparent,
+            1f to Color.Transparent
+        ),
+        topLeft = Offset(left, top),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(radius, radius)
+    )
+    drawRoundRect(
+        color = strokeColor,
+        topLeft = Offset(left, top),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(radius, radius),
+        style = Stroke(width = 1.dp.toPx())
+    )
+}
+
+private fun DrawScope.drawGuideInputPanel(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    compact: Boolean = false
+) {
+    val radius = height * 0.18f
+    drawGuideSoftCard(colors, dark, left, top, width, height, radius)
+    val barY = top + height * 0.18f
+    val dotR = height * 0.022f
+    repeat(3) { index ->
+        drawCircle(
+            color = colors.primary.copy(alpha = 0.30f + index * 0.08f),
+            radius = dotR,
+            center = Offset(left + width * (0.10f + index * 0.055f), barY)
+        )
+    }
+    val fieldLeft = left + width * 0.12f
+    val fieldTop = top + height * if (compact) 0.34f else 0.34f
+    val fieldHeight = height * if (compact) 0.28f else 0.24f
+    drawRoundRect(
+        color = if (dark) Color(0xFF243349) else Color(0xFFF3F6FF),
+        topLeft = Offset(fieldLeft, fieldTop),
+        size = Size(width * 0.76f, fieldHeight),
+        cornerRadius = CornerRadius(fieldHeight * 0.46f, fieldHeight * 0.46f)
+    )
+    drawRoundRect(
+        color = colors.primary.copy(alpha = 0.56f),
+        topLeft = Offset(fieldLeft + width * 0.08f, fieldTop + fieldHeight * 0.40f),
+        size = Size(width * 0.36f, fieldHeight * 0.16f),
+        cornerRadius = CornerRadius(fieldHeight * 0.08f, fieldHeight * 0.08f)
+    )
+    drawLine(
+        color = colors.primary.copy(alpha = 0.92f),
+        start = Offset(fieldLeft + width * 0.50f, fieldTop + fieldHeight * 0.28f),
+        end = Offset(fieldLeft + width * 0.50f, fieldTop + fieldHeight * 0.72f),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round
+    )
+    if (!compact) {
+        val tealAccent = lerp(colors.primary, colors.success, 0.42f)
+        repeat(3) { index ->
+            val lineWidth = width * listOf(0.52f, 0.40f, 0.30f)[index]
+            drawRoundRect(
+                color = listOf(colors.primary, colors.onSurfaceVariant, tealAccent)[index].copy(alpha = if (dark) 0.28f else 0.22f),
+                topLeft = Offset(fieldLeft, top + height * (0.68f + index * 0.095f)),
+                size = Size(lineWidth, height * 0.035f),
+                cornerRadius = CornerRadius(height * 0.018f, height * 0.018f)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawGuideKeyboard(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    primaryAction: Boolean
+) {
+    val radius = height * 0.17f
+    drawGuideSoftCard(
+        colors = colors,
+        dark = dark,
+        left = left,
+        top = top,
+        width = width,
+        height = height,
+        radius = radius,
+        fill = if (dark) Color(0xFF202C3E) else Color(0xFFEFF4FF)
+    )
+    val padX = width * 0.08f
+    val keyGap = width * 0.018f
+    val rowHeight = height * 0.18f
+    val rowGap = height * 0.09f
+    val keyFill = if (dark) Color(0xFF314056) else Color.White
+    repeat(3) { row ->
+        val count = if (row == 2) 6 else if (row == 1) 8 else 9
+        val rowWidth = width - padX * 2f - if (row == 2) width * 0.20f else 0f
+        val keyWidth = (rowWidth - keyGap * (count - 1)) / count
+        val startX = left + (width - rowWidth) / 2f
+        val rowY = top + height * 0.19f + row * (rowHeight + rowGap)
+        repeat(count) { index ->
+            val isAction = primaryAction && row == 2 && index == count - 1
+            drawRoundRect(
+                color = if (isAction) colors.primary else keyFill,
+                topLeft = Offset(startX + index * (keyWidth + keyGap), rowY),
+                size = Size(keyWidth, rowHeight),
+                cornerRadius = CornerRadius(rowHeight * 0.32f, rowHeight * 0.32f)
+            )
+            if (isAction) {
+                drawGuideCheckMark(
+                    color = colors.onPrimary,
+                    center = Offset(startX + index * (keyWidth + keyGap) + keyWidth * 0.50f, rowY + rowHeight * 0.52f),
+                    size = rowHeight * 0.32f,
+                    stroke = 2.dp.toPx()
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawGuideDocumentPanel(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    checkLine: Boolean
+) {
+    drawGuideSoftCard(colors, dark, left, top, width, height, height * 0.12f)
+    val iconSize = height * 0.18f
+    drawRoundRect(
+        color = colors.primary.copy(alpha = if (dark) 0.22f else 0.14f),
+        topLeft = Offset(left + width * 0.12f, top + height * 0.13f),
+        size = Size(iconSize, iconSize),
+        cornerRadius = CornerRadius(iconSize * 0.28f, iconSize * 0.28f)
+    )
+    repeat(4) { index ->
+        drawRoundRect(
+            color = (if (index == 0) colors.primary else colors.onSurfaceVariant).copy(alpha = if (dark) 0.34f else 0.24f),
+            topLeft = Offset(left + width * 0.12f, top + height * (0.42f + index * 0.105f)),
+            size = Size(width * listOf(0.58f, 0.68f, 0.50f, 0.38f)[index], height * 0.035f),
+            cornerRadius = CornerRadius(height * 0.018f, height * 0.018f)
+        )
+    }
+    if (checkLine) {
+        val checkH = height * 0.11f
+        drawRoundRect(
+            color = colors.primary.copy(alpha = 0.88f),
+            topLeft = Offset(left + width * 0.24f, top + height * 0.78f),
+            size = Size(width * 0.52f, checkH),
+            cornerRadius = CornerRadius(checkH * 0.50f, checkH * 0.50f)
+        )
+        drawGuideCheckMark(
+            color = colors.onPrimary,
+            center = Offset(left + width * 0.33f, top + height * 0.835f),
+            size = checkH * 0.28f,
+            stroke = 2.dp.toPx()
+        )
+    }
+}
+
+private fun DrawScope.drawGuideStatusPanel(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float
+) {
+    drawGuideSoftCard(colors, dark, left, top, width, height, height * 0.12f)
+    repeat(4) { index ->
+        val rowTop = top + height * (0.17f + index * 0.19f)
+        val tealAccent = lerp(colors.primary, colors.success, 0.42f)
+        val dotColor = when (index) {
+            0, 2 -> colors.success
+            1 -> colors.primary
+            else -> tealAccent
+        }
+        drawCircle(
+            color = dotColor.copy(alpha = 0.20f),
+            radius = height * 0.045f,
+            center = Offset(left + width * 0.18f, rowTop + height * 0.035f)
+        )
+        drawGuideCheckMark(
+            color = dotColor,
+            center = Offset(left + width * 0.18f, rowTop + height * 0.035f),
+            size = height * 0.030f,
+            stroke = 1.8.dp.toPx()
+        )
+        drawRoundRect(
+            color = colors.onSurfaceVariant.copy(alpha = if (dark) 0.34f else 0.24f),
+            topLeft = Offset(left + width * 0.30f, rowTop),
+            size = Size(width * listOf(0.46f, 0.36f, 0.50f, 0.42f)[index], height * 0.035f),
+            cornerRadius = CornerRadius(height * 0.018f, height * 0.018f)
+        )
+        drawRoundRect(
+            color = dotColor.copy(alpha = if (dark) 0.28f else 0.18f),
+            topLeft = Offset(left + width * 0.30f, rowTop + height * 0.065f),
+            size = Size(width * 0.24f, height * 0.028f),
+            cornerRadius = CornerRadius(height * 0.014f, height * 0.014f)
+        )
+    }
+}
+
+private fun DrawScope.drawGuideLicenseCard(
+    colors: M3Palette,
+    dark: Boolean,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float
+) {
+    drawGuideSoftCard(colors, dark, left, top, width, height, height * 0.13f)
+    drawRoundRect(
+        color = colors.primary.copy(alpha = if (dark) 0.30f else 0.18f),
+        topLeft = Offset(left + width * 0.14f, top + height * 0.18f),
+        size = Size(width * 0.34f, height * 0.05f),
+        cornerRadius = CornerRadius(height * 0.025f, height * 0.025f)
+    )
+    val dotRadius = height * 0.028f
+    val startX = left + width * 0.18f
+    val gap = width * 0.085f
+    repeat(8) { index ->
+        drawCircle(
+            color = colors.onSurfaceVariant.copy(alpha = if (dark) 0.42f else 0.32f),
+            radius = dotRadius,
+            center = Offset(startX + index * gap, top + height * 0.48f)
+        )
+    }
+    val checkH = height * 0.13f
+    drawRoundRect(
+        color = colors.primary.copy(alpha = 0.92f),
+        topLeft = Offset(left + width * 0.25f, top + height * 0.70f),
+        size = Size(width * 0.50f, checkH),
+        cornerRadius = CornerRadius(checkH * 0.50f, checkH * 0.50f)
+    )
+    drawGuideCheckMark(
+        color = colors.onPrimary,
+        center = Offset(left + width * 0.36f, top + height * 0.765f),
+        size = checkH * 0.30f,
+        stroke = 2.dp.toPx()
+    )
+}
+
+private fun DrawScope.drawGuideFloatingCard(
+    colors: M3Palette,
+    dark: Boolean,
+    center: Offset,
+    size: Float,
+    content: DrawScope.(Float, Float, Float) -> Unit
+) {
+    val left = center.x - size / 2f
+    val top = center.y - size / 2f
+    drawGuideSoftCard(
+        colors = colors,
+        dark = dark,
+        left = left,
+        top = top,
+        width = size,
+        height = size,
+        radius = size * 0.26f,
+        fill = if (dark) Color(0xFF1F2D42) else Color.White
+    )
+    content(left, top, size)
+}
+
+private fun DrawScope.drawGuideDocumentBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
+    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
+        val pageLeft = left + card * 0.30f
+        val pageTop = top + card * 0.24f
+        val pageW = card * 0.40f
+        val pageH = card * 0.50f
+        drawRoundRect(
+            color = colors.primary.copy(alpha = 0.18f),
+            topLeft = Offset(pageLeft, pageTop),
+            size = Size(pageW, pageH),
+            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f)
+        )
+        repeat(3) { index ->
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.58f),
+                topLeft = Offset(pageLeft + pageW * 0.20f, pageTop + pageH * (0.28f + index * 0.18f)),
+                size = Size(pageW * (0.58f - index * 0.09f), pageH * 0.055f),
+                cornerRadius = CornerRadius(pageH * 0.03f, pageH * 0.03f)
+            )
+        }
+        drawGuideCheckMark(
+            color = colors.success,
+            center = Offset(left + card * 0.68f, top + card * 0.70f),
+            size = card * 0.11f,
+            stroke = 2.dp.toPx()
+        )
+    }
+}
+
+private fun DrawScope.drawGuideShieldBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
+    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
+        val tealAccent = lerp(colors.primary, colors.success, 0.42f)
+        val shield = Path().apply {
+            moveTo(left + card * 0.50f, top + card * 0.22f)
+            lineTo(left + card * 0.72f, top + card * 0.32f)
+            lineTo(left + card * 0.66f, top + card * 0.62f)
+            quadraticTo(left + card * 0.50f, top + card * 0.78f, left + card * 0.34f, top + card * 0.62f)
+            lineTo(left + card * 0.28f, top + card * 0.32f)
+            close()
+        }
+        drawPath(shield, tealAccent.copy(alpha = if (dark) 0.36f else 0.24f))
+        drawPath(shield, tealAccent, style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round))
+        drawGuideCheckMark(
+            color = tealAccent,
+            center = Offset(left + card * 0.50f, top + card * 0.52f),
+            size = card * 0.11f,
+            stroke = 2.2.dp.toPx()
+        )
+    }
+}
+
+private fun DrawScope.drawGuideLockBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
+    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
+        val bodyLeft = left + card * 0.31f
+        val bodyTop = top + card * 0.46f
+        val bodyW = card * 0.38f
+        val bodyH = card * 0.26f
+        drawArc(
+            color = colors.primary,
+            startAngle = 202f,
+            sweepAngle = 136f,
+            useCenter = false,
+            topLeft = Offset(left + card * 0.35f, top + card * 0.23f),
+            size = Size(card * 0.30f, card * 0.34f),
+            style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round)
+        )
+        drawRoundRect(
+            color = colors.primary.copy(alpha = 0.22f),
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f)
+        )
+        drawRoundRect(
+            color = colors.primary,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyW, bodyH),
+            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+        drawCircle(colors.primary, card * 0.025f, Offset(left + card * 0.50f, top + card * 0.59f))
+    }
+}
+
+private fun DrawScope.drawGuideKeyBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
+    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
+        val keyColor = colors.primary
+        val head = Offset(left + card * 0.36f, top + card * 0.42f)
+        drawCircle(
+            color = keyColor.copy(alpha = 0.18f),
+            radius = card * 0.13f,
+            center = head
+        )
+        drawCircle(
+            color = keyColor,
+            radius = card * 0.13f,
+            center = head,
+            style = Stroke(width = 2.2.dp.toPx())
+        )
+        drawLine(
+            color = keyColor,
+            start = Offset(left + card * 0.48f, top + card * 0.45f),
+            end = Offset(left + card * 0.72f, top + card * 0.58f),
+            strokeWidth = 3.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = keyColor,
+            start = Offset(left + card * 0.62f, top + card * 0.53f),
+            end = Offset(left + card * 0.58f, top + card * 0.64f),
+            strokeWidth = 2.4.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = keyColor,
+            start = Offset(left + card * 0.70f, top + card * 0.57f),
+            end = Offset(left + card * 0.66f, top + card * 0.69f),
+            strokeWidth = 2.4.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+private fun DrawScope.drawGuideCheckCircle(
+    colors: M3Palette,
+    dark: Boolean,
+    center: Offset,
+    radius: Float,
+    filled: Boolean
+) {
+    drawCircle(
+        color = colors.success.copy(alpha = if (dark) 0.18f else 0.14f),
+        radius = radius * 1.26f,
+        center = center
+    )
+    drawCircle(
+        color = if (filled) colors.success.copy(alpha = 0.18f) else Color.Transparent,
+        radius = radius,
+        center = center
+    )
+    drawCircle(
+        color = colors.success,
+        radius = radius,
+        center = center,
+        style = Stroke(width = maxOf(2.dp.toPx(), radius * 0.12f))
+    )
+    drawGuideCheckMark(
+        color = colors.success,
+        center = center,
+        size = radius * 0.43f,
+        stroke = maxOf(2.2.dp.toPx(), radius * 0.12f)
+    )
+}
+
+private fun DrawScope.drawGuideCheckMark(color: Color, center: Offset, size: Float, stroke: Float) {
+    drawLine(
+        color = color,
+        start = Offset(center.x - size * 0.90f, center.y - size * 0.02f),
+        end = Offset(center.x - size * 0.24f, center.y + size * 0.62f),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = color,
+        start = Offset(center.x - size * 0.24f, center.y + size * 0.62f),
+        end = Offset(center.x + size * 0.96f, center.y - size * 0.70f),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round
+    )
+}
+
+private fun firstInstallGuideHeroRes(kind: FirstInstallGuidePageKind, dark: Boolean): Int =
+    when (kind) {
+        FirstInstallGuidePageKind.Welcome -> if (dark) {
+            R.drawable.art_setup_welcome_dark
+        } else {
+            R.drawable.art_setup_welcome
+        }
+        FirstInstallGuidePageKind.Terms -> if (dark) {
+            R.drawable.art_setup_terms_dark
+        } else {
+            R.drawable.art_setup_terms
+        }
+        FirstInstallGuidePageKind.Permissions -> if (dark) {
+            R.drawable.art_setup_permissions_dark
+        } else {
+            R.drawable.art_setup_permissions
+        }
+        FirstInstallGuidePageKind.Activation -> if (dark) {
+            R.drawable.art_setup_activation_dark
+        } else {
+            R.drawable.art_setup_activation
+        }
+        FirstInstallGuidePageKind.Disclaimer -> if (dark) {
+            R.drawable.art_setup_disclaimer_dark
+        } else {
+            R.drawable.art_setup_disclaimer
+        }
+        FirstInstallGuidePageKind.Complete -> if (dark) {
+            R.drawable.art_setup_complete_dark
+        } else {
+            R.drawable.art_setup_complete
+        }
+    }
+
+@Composable
+private fun GuideCard(
+    colors: M3Palette,
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(24.dp)
+    val dark = colors.background.luminance() < 0.5f
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            ),
+        shape = shape,
+        color = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        0f to if (dark) lerp(colors.surface, Color.White, 0.08f) else Color.White,
+                        1f to if (dark) lerp(colors.surface, Color.Black, 0.08f) else lerp(colors.surface, colors.surfaceContainer, 0.35f)
+                    )
+                )
+                .border(1.dp, colors.outline.copy(alpha = if (dark) 0.12f else 0.18f), shape)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp)
+            ) {
+                M3Text(title, colors.onSurface, 20, FontWeight.Bold, maxLines = 2)
+                Spacer(Modifier.height(16.dp))
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideSubCard(colors: M3Palette, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surfaceVariant.copy(alpha = 0.24f))
+            .border(1.dp, colors.outline.copy(alpha = 0.14f), shape)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
+    }
+}
+
+@Composable
+private fun OnboardingBodyText(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 8
+) {
+    Text(
+        text = text,
+        modifier = modifier.fillMaxWidth(),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            color = color,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            lineHeight = 22.sp,
+            letterSpacing = 0.sp
+        )
+    )
+}
+
+@Composable
+private fun FirstInstallGuideChecklistItem(text: String, colors: M3Palette) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(22.dp)
+                .clip(SettingsSceneShapeTokens.Circle)
+                .background(colors.success.copy(alpha = 0.12f))
+                .border(1.dp, colors.success.copy(alpha = 0.24f), SettingsSceneShapeTokens.Circle),
+            contentAlignment = Alignment.Center
+        ) {
+            M3Text("✓", colors.success, 13, FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.width(10.dp))
+        OnboardingBodyText(text, colors.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 3)
+    }
+}
+
+@Composable
+private fun FirstInstallGuideNumberedItem(index: Int, title: String, body: String, colors: M3Palette) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(30.dp)
+                .clip(SettingsSceneShapeTokens.Circle)
+                .background(colors.primary.copy(alpha = 0.10f))
+                .border(1.dp, colors.primary.copy(alpha = 0.18f), SettingsSceneShapeTokens.Circle),
+            contentAlignment = Alignment.Center
+        ) {
+            M3Text(index.toString(), colors.primary, 14, FontWeight.Bold, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            M3Text(title, colors.onSurface, 15, FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.height(3.dp))
+            OnboardingBodyText(body, colors.onSurfaceVariant, maxLines = 5)
+        }
+    }
+}
+
+@Composable
+private fun PermissionStatusItem(
+    colors: M3Palette,
+    title: String,
+    description: String,
+    requiredLabel: String,
+    status: String,
+    statusColor: Color,
+    actionText: String?,
+    onAction: (() -> Unit)?
+) {
+    GuideSubCard(colors) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            M3Text(title, colors.onSurface, 16, FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+            Spacer(Modifier.width(10.dp))
+            StatusChip(status, colors, statusColor)
+        }
+        Spacer(Modifier.height(7.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            StatusChip(requiredLabel, colors, colors.primary)
+        }
+        Spacer(Modifier.height(7.dp))
+        OnboardingBodyText(description, colors.onSurfaceVariant, maxLines = 4)
+        if (actionText != null && onAction != null) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                MaterialTextButton(
+                    onClick = onAction,
+                    shape = SettingsSceneShapeTokens.Capsule,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    M3Text(actionText, colors.primary, 13, FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun OnboardingCheckRow(
+    text: String,
+    colors: M3Palette,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (enabled) colors.primary.copy(alpha = 0.07f) else colors.surfaceVariant.copy(alpha = 0.32f))
+            .border(
+                1.dp,
+                if (enabled) colors.primary.copy(alpha = 0.18f) else colors.outline.copy(alpha = 0.12f),
+                RoundedCornerShape(18.dp)
+            )
+            .clickable(enabled = enabled, role = Role.Checkbox) { onCheckedChange(!checked) }
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .semantics {
+                contentDescription = text
+                if (!enabled) disabled()
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (enabled) onCheckedChange(it) },
+            enabled = enabled
+        )
+        M3Text(
+            text,
+            if (enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.58f),
+            13,
+            FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            maxLines = 3
+        )
+    }
+}
+
+@Composable
+private fun StatusChip(text: String, colors: M3Palette, tone: Color) {
+    Surface(
+        shape = SettingsSceneShapeTokens.Capsule,
+        color = tone.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tone.copy(alpha = 0.18f))
+    ) {
+        M3Text(
+            text,
+            tone,
+            12,
+            FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            maxLines = 1,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun FirstInstallGuideActionBar(
+    colors: M3Palette,
+    primaryText: String,
+    primaryEnabled: Boolean,
+    currentPage: Int,
+    pageCount: Int,
+    hint: String,
+    onBack: () -> Unit,
+    onExit: () -> Unit,
+    onPrimary: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val buttonContainer by animateColorAsState(
+        targetValue = if (primaryEnabled) colors.primary else colors.surfaceVariant.copy(alpha = 0.44f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "first-install-guide-primary-container"
+    )
+    val buttonContent by animateColorAsState(
+        targetValue = if (primaryEnabled) colors.onPrimary else colors.onSurfaceVariant.copy(alpha = 0.54f),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "first-install-guide-primary-content"
+    )
+    Column(
+        modifier = modifier
+            .drawWithCache {
+                val line = colors.outline.copy(alpha = 0.08f)
+                onDrawBehind {
+                    drawRect(
+                        color = line,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, 1.dp.toPx())
+                    )
+                }
+            }
+            .padding(top = 12.dp, bottom = 12.dp)
+    ) {
+        OnboardingBodyText(hint, colors.onSurfaceVariant, maxLines = 2)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MaterialTextButton(
+                onClick = onExit,
+                shape = SettingsSceneShapeTokens.Capsule,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                M3Text("退出", colors.primary, 16, FontWeight.SemiBold)
+            }
+            if (currentPage > 0) {
+                MaterialTextButton(
+                    onClick = onBack,
+                    shape = SettingsSceneShapeTokens.Capsule,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    M3Text("上一步", colors.primary, 16, FontWeight.SemiBold)
+                }
+            } else {
+                Spacer(Modifier.weight(0.4f))
+            }
+            MaterialButton(
+                onClick = onPrimary,
+                enabled = primaryEnabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp),
+                shape = SettingsSceneShapeTokens.Capsule,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = buttonContainer,
+                    contentColor = buttonContent,
+                    disabledContainerColor = buttonContainer,
+                    disabledContentColor = buttonContent
+                ),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                M3Text(
+                    primaryText,
+                    buttonContent,
+                    16,
+                    FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -6436,18 +9629,6 @@ private fun restoreConfigBackupTransactional(
                 json.getJSONObject(ActionConfig.PERSONALIZATION_PREFS_NAME),
                 ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories
             ) || changed
-        }
-        if (!changed && json.has("swipe_actions")) {
-            changed = applyJsonToPrefs(
-                json.getJSONObject("swipe_actions"),
-                ActionConfig.prefs(context), ActionConfig.PREFS_NAME, categories
-            )
-        }
-        if (!changed && json.has("wetype_settings")) {
-            changed = applyJsonToPrefs(
-                json.getJSONObject("wetype_settings"),
-                ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories
-            )
         }
         if (json.has("resources")) {
             changed = restoreResourceBundle(context, json.getJSONObject("resources"), categories) || changed
@@ -6632,7 +9813,7 @@ private fun WebDavBackupCard(
                     status = "恢复中…"
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) {
-                            restoreConfigBackupTransactional(context, sanitized, ConfigCategory.allIds)
+                            restoreConfigBackupTransactional(context, sanitized, ConfigSelection.allIds)
                         }
                         if (ok) onRestoreApplied()
                         status = if (ok) "恢复完成" else "恢复失败，已自动回滚"
@@ -6790,12 +9971,13 @@ private fun WebDavSettingsDialog(
 }
 
 private fun exportConfigToJson(context: Context): String {
-    val categories = ConfigCategory.allIds
+    val categories = normalizeConfigSelectionIds(ConfigSelection.allIds)
     return JSONObject()
         .put("schema", 1)
         .put("app", "WeTyper")
         .put("exported_at", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
-        .put("categories", org.json.JSONArray(categories.sorted()))
+        .put("categories", org.json.JSONArray(selectedConfigCategoryIds(categories).sorted()))
+        .put("selections", org.json.JSONArray(categories.sorted()))
         .put(ActionConfig.PREFS_NAME, prefsToJson(ActionConfig.prefs(context), ActionConfig.PREFS_NAME, categories))
         .put(ActionConfig.PERSONALIZATION_PREFS_NAME, prefsToJson(ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories))
         .put("resources", exportResourceBundle(context, categories))
@@ -6973,15 +10155,20 @@ private fun Header(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val miuix = LocalSettingsUiEngine.current == 1
-    val horizontalPadding = if (miuix) 22.dp else 26.dp
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPadding, vertical = if (miuix) 6.dp else 8.dp)
     ) {
-        val availableHeaderWidth = maxWidth
+        val horizontalPadding = when {
+            maxWidth < 380.dp -> 6.dp
+            maxWidth < 600.dp -> 8.dp
+            miuix -> 12.dp
+            else -> 14.dp
+        }
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = if (miuix) 6.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (miuix) 6.dp else 8.dp)
         ) {
             Box(
@@ -7107,19 +10294,22 @@ private fun ResponsiveSettingsTwoColumnLayout(
         }
         return
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(SettingsTabletLayoutPolicy.TABLET_PANE_GAP_DP.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(
-            Modifier.weight(1f).widthIn(min = 0.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) { left() }
-        Column(
-            Modifier.weight(1f).widthIn(min = 0.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) { right() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val widthDp = maxWidth.value.roundToInt()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(SettingsTabletLayoutPolicy.twoPaneGapDp(widthDp).dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                Modifier.weight(1f).widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsTabletLayoutPolicy.listVerticalSpacingDp(widthDp).dp)
+            ) { left() }
+            Column(
+                Modifier.weight(1f).widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsTabletLayoutPolicy.listVerticalSpacingDp(widthDp).dp)
+            ) { right() }
+        }
     }
 }
 
@@ -7259,8 +10449,7 @@ private fun TopbarStatusCapsule(
                     SettingsTopbarStatusPolicy.Kind.Idle -> if (moduleUserEnabled) colors.surface else colors.error
                 },
                 shape,
-                modifierFallbackAlpha = 0.52f,
-                dynamicGlowAlpha = 0.55f
+                modifierFallbackAlpha = 0.52f
             )
             .heightIn(min = 34.dp)
             .widthIn(min = 34.dp)
@@ -7721,8 +10910,7 @@ private fun TopbarActionCluster(
                 } else {
                     Modifier.border(1.dp, colors.outline.copy(alpha = 0.12f), shape)
                 }
-            )
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f)),
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TitlebarSearchAffordance(
@@ -7778,6 +10966,9 @@ private fun TitlebarSearchAffordance(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val miuix = LocalSettingsUiEngine.current
+    val shape = SettingsSceneShapeTokens.control(miuix)
+    val smallShape = SettingsSceneShapeTokens.control(miuix, small = true)
     LaunchedEffect(expanded) {
         if (expanded) {
             // Wait until the expanded field is measured and attached. Reusing the same
@@ -7794,7 +10985,6 @@ private fun TitlebarSearchAffordance(
     Box(
         modifier = modifier
             .onSizeChanged { anchorWidthPx = it.width }
-            .animateContentSize(animationSpec = spring())
     ) {
         if (expanded) {
             Row(
@@ -7823,7 +11013,7 @@ private fun TitlebarSearchAffordance(
                         .weight(1f)
                         .heightIn(min = 56.dp)
                         .focusRequester(focusRequester),
-                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true),
+                    shape = smallShape,
                     placeholder = { M3Text("搜索设置", colors.onSurfaceVariant, 12) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
@@ -7838,7 +11028,7 @@ private fun TitlebarSearchAffordance(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                        .clip(smallShape)
                         .clickable {
                             if (query.isBlank()) {
                                 focusManager.clearFocus(force = true)
@@ -7859,7 +11049,7 @@ private fun TitlebarSearchAffordance(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+                    .clip(shape)
                     .clickable { onExpandedChange(true) },
                 contentAlignment = Alignment.Center
             ) {
@@ -7894,7 +11084,7 @@ private fun TitlebarSearchAffordance(
                 shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay),
                 color = Color.Transparent,
                 tonalElevation = 0.dp,
-                shadowElevation = 8.dp
+                shadowElevation = 0.dp
             ) {
                 if (results.isEmpty()) {
                     M3Text(
@@ -8019,7 +11209,7 @@ private fun ModuleMenuAnchor(
                 .width(278.dp)
                 .settingsSecondarySurfaceMaterial(colors.surface),
             shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay),
-            shadowElevation = 12.dp,
+            shadowElevation = 2.dp,
             tonalElevation = 0.dp,
             containerColor = Color.Transparent
         ) {
@@ -8273,12 +11463,12 @@ private fun InlineSegmentedTabs(
                 contentAlignment = Alignment.Center
             ) {
                 M3Text(
-                    text = if (selected) "✓  $label" else label,
+                    text = if (selected) "✓ $label" else label,
                     color = if (selected) colors.primary else colors.onSurfaceVariant,
-                    sizeSp = if (labels.size >= 5) 12 else if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 13 else 14,
+                    sizeSp = if (labels.size >= 4) 12 else if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 13 else 14,
                     weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = if (labels.size >= 4) 6.dp else 8.dp, vertical = 10.dp),
+                    maxLines = 1,
                     textAlign = TextAlign.Center
                 )
             }
@@ -8287,44 +11477,11 @@ private fun InlineSegmentedTabs(
 }
 
 @Composable
-private fun rememberCardDynamicGlowPhase(active: Boolean): Float {
-    if (!active) return (PI * 0.42).toFloat()
-    val motionSpeed = LocalSettingsMotionSpeed.current
-    val transition = rememberInfiniteTransition(label = "settings-card-glow")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(settingsMotionDuration(7_200, motionSpeed), easing = LinearEasing)
-        ),
-        label = "settings-card-glow-phase"
-    )
-    return phase
-}
-
-@Composable
-private fun rememberDynamicGlowPhase(active: Boolean): Float {
-    if (!active) return (PI * 0.42).toFloat()
-    val motionSpeed = LocalSettingsMotionSpeed.current
-    val transition = rememberInfiniteTransition(label = "settings-bottom-glow")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(settingsMotionDuration(6_400, motionSpeed), easing = LinearEasing)
-        ),
-        label = "settings-bottom-glow-phase"
-    )
-    return phase
-}
-
-@Composable
 private fun FloatingSettingsBottomBar(
     labels: List<String>,
     selectedIndex: Int,
     animatedSelectedPosition: Float,
     colors: M3Palette,
-    backdrop: Backdrop,
     effectType: Int,
     visible: Boolean,
     modifier: Modifier = Modifier,
@@ -8337,31 +11494,15 @@ private fun FloatingSettingsBottomBar(
     val miuix = tokens.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val motionSpeed = LocalSettingsMotionSpeed.current
     val renderQuality = LocalSettingsRenderQuality.current.coerceIn(0, 2)
-    val safeEffectType = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effectType)
+    val safeEffectType = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effectType)
     val barHeight = if (miuix) 60 else 64
-    val horizontalInset = if (miuix) 5 else 4
-    val verticalInset = if (miuix) 5 else 4
     val bottomBarGeometry = SettingsBottomBarMaterialPolicy.geometry(
         barHeightDp = barHeight,
         outerCornerDp = tokens.bottomBarCornerDp,
-        horizontalInsetDp = horizontalInset,
-        verticalInsetDp = verticalInset
+        horizontalInsetDp = if (miuix) 5 else 4,
+        verticalInsetDp = if (miuix) 5 else 4
     )
-    val bottomBarMaterialPlan = SettingsBottomBarMaterialPolicy.plan(
-        effect = safeEffectType,
-        capabilities = SettingsBottomBarMaterialPolicy.Capabilities(
-            // The settings page always owns a real LayerBackdrop. Wallpaper presence must not
-            // decide whether refraction is available: the backdrop samples the rendered page.
-            backdropAvailable = safeEffectType != SETTINGS_BOTTOM_BAR_FOLLOW_TONAL,
-            renderEffectAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-            runtimeShaderAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
-            highQualityAllowed = renderQuality >= 1
-        ),
-        visible = visible,
-        // Efficiency quality and hidden bars intentionally freeze decorative glow while
-        // preserving the selected indicator and every input/accessibility path.
-        enabled = renderQuality > 0
-    )
+    val bottomBarMaterialPlan = SettingsBottomBarMaterialPolicy.plan(safeEffectType)
     val effectiveEffectType = when (bottomBarMaterialPlan.renderer) {
         SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass -> SETTINGS_BOTTOM_BAR_FROSTED_GLASS
         else -> SETTINGS_BOTTOM_BAR_FOLLOW_TONAL
@@ -8369,150 +11510,206 @@ private fun FloatingSettingsBottomBar(
     val clampedSelectedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
     val bottomBarScope = rememberCoroutineScope()
     var draggedSelection by remember { mutableStateOf<Float?>(null) }
+    var pointerSelection by remember { mutableStateOf<Float?>(null) }
+    var releaseVelocityItems by remember { mutableFloatStateOf(0f) }
     var lastTapIndex by remember { mutableIntStateOf(-1) }
     var lastTapUptime by remember { mutableStateOf(0L) }
-    val allowsHorizontalMaterialFollow = false
-    // Keep the V270 selection spring in the stable page shell. The bar itself may recompose while
-    // the page changes, but the animated position must never be recreated at the destination.
     val displayedPosition = animatedSelectedPosition.coerceIn(0f, labels.lastIndex.toFloat())
-    val effectiveQuality = renderQuality
+    val interactionPosition = draggedSelection ?: pointerSelection
+    val interactionProgress by animateFloatAsState(
+        targetValue = if (interactionPosition != null) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = settingsMotionSpringStiffness(560f, motionSpeed),
+            visibilityThreshold = 0.001f
+        ),
+        label = "settings-bottom-bar-interaction"
+    )
     val isLightTheme = colors.surface.luminance() >= 0.5f
-    val containerColor = when (effectiveEffectType) {
-        SETTINGS_BOTTOM_BAR_FROSTED_GLASS -> colors.surface.copy(alpha = if (isLightTheme) 0.58f else 0.66f)
-        else -> if (miuix) colors.surfaceContainer else colors.surface
+    val useFrostedGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS
+    val containerColor = when {
+        useFrostedGlassSurface -> colors.surface.copy(alpha = if (isLightTheme) 0.42f else 0.50f)
+        miuix -> colors.surfaceContainer
+        else -> colors.surface
     }
-    val selectedContentColor = colors.primary.copy(alpha = if (isLightTheme) 0.72f else 0.82f)
-    // Keep both selected and unselected bottom-tab content intentionally light; selection is only a small contrast lift.
-    val selectedIconColor = colors.primary.copy(alpha = if (isLightTheme) 0.78f else 0.86f)
+    val selectedContentColor = colors.primary.copy(alpha = if (isLightTheme) 0.74f else 0.84f)
+    val selectedIconColor = colors.primary.copy(alpha = if (isLightTheme) 0.80f else 0.88f)
     val contentColor = colors.onSurfaceVariant.copy(alpha = if (isLightTheme) 0.62f else 0.70f)
-    val shape: Shape = if (miuix) {
-        RoundedRectangle(bottomBarGeometry.outerCornerDp.dp, RoundedCornerStyle.Continuous)
-    } else {
-        SettingsSceneShapeTokens.Capsule
+    val shape: Shape = if (miuix) RoundedCornerShape(bottomBarGeometry.outerCornerDp.dp) else SettingsSceneShapeTokens.Capsule
+    val indicatorShape: Shape = if (miuix) RoundedCornerShape(bottomBarGeometry.capsuleCornerDp.dp) else SettingsSceneShapeTokens.Capsule
+    val hazeState = LocalSettingsHazeState.current
+    val backgroundEnabled = LocalSettingsBackgroundEnabled.current
+    val useHaze = useFrostedGlassSurface && backgroundEnabled && hazeState != null && renderQuality > 0
+    val hazeStyle = remember(colors, tokens, renderQuality) {
+        HazeStyle(
+            blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(18, renderQuality).dp,
+            tint = HazeTint(colors.surface.copy(alpha = if (isLightTheme) 0.30f else 0.36f)),
+            noiseFactor = 0.015f,
+            fallbackTint = HazeTint(containerColor)
+        )
     }
-    val blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(22, effectiveQuality).dp
-    val useGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS
 
     BoxWithConstraints(
         modifier = modifier
             .height(bottomBarGeometry.barHeightDp.dp)
             .clip(shape)
-            .then(
-                when {
-                    bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { shape },
-                        effects = { blur(blurRadius.toPx()) },
-                        highlight = { Highlight.Default.copy(alpha = if (isLightTheme) 0.20f else 0.12f) },
-                        innerShadow = { InnerShadow(radius = 4.dp, alpha = if (isLightTheme) 0.12f else 0.18f) },
-                        onDrawSurface = { drawRect(containerColor.copy(alpha = 0.22f)) }
-                    )
-                    bottomBarMaterialPlan.drawOuterSurface -> Modifier.background(containerColor)
-                    else -> Modifier
+            .then(if (useHaze) Modifier.hazeEffect(state = hazeState, style = hazeStyle) else Modifier.background(containerColor))
+            .drawWithCache {
+                val corner = bottomBarGeometry.outerCornerDp.dp.toPx()
+                val pull = ((interactionPosition ?: displayedPosition) - displayedPosition).coerceIn(-1f, 1f)
+                val frostSheen = Brush.linearGradient(
+                    listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = if (useFrostedGlassSurface) if (isLightTheme) 0.085f else 0.052f else 0.030f),
+                        colors.primary.copy(alpha = if (useFrostedGlassSurface) if (isLightTheme) 0.034f else 0.052f else 0.018f),
+                        Color.Transparent
+                    ),
+                    start = Offset(-size.width * 0.08f, -size.height * 0.20f),
+                    end = Offset(size.width * (0.72f + pull * 0.04f), size.height * 1.08f)
+                )
+                val edge = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isLightTheme) 0.15f else 0.070f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = if (isLightTheme) 0.018f else 0.070f)
+                    ),
+                    start = Offset(size.width * 0.05f, 0f),
+                    end = Offset(size.width * 0.94f, size.height)
+                )
+                val touchBloom = Brush.radialGradient(
+                    listOf(
+                        Color.White.copy(alpha = interactionProgress * if (isLightTheme) 0.050f else 0.034f),
+                        colors.primary.copy(alpha = interactionProgress * if (isLightTheme) 0.026f else 0.044f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * (0.50f + pull * 0.18f), size.height * 0.42f),
+                    radius = size.maxDimension * 0.72f
+                )
+                onDrawBehind {
+                    if (useFrostedGlassSurface) {
+                        drawRoundRect(frostSheen, cornerRadius = CornerRadius(corner, corner), blendMode = BlendMode.Plus)
+                        if (interactionProgress > 0.001f) {
+                            drawRoundRect(touchBloom, cornerRadius = CornerRadius(corner, corner), blendMode = BlendMode.Plus)
+                        }
+                    }
+                    drawRoundRect(edge, style = Stroke(0.95.dp.toPx()), cornerRadius = CornerRadius(corner, corner))
                 }
-            )
+            }
             .border(1.dp, colors.outline.copy(alpha = tokens.bottomBarOutlineAlpha), shape),
         contentAlignment = Alignment.CenterStart
     ) {
         val horizontalPadding = bottomBarGeometry.horizontalInsetDp.dp
-        val verticalPadding = bottomBarGeometry.verticalInsetDp.dp
-        val capsuleCorner = bottomBarGeometry.capsuleCornerDp.dp
-        val horizontalPaddingPx = with(LocalDensity.current) { horizontalPadding.toPx() }
+        val capsuleTopInset = bottomBarGeometry.capsuleTopInsetDp.dp
+        val density = LocalDensity.current
+        val horizontalPaddingPx = with(density) { horizontalPadding.toPx() }
         val containerWidthPx = constraints.maxWidth.toFloat()
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+        val indicatorPosition = (interactionPosition ?: displayedPosition).coerceIn(0f, labels.lastIndex.toFloat())
         val indicatorGeometry = SettingsBottomBarIndicatorPolicy.geometry(
             containerWidthPx = containerWidthPx,
             horizontalPaddingPx = horizontalPaddingPx,
             itemCount = labels.size,
-            selectedPosition = displayedPosition,
+            selectedPosition = indicatorPosition,
             isLtr = isLtr
         )
-        val indicatorShape: Shape = if (miuix) {
-            RoundedRectangle(bottomBarGeometry.capsuleCornerDp.dp, RoundedCornerStyle.Continuous)
-        } else {
-            SettingsSceneShapeTokens.Capsule
-        }
-        val visualSelectedIndex = displayedPosition.roundToInt().coerceIn(0, labels.lastIndex)
+        val visualSelectedIndex = indicatorPosition.roundToInt().coerceIn(0, labels.lastIndex)
+        val pull = (indicatorPosition - displayedPosition).coerceIn(-1f, 1f)
+        val stretchPx = with(density) { (abs(pull) * interactionProgress * 8.dp.toPx()).coerceAtLeast(0f) }
+        val leadPx = if (pull < 0f) -stretchPx * 0.36f else 0f
         val indicatorBase = Modifier
-            .padding(vertical = verticalPadding)
-            .graphicsLayer {
-                translationX = SettingsBottomBarIndicatorPolicy.leftPx(
-                    containerWidthPx = containerWidthPx,
-                    horizontalPaddingPx = horizontalPaddingPx,
-                    itemCount = labels.size,
-                    selectedPosition = displayedPosition,
-                    isLtr = isLtr
-                )
-                // Selection motion is strictly horizontal. No material may lift/drop the capsule.
-            }
-            .height((bottomBarGeometry.barHeightDp - bottomBarGeometry.verticalInsetDp * 2).dp)
-            .width(with(LocalDensity.current) { indicatorGeometry.widthPx.toDp() })
+            .offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), capsuleTopInset.roundToPx()) }
+            .width(with(density) { (indicatorGeometry.widthPx + stretchPx).toDp() })
+            .height(bottomBarGeometry.capsuleHeightDp.dp)
+            .clip(indicatorShape)
         Box(
-            indicatorBase.then(
-                when (effectiveEffectType) {
-                    SETTINGS_BOTTOM_BAR_FROSTED_GLASS -> Modifier
-                        .clip(indicatorShape)
-                        .drawWithCache {
-                            val highlight = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = if (isLightTheme) 0.18f else 0.10f),
-                                    colors.primary.copy(alpha = if (isLightTheme) 0.075f else 0.105f),
-                                    Color.Transparent
-                                )
-                            )
-                            onDrawBehind {
-                                val corner = bottomBarGeometry.capsuleCornerDp.dp.toPx()
-                                drawRoundRect(highlight, cornerRadius = CornerRadius(corner, corner))
-                                drawRoundRect(
-                                    colors.primary.copy(alpha = if (isLightTheme) 0.28f else 0.34f),
-                                    style = Stroke(1.dp.toPx()),
-                                    cornerRadius = CornerRadius(corner, corner)
-                                )
-                                drawRoundRect(
-                                    Color.White.copy(alpha = if (isLightTheme) 0.12f else 0.06f),
-                                    style = Stroke(0.5.dp.toPx()),
-                                    cornerRadius = CornerRadius(corner, corner)
-                                )
-                            }
+            indicatorBase
+                .background(
+                    if (useFrostedGlassSurface) colors.surface.copy(alpha = if (isLightTheme) 0.22f else 0.26f)
+                    else colors.primaryContainer
+                )
+                .drawWithCache {
+                    val corner = bottomBarGeometry.capsuleCornerDp.dp.toPx()
+                    val highlight = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (isLightTheme) 0.20f else 0.105f),
+                            colors.primary.copy(alpha = if (isLightTheme) 0.070f else 0.095f),
+                            Color.Transparent
+                        )
+                    )
+                    val specular = Brush.linearGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = (0.100f + interactionProgress * 0.040f) * if (isLightTheme) 1.00f else 0.72f),
+                            colors.primary.copy(alpha = (0.050f + interactionProgress * 0.028f) * if (isLightTheme) 0.74f else 1.00f),
+                            Color.Transparent
+                        ),
+                        start = Offset(-size.width * 0.18f, -size.height * 0.16f),
+                        end = Offset(size.width * (0.76f + pull * 0.08f), size.height * 1.08f)
+                    )
+                    onDrawBehind {
+                        drawRoundRect(highlight, cornerRadius = CornerRadius(corner, corner))
+                        if (useFrostedGlassSurface) {
+                            drawRoundRect(specular, cornerRadius = CornerRadius(corner, corner), blendMode = BlendMode.Plus)
                         }
-                    else -> Modifier
-                        .clip(indicatorShape)
-                        .background(colors.primaryContainer)
-                        .border(1.dp, colors.primary.copy(alpha = 0.24f), indicatorShape)
+                        drawRoundRect(
+                            colors.primary.copy(alpha = if (isLightTheme) 0.18f else 0.23f),
+                            style = Stroke(1.dp.toPx()),
+                            cornerRadius = CornerRadius(corner, corner)
+                        )
+                        drawRoundRect(
+                            Color.White.copy(alpha = if (isLightTheme) 0.12f else 0.06f),
+                            style = Stroke(0.5.dp.toPx()),
+                            cornerRadius = CornerRadius(corner, corner)
+                        )
+                    }
                 }
-            )
+                .border(1.dp, colors.primary.copy(alpha = 0.24f), indicatorShape)
         )
         Row(
             Modifier
                 .fillMaxSize()
                 .padding(horizontal = horizontalPadding)
                 .pointerInput(labels.size, containerWidthPx, horizontalPaddingPx, isLtr) {
-                    val itemWidth = ((containerWidthPx - horizontalPaddingPx * 2f) / labels.size)
-                        .coerceAtLeast(1f)
+                    val itemWidth = ((containerWidthPx - horizontalPaddingPx * 2f) / labels.size).coerceAtLeast(1f)
+                    val velocityTracker = VelocityTracker()
                     fun pointerPosition(x: Float): Float {
-                        val physical = ((x - horizontalPaddingPx) / itemWidth - 0.5f)
-                            .coerceIn(0f, labels.lastIndex.toFloat())
+                        val physical = ((x - horizontalPaddingPx) / itemWidth - 0.5f).coerceIn(0f, labels.lastIndex.toFloat())
                         return if (isLtr) physical else labels.lastIndex.toFloat() - physical
                     }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var dragged = false
                         var previewPosition = pointerPosition(down.position.x)
+                        releaseVelocityItems = 0f
+                        velocityTracker.resetTracking()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        pointerSelection = previewPosition
                         var latestIndex = previewPosition.roundToInt().coerceIn(0, labels.lastIndex)
-                        // Tonal/frosted keep their committed indicator stationary until the lightweight tab commit.
                         do {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                dragged = true
-                            }
+                            if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             previewPosition = pointerPosition(change.position.x)
+                            pointerSelection = previewPosition
                             latestIndex = previewPosition.roundToInt().coerceIn(0, labels.lastIndex)
-                            if (dragged) change.consume()
+                            if (dragged) {
+                                draggedSelection = previewPosition
+                                change.consume()
+                            }
                         } while (change.pressed)
+                        val velocityItems = ((if (isLtr) velocityTracker.calculateVelocity().x else -velocityTracker.calculateVelocity().x) / itemWidth)
+                            .coerceIn(-5.5f, 5.5f)
+                        if (dragged) {
+                            latestIndex = (previewPosition + velocityItems * 0.22f).roundToInt().coerceIn(0, labels.lastIndex)
+                            releaseVelocityItems = velocityItems
+                        }
                         bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (dragged) onSelect(latestIndex)
+                            pointerSelection = null
                             draggedSelection = null
+                            delay(settingsMotionDuration(220, motionSpeed).toLong())
+                            releaseVelocityItems = 0f
                         }
                     }
                 },
@@ -8531,7 +11728,12 @@ private fun FloatingSettingsBottomBar(
                         val now = SystemClock.uptimeMillis()
                         val doubleTap = index == lastTapIndex && now - lastTapUptime <= 320L
                         val tappingCurrentTab = index == clampedSelectedIndex
+                        pointerSelection = index.toFloat()
                         onSelect(index)
+                        bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            delay(settingsMotionDuration(90, motionSpeed).toLong())
+                            if (pointerSelection?.roundToInt() == index) pointerSelection = null
+                        }
                         if (tappingCurrentTab || doubleTap) {
                             onCollapseExpandedGroups(index)
                             lastTapIndex = -1
@@ -8547,12 +11749,10 @@ private fun FloatingSettingsBottomBar(
     }
 }
 
-private fun bottomBarEffectLabel(effect: Int, uiEngine: Int): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
+
+private fun bottomBarEffectLabel(effect: Int): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
     SETTINGS_BOTTOM_BAR_FROSTED_GLASS -> "毛玻璃"
-    else -> when (uiEngine.coerceIn(0, 1)) {
-        SettingsThemeRendererPolicy.ENGINE_MIUI_X -> "跟随 UI / 实色（MIUI X tonal）"
-        else -> "跟随 UI / 实色（Material 3 tonal）"
-    }
+    else -> "实色"
 }
 
 @Composable
@@ -8565,9 +11765,14 @@ private fun BottomBarEffectDialog(
     onSelect: (Int) -> Unit
 ) {
     if (!expanded) return
+    val solidSummary = if (uiEngine.coerceIn(0, 1) == SettingsThemeRendererPolicy.ENGINE_MIUI_X) {
+        "使用 MIUI X 的实色层级、动态取色与圆润控件规范"
+    } else {
+        "使用 Material 3 的实色层级、动态取色与系统控件规范"
+    }
     val options = listOf(
-        "跟随 UI / 实色 tonal" to "自动使用当前 Material 3 / MIUI X 实色动态取色",
-        "毛玻璃" to "背景模糊、柔和高光"
+        SETTINGS_BOTTOM_BAR_FOLLOW_TONAL to ("实色" to solidSummary),
+        SETTINGS_BOTTOM_BAR_FROSTED_GLASS to ("毛玻璃" to "使用独立毛玻璃模糊、高光与可读性保护")
     )
     val menuProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -8591,16 +11796,5089 @@ private fun BottomBarEffectDialog(
             alpha = 0.70f + 0.30f * menuProgress
         }
     ) {
-        options.forEachIndexed { index, (title, summary) ->
+        options.forEach { (effectValue, option) ->
+            val (title, summary) = option
             AnchoredChoiceItem(
                 title = title,
                 summary = summary,
                 colors = colors,
-                selected = selected == index,
-                onClick = { onSelect(index) }
+                selected = selected == effectValue,
+                onClick = {
+                    onSelect(effectValue)
+                    onDismiss()
+                }
             )
-            if (index != options.lastIndex) M3Divider(colors)
         }
+    }
+}
+
+private fun interfaceEffectStrengthSummary(
+    effect: Int,
+    cardBlurPercent: Int,
+    solidOpacity: Int
+): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
+    SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> "卡片与对话框模糊 $cardBlurPercent%"
+    else -> "实色卡片不透明度 $solidOpacity/255"
+}
+
+@Composable
+private fun SettingsInterfaceEffectCard(
+    modifier: Modifier = Modifier,
+    effect: Int,
+    effectiveRenderer: SettingsSurfaceMaterialPolicy.Renderer,
+    uiEngine: Int,
+    cardBlurPercent: Int,
+    solidOpacity: Int,
+    renderQuality: Int,
+    motionSpeed: Int,
+    colors: M3Palette,
+    menuExpanded: Boolean,
+    strengthExpanded: Boolean,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    onStrengthExpandedChange: (Boolean) -> Unit,
+    onEffectSelect: (Int) -> Unit,
+    onCardBlurChange: (Int) -> Unit,
+    onCardBlurDragEnd: () -> Unit,
+    onSolidOpacityChange: (Int) -> Unit,
+    onSolidOpacityDragEnd: () -> Unit,
+    onRenderQualitySelect: (Int) -> Unit,
+    onMotionSpeedSelect: (Int) -> Unit
+) {
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val safeEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onMenuExpandedChange(true) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                        M3Text("界面效果", colors.onSurface, 16, FontWeight.SemiBold)
+                        Spacer(Modifier.height(3.dp))
+                        M3Text(bottomBarEffectLabel(safeEffect), colors.onSurfaceVariant, 12, maxLines = 2)
+                    }
+                    M3Text("更改", colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
+                }
+                BottomBarEffectDialog(
+                    expanded = menuExpanded,
+                    selected = safeEffect,
+                    uiEngine = uiEngine,
+                    colors = colors,
+                    onDismiss = { onMenuExpandedChange(false) },
+                    onSelect = onEffectSelect
+                )
+            }
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                M3Divider(colors)
+                Spacer(Modifier.height(12.dp))
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val controlsSideBySide = maxWidth >= 520.dp
+                    if (controlsSideBySide) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            SettingsInlineSegmentedControl(
+                                title = "渲染效果质量",
+                                summary = SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)],
+                                labels = listOf("效率", "均衡", "精致"),
+                                selectedIndex = renderQuality,
+                                colors = colors,
+                                modifier = Modifier.weight(1f),
+                                onSelect = onRenderQualitySelect
+                            )
+                            SettingsInlineSegmentedControl(
+                                title = "动画速率",
+                                summary = SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)],
+                                labels = listOf("快速", "均衡", "优雅"),
+                                selectedIndex = motionSpeed,
+                                colors = colors,
+                                modifier = Modifier.weight(1f),
+                                onSelect = onMotionSpeedSelect
+                            )
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            SettingsInlineSegmentedControl("渲染效果质量", SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)], listOf("效率", "均衡", "精致"), renderQuality, colors, Modifier.fillMaxWidth(), onRenderQualitySelect)
+                            SettingsInlineSegmentedControl("动画速率", SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)], listOf("快速", "均衡", "优雅"), motionSpeed, colors, Modifier.fillMaxWidth(), onMotionSpeedSelect)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                M3Divider(colors)
+                Spacer(Modifier.height(8.dp))
+                val iconRotation by animateFloatAsState(
+                    targetValue = if (strengthExpanded) 180f else 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = settingsMotionSpringStiffness(520f, motionSpeed)
+                    ),
+                    label = "settings-interface-effect-strength-chevron"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                        .clickable { onStrengthExpandedChange(!strengthExpanded) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (strengthExpanded) "收起效果强度" else "展开效果强度"
+                        }
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                        M3Text("效果强度", colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        M3Text(
+                            interfaceEffectStrengthSummary(safeEffect, cardBlurPercent, solidOpacity),
+                            colors.onSurfaceVariant,
+                            12,
+                            maxLines = 3
+                        )
+                    }
+                    Image(
+                        painter = painterResource(R.drawable.ic_expand_line),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
+                    )
+                }
+                AnimatedVisibility(
+                    visible = strengthExpanded,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(settingsMotionDuration(160, motionSpeed), easing = EaseOut)),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(settingsMotionDuration(100, motionSpeed), easing = EaseOut))
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        AnimatedContent(targetState = safeEffect, label = "settings-interface-effect-controls") { mode ->
+                            when (mode) {
+                                SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> Column(Modifier.fillMaxWidth()) {
+                                    M3Text("卡片与对话框模糊 · $cardBlurPercent%", colors.onSurface, 14, FontWeight.Medium)
+                                    Spacer(Modifier.height(3.dp))
+                                    M3Text("只作用于主卡片、展开内容和二级对话框；不改变原始背景图或底栏。", colors.onSurfaceVariant, 12, maxLines = 2)
+                                    Spacer(Modifier.height(10.dp))
+                                    UnifiedSliderTrack(
+                                        value = cardBlurPercent,
+                                        min = 0,
+                                        max = 100,
+                                        colors = colors,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onValueChange = onCardBlurChange,
+                                        onInteractionEnd = { onCardBlurDragEnd() }
+                                    )
+                                }
+                                else -> Column(Modifier.fillMaxWidth()) {
+                                    M3Text("实色卡片不透明度 · $solidOpacity/255", colors.onSurface, 14, FontWeight.Medium)
+                                    Spacer(Modifier.height(6.dp))
+                                    UnifiedSliderTrack(
+                                        value = solidOpacity,
+                                        min = 0,
+                                        max = 255,
+                                        colors = colors,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onValueChange = onSolidOpacityChange,
+                                        onInteractionEnd = { onSolidOpacityDragEnd() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsInlineSegmentedControl(
+    title: String,
+    summary: String,
+    labels: List<String>,
+    selectedIndex: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit
+) {
+    Column(modifier) {
+        M3Text(title, colors.onSurface, 14, FontWeight.SemiBold)
+        Spacer(Modifier.height(2.dp))
+        M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            labels.forEachIndexed { index, label ->
+                val selected = selectedIndex == index
+                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+                Box(
+                    Modifier.weight(1f).heightIn(min = 40.dp).clip(shape)
+                        .background(if (selected) colors.primary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.035f))
+                        .border(1.dp, if (selected) colors.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f), shape)
+                        .clickable { onSelect(index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    M3Text(if (selected) "✓ $label" else label, if (selected) colors.primary else colors.onSurfaceVariant, 12, if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreferenceRow(
+    title: String,
+    summary: String,
+    colors: M3Palette,
+    onClick: () -> Unit
+) = PreferenceRow(
+    title = title,
+    summary = summary,
+    colors = colors,
+    trailing = null,
+    onClick = onClick
+)
+
+@Composable
+private fun PreferenceRow(
+    title: String,
+    summary: String,
+    colors: M3Palette,
+    onClick: (() -> Unit)? = null,
+    trailing: String? = null
+) {
+    ToolboxItemSurface(colors = colors, onClick = onClick) {
+        ListItem(
+            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
+            trailingContent = {
+                when {
+                    trailing != null -> M3Text(trailing, colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
+                    onClick != null -> M3Text("›", colors.primary, 24, FontWeight.Normal)
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun PairedPreferenceRow(
+    modifier: Modifier = Modifier,
+    firstTitle: String,
+    firstSummary: String,
+    secondTitle: String,
+    secondSummary: String,
+    colors: M3Palette,
+    onFirstClick: () -> Unit,
+    onSecondClick: () -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            val stackCards = maxWidth < 360.dp
+            if (stackCards) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactPreferenceTile(firstTitle, firstSummary, colors, Modifier.fillMaxWidth(), onFirstClick)
+                    CompactPreferenceTile(secondTitle, secondSummary, colors, Modifier.fillMaxWidth(), onSecondClick)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactPreferenceTile(
+                        title = firstTitle,
+                        summary = firstSummary,
+                        colors = colors,
+                        modifier = Modifier.weight(1f),
+                        onClick = onFirstClick
+                    )
+                    CompactPreferenceTile(
+                        title = secondTitle,
+                        summary = secondSummary,
+                        colors = colors,
+                        modifier = Modifier.weight(1f),
+                        onClick = onSecondClick
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPreferenceTile(
+    title: String,
+    summary: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 72.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.035f))
+            .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
+            .settingsNoRippleClickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
+            Spacer(Modifier.height(4.dp))
+            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+private fun PanelBehaviorTaskCard(
+    modifier: Modifier = Modifier,
+    prefs: SharedPreferences,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var clipboardAutoReturn by remember(resetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED)))
+    }
+    var clipboardPinTop by remember(resetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED)))
+    }
+    var emojiAutoReturn by remember(resetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED)))
+    }
+
+    fun save(key: String, value: Boolean, applyLocal: (Boolean) -> Unit) {
+        applyLocal(value)
+        prefs.edit().putBoolean(key, value).apply()
+        onChanged()
+    }
+
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            TaskSwitchLine(
+                title = "剪贴板自动返回",
+                summary = "点击一次剪贴板内容后回到主键盘",
+                checked = clipboardAutoReturn,
+                colors = colors,
+                onCheckedChange = { save(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, it) { next -> clipboardAutoReturn = next } }
+            )
+            M3Divider(colors)
+            TaskSwitchLine(
+                title = "剪贴板粘贴置顶",
+                summary = "点击剪贴板内容粘贴后自动置顶",
+                checked = clipboardPinTop,
+                colors = colors,
+                onCheckedChange = { save(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, it) { next -> clipboardPinTop = next } }
+            )
+            M3Divider(colors)
+            TaskSwitchLine(
+                title = "表情自动返回",
+                summary = "点击一次表情后回到主键盘",
+                checked = emojiAutoReturn,
+                colors = colors,
+                onCheckedChange = { save(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, it) { next -> emojiAutoReturn = next } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyboardBackgroundPaletteRows(
+    prefs: SharedPreferences,
+    darkMode: Boolean,
+    colorCount: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    val firstColorKey = if (darkMode) ActionConfig.KEY_UI_DARK_BG_COLOR else ActionConfig.KEY_UI_LIGHT_BG_COLOR
+    val firstAlphaKey = if (darkMode) ActionConfig.KEY_UI_DARK_BG_ALPHA else ActionConfig.KEY_UI_LIGHT_BG_ALPHA
+    val secondColorKey = if (darkMode) ActionConfig.KEY_UI_DARK_BG_COLOR_2 else ActionConfig.KEY_UI_LIGHT_BG_COLOR_2
+    val thirdColorKey = if (darkMode) ActionConfig.KEY_UI_DARK_BG_COLOR_3 else ActionConfig.KEY_UI_LIGHT_BG_COLOR_3
+    Column(Modifier.fillMaxWidth()) {
+        BackgroundColorPrefRow(
+            prefs = prefs,
+            colorKey = firstColorKey,
+            alphaKey = firstAlphaKey,
+            title = when {
+                darkMode && colorCount == 1 -> "深色键盘背景"
+                darkMode -> "深色键盘背景颜色 1"
+                colorCount == 1 -> "浅色键盘背景"
+                else -> "浅色键盘背景颜色 1"
+            },
+            resetToken = resetToken,
+            colors = colors,
+            onChanged = onChanged
+        )
+        if (colorCount >= 2) {
+            M3Divider(colors)
+            ColorPrefRow(prefs, secondColorKey, "背景颜色 2", resetToken, colors, onChanged)
+        }
+        if (colorCount >= 3) {
+            M3Divider(colors)
+            ColorPrefRow(prefs, thirdColorKey, "背景颜色 3", resetToken, colors, onChanged)
+        }
+    }
+}
+
+@Composable
+private fun WallpaperTaskCard(
+    target: WallpaperTarget,
+    enabled: Boolean,
+    currentName: String,
+    colors: M3Palette,
+    onTargetChange: (WallpaperTarget) -> Unit,
+    onCheckedChange: (Boolean) -> Unit,
+    onImportLocal: () -> Unit,
+    onImportUrl: () -> Unit,
+    onClear: () -> Unit
+) {
+    ToolboxItemSurface(colors = colors) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            InlineSegmentedTabs(
+                labels = WallpaperTarget.values().map { it.title },
+                selectedIndex = WallpaperTarget.values().indexOf(target).coerceAtLeast(0),
+                colors = colors,
+                onSelect = { index -> onTargetChange(WallpaperTarget.values()[index.coerceIn(WallpaperTarget.values().indices)]) }
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                M3Text(
+                    if (enabled) "当前：$currentName" else "${target.title}未启用",
+                    colors.onSurfaceVariant,
+                    13,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = enabled, onCheckedChange = onCheckedChange)
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 420.dp
+                if (compact) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TaskActionButton(
+                            title = "本地文件",
+                            summary = "导入当前目标壁纸，保存到模块私有缓存",
+                            colors = colors,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onImportLocal
+                        )
+                        TaskActionButton(
+                            title = "URL 导入",
+                            summary = "下载图片/GIF 并应用到当前目标面板",
+                            colors = colors,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onImportUrl
+                        )
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TaskActionButton(
+                            title = "本地文件",
+                            summary = "导入当前目标壁纸，保存到模块私有缓存",
+                            colors = colors,
+                            modifier = Modifier.weight(1f),
+                            onClick = onImportLocal
+                        )
+                        TaskActionButton(
+                            title = "URL 导入",
+                            summary = "下载图片/GIF 并应用到当前目标面板",
+                            colors = colors,
+                            modifier = Modifier.weight(1f),
+                            onClick = onImportUrl
+                        )
+                    }
+                }
+            }
+            if (enabled) {
+                TaskActionButton(
+                    title = "清除当前壁纸",
+                    summary = "移除当前目标壁纸，回到纯色或渐变背景",
+                    colors = colors,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onClear
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomBarIconResourceRow(
+    title: String,
+    currentName: String,
+    colors: M3Palette,
+    onPick: () -> Unit,
+    onClear: () -> Unit
+) {
+    val current = currentName.takeIf { it.isNotBlank() } ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 420.dp
+        if (compact) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
+                    M3Text(title, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text("当前：$current", colors.onSurfaceVariant, 12, maxLines = 1)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TaskActionButton(
+                        title = "选择",
+                        summary = "导入资源",
+                        colors = colors,
+                        modifier = Modifier.weight(1f),
+                        onClick = onPick
+                    )
+                    TaskActionButton(
+                        title = "清除",
+                        summary = "恢复为空",
+                        colors = colors,
+                        modifier = Modifier.weight(1f),
+                        onClick = onClear
+                    )
+                }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    M3Text(title, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text("当前：$current", colors.onSurfaceVariant, 12, maxLines = 1)
+                }
+                TaskActionButton(
+                    title = "选择",
+                    summary = "导入资源",
+                    colors = colors,
+                    modifier = Modifier.weight(0.72f),
+                    onClick = onPick
+                )
+                TaskActionButton(
+                    title = "清除",
+                    summary = "恢复为空",
+                    colors = colors,
+                    modifier = Modifier.weight(0.72f),
+                    onClick = onClear
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskSwitchLine(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    colors: M3Palette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+            .settingsNoRippleClickable { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+            M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
+            Spacer(Modifier.height(2.dp))
+            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun AppearanceWindowEffectsCard(
+    prefs: SharedPreferences,
+    backgroundAlphaKey: String,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var blurEnabled by remember(resetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED)))
+    }
+    var highlightEnabled by remember(resetToken) {
+        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED)))
+    }
+    ToolboxItemSurface(colors = colors) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            TaskSwitchLine("背景模糊", "模糊键盘背景与底栏", blurEnabled, colors) { enabled ->
+                if (blurEnabled != enabled) {
+                    blurEnabled = enabled
+                    prefs.edit().putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, enabled).apply()
+                    onChanged()
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CompactSliderControl(
+                    prefs, ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, "模糊半径", "", 0, 100,
+                    resetToken, colors, Modifier.weight(1f).alpha(if (blurEnabled) 1f else 0.45f), onChanged
+                )
+                CompactSliderControl(
+                    prefs, backgroundAlphaKey, "背景透明度", "", 0, 255,
+                    resetToken, colors, Modifier.weight(1f), onChanged
+                )
+            }
+            M3Divider(colors)
+            TaskSwitchLine("边缘高光", "绘制键盘轮廓高光", highlightEnabled, colors) { enabled ->
+                if (highlightEnabled != enabled) {
+                    highlightEnabled = enabled
+                    prefs.edit().putBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, enabled).apply()
+                    onChanged()
+                }
+            }
+            CompactSliderControl(
+                prefs, ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, "高光强度", "", 0, 200,
+                resetToken, colors, Modifier.fillMaxWidth().alpha(if (highlightEnabled) 1f else 0.45f), onChanged
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradientSettingsCard(
+    prefs: SharedPreferences,
+    colorCount: Int,
+    effect: Int,
+    direction: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onEffectChange: (Int) -> Unit,
+    onDirectionChange: (Int) -> Unit,
+    onChanged: () -> Unit
+) {
+    val effects = listOf("线性", "径向", "对称", "角度", "菱形")
+    ToolboxItemSurface(colors = colors) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            M3Text("渐变设置", colors.onSurface, 15, FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            SegmentedTabs(effects, effect.coerceIn(0, 4), colors, onEffectChange)
+            if (effect == 0 || effect == 2) {
+                Spacer(Modifier.height(12.dp))
+                M3Text("方向", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                SegmentedTabs(listOf("↓", "→", "↘", "↗"), direction.coerceIn(0, 3), colors, onDirectionChange)
+                Spacer(Modifier.height(8.dp))
+                CompactSliderControl(
+                    prefs, ActionConfig.KEY_UI_BG_GRADIENT_ANGLE, "渐变角度", "°", 0, 360,
+                    resetToken, colors, Modifier.fillMaxWidth(), onChanged
+                )
+            }
+            if (effect == 1 || effect == 3 || effect == 4) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CompactSliderControl(
+                        prefs, ActionConfig.KEY_UI_BG_GRADIENT_CENTER_X, "中心 X", "%", 0, 100,
+                        resetToken, colors, Modifier.weight(1f), onChanged
+                    )
+                    CompactSliderControl(
+                        prefs, ActionConfig.KEY_UI_BG_GRADIENT_CENTER_Y, "中心 Y", "%", 0, 100,
+                        resetToken, colors, Modifier.weight(1f), onChanged
+                    )
+                }
+            }
+            val showRadius = effect == 1 || effect == 4
+            val showBalance = effect == 2 || effect == 4 || (effect == 1 && colorCount >= 3)
+            if (showRadius || showBalance) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (showRadius) {
+                        CompactSliderControl(
+                            prefs, ActionConfig.KEY_UI_BG_GRADIENT_RADIUS, "渐变半径", "%", 20, 200,
+                            resetToken, colors, Modifier.weight(1f), onChanged
+                        )
+                    }
+                    if (showBalance) {
+                        CompactSliderControl(
+                            prefs, ActionConfig.KEY_UI_BG_GRADIENT_BALANCE, "过渡位置", "%", 5, 95,
+                            resetToken, colors, Modifier.weight(1f), onChanged
+                        )
+                    }
+                }
+            }
+            if (effect == 3) {
+                Spacer(Modifier.height(8.dp))
+                CompactSliderControl(
+                    prefs, ActionConfig.KEY_UI_BG_GRADIENT_ANGLE, "起始角度", "°", 0, 360,
+                    resetToken, colors, Modifier.fillMaxWidth(), onChanged
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResponsiveActionGroup(
+    first: @Composable () -> Unit,
+    second: (@Composable () -> Unit)? = null
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (second == null) {
+            Row(Modifier.fillMaxWidth()) { first() }
+        } else if (maxWidth < 360.dp) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                first()
+                second()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                first()
+                second()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskActionButton(
+    title: String,
+    summary: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 66.dp)
+            .clip(shape)
+            .background(colors.surfaceVariant.copy(alpha = 0.20f))
+            .border(1.dp, colors.outline.copy(alpha = 0.11f), shape)
+            .settingsNoRippleClickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Column(verticalArrangement = Arrangement.Center) {
+            M3Text(title, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 2)
+            Spacer(Modifier.height(3.dp))
+            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SegmentedPreferenceRow(
+    modifier: Modifier = Modifier,
+    title: String,
+    summary: String,
+    labels: List<String>,
+    selectedIndex: Int,
+    horizontalScrollable: Boolean = false,
+    colors: M3Palette,
+    onSelect: (Int) -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (horizontalScrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                labels.forEachIndexed { index, label ->
+                    val selected = selectedIndex == index
+                    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+                    Box(
+                        modifier = Modifier
+                            .then(if (horizontalScrollable) Modifier.width(IntrinsicSize.Max) else Modifier.weight(1f))
+                            .defaultMinSize(minHeight = if (horizontalScrollable) 48.dp else 42.dp)
+                            .clip(shape)
+                            .background(
+                                if (selected) colors.primary.copy(alpha = 0.14f)
+                                else Color.White.copy(alpha = 0.035f)
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) colors.primary.copy(alpha = 0.30f)
+                                else Color.White.copy(alpha = 0.08f),
+                                shape
+                            )
+                            .clickable { onSelect(index) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (horizontalScrollable) {
+                            Text(
+                                text = if (selected) "✓  $label" else label,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
+                                style = TextStyle(
+                                    color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            )
+                        } else {
+                            M3Text(
+                                text = if (selected) "✓  $label" else label,
+                                color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                sizeSp = 14,
+                                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    colors: M3Palette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    ToolboxItemSurface(colors = colors, onClick = { onCheckedChange(!checked) }) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 66.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp), horizontalAlignment = Alignment.Start) {
+                M3Text(
+                    title,
+                    colors.onSurface,
+                    16,
+                    FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start
+                )
+                Spacer(Modifier.height(3.dp))
+                M3Text(
+                    summary,
+                    colors.onSurfaceVariant,
+                    13,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 2,
+                    textAlign = TextAlign.Start
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchSliderPrefRow(
+    prefs: SharedPreferences,
+    switchKey: String,
+    sliderKey: String,
+    title: String,
+    summary: String,
+    valueLabel: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onSwitchChanged: () -> Unit,
+    onSliderChanged: () -> Unit
+) {
+    var checked by remember(switchKey, resetToken) {
+        mutableStateOf(prefs.getBoolean(switchKey, defaultBooleanForPref(switchKey)))
+    }
+    var value by remember(sliderKey, resetToken) {
+        mutableIntStateOf(prefs.getInt(sliderKey, defaultIntForPref(sliderKey)).coerceIn(min, max))
+    }
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = { enabled ->
+                        if (prefs.edit().putBoolean(switchKey, enabled).commit()) {
+                            checked = enabled
+                            onSwitchChanged()
+                        }
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    M3Text(valueLabel, colors.onSurface, 14, FontWeight.Medium)
+                    Spacer(Modifier.height(2.dp))
+                    M3Text("当前 $value$unit", colors.onSurfaceVariant, 12, maxLines = 1)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(SettingsSceneShapeTokens.Circle)
+                        .background(colors.primaryContainer.copy(alpha = 0.78f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    M3Text(value.toString(), colors.onSurfaceVariant, 18, FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            UnifiedSliderTrack(
+                value = value,
+                min = min,
+                max = max,
+                colors = colors,
+                onValueChange = {
+                    value = it
+                },
+                onInteractionEnd = { finalValue ->
+                    value = finalValue
+                    prefs.edit().putInt(sliderKey, finalValue).apply()
+                    onSliderChanged()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TripleStepperRow(
+    firstTitle: String,
+    firstValue: Int,
+    secondTitle: String,
+    secondValue: Int,
+    thirdTitle: String,
+    thirdValue: Int,
+    min: Int,
+    max: Int,
+    unit: String,
+    colors: M3Palette,
+    onFirstChange: (Int) -> Unit,
+    onSecondChange: (Int) -> Unit,
+    onThirdChange: (Int) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stackSteppers = maxWidth < 420.dp
+        if (stackSteppers) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactStepperCard(firstTitle, firstValue, min, max, colors, Modifier.fillMaxWidth(), unit, onFirstChange)
+                CompactStepperCard(secondTitle, secondValue, min, max, colors, Modifier.fillMaxWidth(), unit, onSecondChange)
+                CompactStepperCard(thirdTitle, thirdValue, min, max, colors, Modifier.fillMaxWidth(), unit, onThirdChange)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CompactStepperCard(firstTitle, firstValue, min, max, colors, Modifier.weight(1f), unit, onFirstChange)
+                CompactStepperCard(secondTitle, secondValue, min, max, colors, Modifier.weight(1f), unit, onSecondChange)
+                CompactStepperCard(thirdTitle, thirdValue, min, max, colors, Modifier.weight(1f), unit, onThirdChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairedStepperRow(
+    firstTitle: String,
+    firstValue: Int,
+    firstMin: Int,
+    firstMax: Int,
+    secondTitle: String,
+    secondValue: Int,
+    secondMin: Int,
+    secondMax: Int,
+    colors: M3Palette,
+    onFirstChange: (Int) -> Unit,
+    onSecondChange: (Int) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stackSteppers = maxWidth < 360.dp
+        if (stackSteppers) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactStepperCard(firstTitle, firstValue, firstMin, firstMax, colors, Modifier.fillMaxWidth(), "dp", onFirstChange)
+                CompactStepperCard(secondTitle, secondValue, secondMin, secondMax, colors, Modifier.fillMaxWidth(), "dp", onSecondChange)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CompactStepperCard(firstTitle, firstValue, firstMin, firstMax, colors, Modifier.weight(1f), "dp", onFirstChange)
+                CompactStepperCard(secondTitle, secondValue, secondMin, secondMax, colors, Modifier.weight(1f), "dp", onSecondChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeLabelUnifiedEditorCard(
+    modifier: Modifier = Modifier,
+    checked: Boolean,
+    selectedLayout: String,
+    qwertySize: Int,
+    t9Size: Int,
+    strokeSize: Int,
+    upX: Int,
+    upY: Int,
+    downX: Int,
+    downY: Int,
+    darkColorMode: Boolean,
+    upColor: String,
+    downColor: String,
+    colors: M3Palette,
+    prefs: SharedPreferences,
+    resetToken: Int,
+    onExpressionChanged: () -> Unit,
+    onCheckedChange: (Boolean) -> Unit,
+    onLayoutChange: (String) -> Unit,
+    onQwertySizeChange: (Int) -> Unit,
+    onT9SizeChange: (Int) -> Unit,
+    onStrokeSizeChange: (Int) -> Unit,
+    onUpXChange: (Int) -> Unit,
+    onUpYChange: (Int) -> Unit,
+    onDownXChange: (Int) -> Unit,
+    onDownYChange: (Int) -> Unit,
+    onDarkColorModeChange: (Boolean) -> Unit,
+    onUpColorChange: (String) -> Unit,
+    onDownColorChange: (String) -> Unit,
+    onReset: () -> Unit
+) {
+    val layouts = listOf(
+        ActionConfig.LABEL_LAYOUT_QWERTY to "26键",
+        ActionConfig.LABEL_LAYOUT_T9 to "9键",
+        ActionConfig.LABEL_LAYOUT_STROKE to "笔画"
+    )
+    val activeSize = when (selectedLayout) {
+        ActionConfig.LABEL_LAYOUT_T9 -> t9Size
+        ActionConfig.LABEL_LAYOUT_STROKE -> strokeSize
+        else -> qwertySize
+    }
+    val onActiveSizeChange: (Int) -> Unit = when (selectedLayout) {
+        ActionConfig.LABEL_LAYOUT_T9 -> onT9SizeChange
+        ActionConfig.LABEL_LAYOUT_STROKE -> onStrokeSizeChange
+        else -> onQwertySizeChange
+    }
+    val editorAlpha = if (checked) 1f else 0.56f
+    Column(modifier.fillMaxWidth()) {
+        ToolboxItemSurface(colors = colors) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    M3Text("上下滑文本位置", colors.onSurface, 15, FontWeight.SemiBold)
+                                M3Text("实时调整位置、颜色与布局", colors.onSurfaceVariant, 12, maxLines = 1)
+                }
+                Switch(checked = checked, onCheckedChange = onCheckedChange)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().alpha(editorAlpha),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                SwipeLabelSquarePreview(
+                    selectedLayout = selectedLayout,
+                    labelSize = activeSize,
+                    labelsEnabled = checked,
+                    upX = upX,
+                    upY = upY,
+                    downX = downX,
+                    downY = downY,
+                    upColor = upColor,
+                    downColor = downColor,
+                    colors = colors,
+                    prefs = prefs,
+                    resetToken = resetToken,
+                    darkColorMode = darkColorMode,
+                    modifier = Modifier.weight(1.32f).widthIn(min = 156.dp).aspectRatio(1f)
+                )
+                Column(
+                    modifier = Modifier.weight(0.68f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    M3Text("键盘布局", colors.onSurfaceVariant, 11, FontWeight.SemiBold, maxLines = 1)
+                    layouts.forEach { (layout, label) ->
+                        val selected = selectedLayout == layout
+                        val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(shape)
+                                .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceVariant.copy(alpha = 0.24f))
+                                .border(
+                                    1.dp,
+                                    if (selected) colors.primary.copy(alpha = 0.34f) else colors.outline.copy(alpha = 0.11f),
+                                    shape
+                                )
+                                .clickable { onLayoutChange(layout) }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            M3Text(label, if (selected) colors.primary else colors.onSurfaceVariant, 13, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (selected) M3Text("已选", colors.primary, 11, FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    SwipeLabelAxisStepper(
+                        title = "字号",
+                        value = activeSize,
+                        min = 1,
+                        max = 36,
+                        unit = "sp",
+                        colors = colors,
+                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = onActiveSizeChange
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            M3Text("位置微调", colors.onSurfaceVariant, 11, FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.height(7.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SwipeLabelAxisStepper("上滑 X", upX, -48, 48, "", colors, Modifier.weight(1f), onUpXChange)
+                SwipeLabelAxisStepper("上滑 Y", upY, -48, 48, "", colors, Modifier.weight(1f), onUpYChange)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SwipeLabelAxisStepper("下滑 X", downX, -48, 48, "", colors, Modifier.weight(1f), onDownXChange)
+                SwipeLabelAxisStepper("下滑 Y", downY, -48, 48, "", colors, Modifier.weight(1f), onDownYChange)
+            }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                M3Text("上下滑文本颜色", colors.onSurface, 15, FontWeight.SemiBold)
+                M3Text("分别设置上滑与下滑标签的浅色、深色", colors.onSurfaceVariant, 12, maxLines = 2)
+            }
+            CompactLightDarkToggle(darkColorMode, colors, onDarkColorModeChange)
+        }
+        Spacer(Modifier.height(8.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 520.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { StringColorPrefRow("上滑文本颜色", upColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onUpColorChange) }
+                    Box(Modifier.weight(1f)) { StringColorPrefRow("下滑文本颜色", downColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onDownColorChange) }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StringColorPrefRow("上滑文本颜色", upColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onUpColorChange)
+                    StringColorPrefRow("下滑文本颜色", downColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onDownColorChange)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton("重置文本外观", colors, onReset)
+        }
+    }
+}
+
+@Composable
+private fun SwipeLabelSquarePreview(
+    upX: Int,
+    upY: Int,
+    downX: Int,
+    downY: Int,
+    colors: M3Palette,
+    prefs: SharedPreferences,
+    resetToken: Int,
+    darkColorMode: Boolean,
+    modifier: Modifier = Modifier,
+    selectedLayout: String = ActionConfig.LABEL_LAYOUT_QWERTY,
+    labelSize: Int = 10,
+    labelsEnabled: Boolean = true,
+    upColor: String = ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT,
+    downColor: String = ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
+    val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
+    val backgroundEnabled = LocalSettingsBackgroundEnabled.current
+    val shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, soft = true)
+    val keycapPreviewColors = remember(context.resources, prefs, resetToken, darkColorMode) {
+        SwipeLabelKeycapPreviewColorPolicy.resolve(context.resources, prefs, darkColorMode)
+    }
+    val upLabelKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT
+    val downLabelKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT
+    val upFixedColor = parseColorInt(upColor) ?: colors.primary.toArgb()
+    val downFixedColor = parseColorInt(downColor) ?: colors.primary.toArgb()
+    val upPreviewColor = Color(remember(context.resources, prefs, resetToken, darkColorMode, upColor) {
+        DynamicColorExpression.resolvePreference(context.resources, prefs, upLabelKey, upFixedColor)
+    })
+    val downPreviewColor = Color(remember(context.resources, prefs, resetToken, darkColorMode, downColor) {
+        DynamicColorExpression.resolvePreference(context.resources, prefs, downLabelKey, downFixedColor)
+    })
+    val labelsLuminance = (upPreviewColor.copy(alpha = 1f).luminance() + downPreviewColor.copy(alpha = 1f).luminance()) / 2f
+    val useLightPreview = labelsLuminance < 0.54f
+    val previewGrid = if (useLightPreview) Color(0xFFCDD2D8) else Color(0xFF454A52)
+    val keyContent = Color(keycapPreviewColors.primaryText)
+    val keyContentOutline = Color(keycapPreviewColors.primaryTextOutline)
+    // The preview is transparent by design: its keycap samples/inherits the material already
+    // owned by SwipeLabelUnifiedEditorCard instead of constructing a nested glass/glow surface.
+    val previewMaterialBackground = Color.Transparent
+    val previewBorder = colors.outline.copy(alpha = if (backgroundEnabled) 0.12f else 0.14f)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(previewMaterialBackground)
+            .border(1.dp, previewBorder, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(0.78f),
+            shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
+            // Preview the same single-owner contract as the keyboard: the surrounding host skin
+            // supplies the key surface; WeTyper contributes only the optional border/content.
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, Color(keycapPreviewColors.border).copy(alpha = Color(keycapPreviewColors.border).alpha.coerceAtLeast(if (backgroundEnabled) 0.18f else 0.16f))),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
+            Canvas(
+                Modifier.fillMaxSize()
+            ) {
+                val keyLeft = 0f
+                val keyTop = 0f
+                val keyRight = size.width
+                val keyBottom = size.height
+                val primaryPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    color = keyContent.toArgb()
+                    textAlign = AndroidPaint.Align.CENTER
+                    textSize = 44.sp.toPx()
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                }
+                val primaryMetrics = primaryPaint.fontMetrics
+                val primaryBaseline = size.height / 2f - (primaryMetrics.ascent + primaryMetrics.descent) / 2f
+                primaryPaint.style = AndroidPaint.Style.STROKE
+                primaryPaint.strokeWidth = 1.8f * density
+                primaryPaint.color = keyContentOutline.toArgb()
+                drawContext.canvas.nativeCanvas.drawText("A", size.width / 2f, primaryBaseline, primaryPaint)
+                primaryPaint.style = AndroidPaint.Style.FILL
+                primaryPaint.color = keyContent.toArgb()
+                drawContext.canvas.nativeCanvas.drawText("A", size.width / 2f, primaryBaseline, primaryPaint)
+                if (labelsEnabled) {
+                    val previewTextScale = 1.42f
+                    val actualSize = (labelSize.coerceIn(6, 36) * previewTextScale).roundToInt().coerceIn(10, 48)
+                    val labelPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                        color = upPreviewColor.toArgb()
+                        textSize = actualSize.sp.toPx()
+                        typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    }
+                    fun drawReadableLabel(text: String, x: Float, baseline: Float, color: Color) {
+                        val outline = if (color.copy(alpha = 1f).luminance() < 0.52f) AndroidColor.WHITE else AndroidColor.BLACK
+                        labelPaint.style = AndroidPaint.Style.STROKE
+                        labelPaint.strokeWidth = 2.2f * density
+                        labelPaint.color = outline
+                        labelPaint.alpha = 210
+                        drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
+                        labelPaint.style = AndroidPaint.Style.FILL
+                        labelPaint.color = color.toArgb()
+                        labelPaint.alpha = 255
+                        drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
+                    }
+                    fun inkBounds(text: String): LabelInkBounds {
+                        val bounds = android.graphics.Rect()
+                        labelPaint.getTextBounds(text, 0, text.length, bounds)
+                        return LabelInkBounds(
+                            bounds.left.toFloat(), bounds.top.toFloat(),
+                            bounds.right.toFloat(), bounds.bottom.toFloat()
+                        )
+                    }
+                    val upText = "上滑"
+                    val downText = "下滑"
+                    val upPlacement = placeUpLabelInkInsideKey(
+                        keyLeft, keyTop, keyRight, keyBottom, inkBounds(upText),
+                        upX * density, upY * density, landscape = false
+                    )
+                    val downPlacement = placeDownLabelInkInsideKey(
+                        keyLeft, keyTop, keyRight, keyBottom, inkBounds(downText),
+                        downX * density, downY * density
+                    )
+                    drawContext.canvas.nativeCanvas.save()
+                    drawContext.canvas.nativeCanvas.clipRect(keyLeft, keyTop, keyRight, keyBottom)
+                    drawReadableLabel(upText, upPlacement.drawX, upPlacement.baseline, upPreviewColor)
+                    drawReadableLabel(downText, downPlacement.drawX, downPlacement.baseline, downPreviewColor)
+                    drawContext.canvas.nativeCanvas.restore()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeLabelAxisStepper(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    unit: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onValueChange: (Int) -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(colors.surfaceVariant.copy(alpha = 0.22f))
+            .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StepperIconButton(increment = false, colors = colors, enabled = value > min) { onValueChange((value - 1).coerceAtLeast(min)) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            M3Text(title, colors.onSurfaceVariant, 10, FontWeight.Medium, maxLines = 1)
+            val display = if (unit.isNotEmpty()) "$value$unit" else value.toString()
+            M3Text(display, colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
+        }
+        StepperIconButton(increment = true, colors = colors, enabled = value < max) { onValueChange((value + 1).coerceAtMost(max)) }
+    }
+}
+
+private data class KeyDisplayChoice(
+    val keyId: String,
+    val label: String,
+    val group: String,
+    val weight: Float = 1f
+)
+
+private data class KeyLayoutSwapUiPair(
+    val first: String,
+    val second: String
+)
+
+private data class KeyDisplayLayoutRow(
+    val keys: List<KeyDisplayChoice>,
+    val indentWeight: Float = 0f,
+    val trailingIndentWeight: Float = 0f,
+    val heightDp: Int = 38
+)
+
+private data class KeyPreviewSideRail(
+    val choice: KeyDisplayChoice,
+    val rowSpan: Int = 3,
+    val widthWeight: Float = choice.weight
+)
+
+private enum class BottomBarIconTarget(
+    val id: String,
+    val title: String,
+    val pathKey: String,
+    val nameKey: String,
+    val filePrefix: String
+) {
+    BACK(
+        id = "back",
+        title = "左侧图标",
+        pathKey = ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH,
+        nameKey = ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME,
+        filePrefix = "bottom_bar_back_icon"
+    ),
+    RECENT_APPS(
+        id = "recent_apps",
+        title = "右侧图标",
+        pathKey = ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH,
+        nameKey = ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME,
+        filePrefix = "bottom_bar_recent_icon"
+    )
+}
+
+private object BottomBarIconOpenDocumentContract : ActivityResultContract<Unit, Uri?>() {
+    override fun createIntent(context: Context, input: Unit): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .setType("*/*")
+            .putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "image/svg+xml",
+                    "application/svg+xml",
+                    "image/svg",
+                    "text/xml",
+                    "text/plain",
+                    "application/xml",
+                    "image/*",
+                    "application/octet-stream"
+                )
+            )
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
+}
+
+private object KeyDisplayIconOpenDocumentContract : ActivityResultContract<Unit, Uri?>() {
+    override fun createIntent(context: Context, input: Unit): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .setType("*/*")
+            .putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "image/svg+xml",
+                    "application/svg+xml",
+                    "image/svg",
+                    "text/xml",
+                    "text/plain",
+                    "application/xml",
+                    "image/*",
+                    "application/octet-stream"
+                )
+            )
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
+}
+
+private object KeyLayoutOpenDocumentContract : ActivityResultContract<Unit, Uri?>() {
+    override fun createIntent(context: Context, input: Unit): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .setType("*/*")
+            .putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "application/json",
+                    "text/json",
+                    "text/plain",
+                    "application/octet-stream"
+                )
+            )
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
+}
+
+private fun keyDisplayChoices(): List<KeyDisplayChoice> =
+    keyDisplayLayoutTabs()
+        .flatMap { tab -> tab.rows.flatMap { it.keys } }
+        .filterNot { isKeyDisplayRailChoiceId(it.keyId) }
+        .distinctBy { it.keyId.lowercase(Locale.ROOT) }
+
+private fun keyDisplayChoiceLabel(keyId: String): String =
+    keyDisplayChoices().firstOrNull { it.keyId.equals(keyId, ignoreCase = true) }?.label
+        ?: keyId
+
+private fun keyDisplayEditorKeyId(keyId: String): String? {
+    if (isKeyDisplayRailChoiceId(keyId)) return null
+    val normalized = ActionConfig.normalizeKeyIdForKeyDisplay(keyId) ?: keyId
+    return normalized.trim().takeIf { it.isNotEmpty() }
+}
+
+private fun keyLayoutEditorKeyId(keyId: String): String? = keyDisplayEditorKeyId(keyId)
+
+private fun keyLayoutSwapKeyId(keyId: String): String? {
+    val trimmed = keyId.trim().takeIf { it.isNotEmpty() } ?: return null
+    if (isKeyDisplayRailChoiceId(trimmed)) return null
+    keyLayoutAliasKeyId(trimmed)?.let { return it }
+    val marker = trimmed.indexOf("_key_")
+    if (marker <= 0) return null
+    val prefix = trimmed.substring(0, marker)
+    val suffix = canonicalLayoutKeySuffix(trimmed.substring(marker + 5), prefix)
+    return when (prefix.uppercase(Locale.ROOT)) {
+        "S1", "S2", "S3", "S4", "S7", "S8", "S9", "S17", "S26", "S27", "S28" ->
+            "${prefix}_key_$suffix"
+        else -> null
+    }
+}
+
+private fun isKeyDisplayRailChoiceId(keyId: String): Boolean =
+    keyId.equals("S1_recycleview", ignoreCase = true) ||
+        keyId.equals("S7_recycleview", ignoreCase = true)
+
+private fun keyLayoutAliasKeyId(value: String): String? =
+    when (value.lowercase(Locale.ROOT)) {
+        "abc" -> "S7_key_abc"
+        "num" -> "S2_key_num"
+        "delete", "del", "backspace" -> "S2_key_delete"
+        "space", "spacebar" -> "S2_key_space"
+        "enter", "newline", "newline_clear" -> "S2_key_enter"
+        "return", "back", "re_enter" -> "S2_key_return"
+        "search" -> "S2_key_search"
+        "send" -> "S2_key_send"
+        "done" -> "S2_key_done"
+        "confirm" -> "S2_key_confirm"
+        else -> null
+    }
+
+private fun canonicalLayoutKeySuffix(suffix: String, prefix: String): String {
+    val lower = suffix.trim().lowercase(Locale.ROOT)
+    if (prefix.equals("S7", ignoreCase = true)) {
+        return when (lower) {
+            "6" -> "star"
+            "7" -> "symbol"
+            "8" -> "comma"
+            else -> lower
+        }
+    }
+    return when (lower) {
+        "del", "backspace" -> "delete"
+        "spacebar" -> "space"
+        "newline", "newline_clear" -> "enter"
+        "back", "re_enter" -> "return"
+        else -> lower
+    }
+}
+
+private fun keyLayoutSwapPairsFor(raw: String, layoutScope: String): List<KeyLayoutSwapUiPair> {
+    val clean = sanitizeKeyLayoutJsonForPrefs(raw)
+    if (clean.isBlank()) return emptyList()
+    val root = runCatching { JSONObject(clean) }.getOrNull() ?: return emptyList()
+    val aliases = keyLayoutScopeAliases(layoutScope)
+    val scoped = ArrayList<KeyLayoutSwapUiPair>()
+    root.optJSONObject("layouts")?.let { layouts ->
+        val keys = layouts.keys()
+        while (keys.hasNext()) {
+            val rawLayout = keys.next()
+            val normalized = keyLayoutScopeName(rawLayout) ?: continue
+            if (normalized !in aliases) continue
+            scoped += parseKeyLayoutSwapArray(layouts.optJSONObject(rawLayout)?.optJSONArray("swaps"))
+        }
+    }
+    if (scoped.isNotEmpty()) return dedupeKeyLayoutSwaps(scoped)
+    return dedupeKeyLayoutSwaps(parseKeyLayoutSwapArray(root.optJSONArray("swaps")))
+}
+
+private fun withToggledKeyLayoutSwap(raw: String, layoutScope: String, firstKeyId: String, secondKeyId: String): String {
+    val first = keyLayoutSwapKeyId(firstKeyId) ?: return sanitizeKeyLayoutJsonForPrefs(raw)
+    val second = keyLayoutSwapKeyId(secondKeyId) ?: return sanitizeKeyLayoutJsonForPrefs(raw)
+    if (first.equals(second, ignoreCase = true)) return sanitizeKeyLayoutJsonForPrefs(raw)
+    val root = runCatching {
+        JSONObject(sanitizeKeyLayoutJsonForPrefs(raw).takeIf { it.isNotBlank() } ?: "{}")
+    }.getOrElse { JSONObject() }
+    val incoming = KeyLayoutSwapUiPair(first, second)
+    removeLegacyKeyLayoutSwapsContaining(root, first, second)
+    val current = keyLayoutSwapPairsFor(root.toString(), layoutScope).toMutableList()
+    val existingIndex = current.indexOfFirst { it.sameSwapAs(incoming) }
+    if (existingIndex >= 0) {
+        current.removeAt(existingIndex)
+    } else {
+        current.removeAll { it.contains(first) || it.contains(second) }
+        current += incoming
+    }
+    root.putKeyLayoutSwaps(layoutScope, current)
+    return sanitizeKeyLayoutJsonForPrefs(root.toString())
+}
+
+private fun withRemovedKeyLayoutSwap(raw: String, layoutScope: String, pair: KeyLayoutSwapUiPair): String {
+    val root = runCatching {
+        JSONObject(sanitizeKeyLayoutJsonForPrefs(raw).takeIf { it.isNotBlank() } ?: "{}")
+    }.getOrElse { JSONObject() }
+    val next = keyLayoutSwapPairsFor(root.toString(), layoutScope).filterNot { it.sameSwapAs(pair) }
+    root.putKeyLayoutSwaps(layoutScope, next)
+    return sanitizeKeyLayoutJsonForPrefs(root.toString())
+}
+
+private fun JSONObject.putKeyLayoutSwaps(layoutScope: String, pairs: List<KeyLayoutSwapUiPair>) {
+    val scope = keyLayoutScopeName(layoutScope) ?: return
+    val layouts = optJSONObject("layouts") ?: JSONObject().also { put("layouts", it) }
+    val layout = layouts.optJSONObject(scope) ?: JSONObject().also { layouts.put(scope, it) }
+    if (pairs.isEmpty()) {
+        layout.remove("swaps")
+    } else {
+        layout.put(
+            "swaps",
+            JSONArray().also { array ->
+                pairs.forEach { pair ->
+                    array.put(JSONArray().put(pair.first).put(pair.second))
+                }
+            }
+        )
+    }
+    if (layout.length() == 0) {
+        layouts.remove(scope)
+    }
+    if (layouts.length() == 0) {
+        remove("layouts")
+    }
+}
+
+private fun parseKeyLayoutSwapArray(array: JSONArray?): List<KeyLayoutSwapUiPair> {
+    array ?: return emptyList()
+    val result = ArrayList<KeyLayoutSwapUiPair>()
+    for (index in 0 until array.length()) {
+        val pair = when (val item = array.opt(index)) {
+            is JSONArray -> {
+                val first = keyLayoutSwapKeyId(item.optString(0))
+                val second = keyLayoutSwapKeyId(item.optString(1))
+                if (first != null && second != null && !first.equals(second, ignoreCase = true)) {
+                    KeyLayoutSwapUiPair(first, second)
+                } else {
+                    null
+                }
+            }
+            is JSONObject -> {
+                val first = keyLayoutSwapKeyId(item.optString("from").ifBlank { item.optString("first") })
+                val second = keyLayoutSwapKeyId(item.optString("to").ifBlank { item.optString("second") })
+                if (first != null && second != null && !first.equals(second, ignoreCase = true)) {
+                    KeyLayoutSwapUiPair(first, second)
+                } else {
+                    null
+                }
+            }
+            else -> null
+        } ?: continue
+        if (result.none { it.sameSwapAs(pair) }) {
+            result += pair
+        }
+    }
+    return result
+}
+
+private fun dedupeKeyLayoutSwaps(pairs: List<KeyLayoutSwapUiPair>): List<KeyLayoutSwapUiPair> {
+    val result = ArrayList<KeyLayoutSwapUiPair>()
+    pairs.forEach { pair ->
+        if (result.none { it.sameSwapAs(pair) }) {
+            result += pair
+        }
+    }
+    return result
+}
+
+private fun removeLegacyKeyLayoutSwapsContaining(root: JSONObject, first: String, second: String) {
+    val remaining = parseKeyLayoutSwapArray(root.optJSONArray("swaps"))
+        .filterNot { it.contains(first) || it.contains(second) }
+    if (remaining.isEmpty()) {
+        root.remove("swaps")
+    } else {
+        root.put(
+            "swaps",
+            JSONArray().also { array ->
+                remaining.forEach { pair -> array.put(JSONArray().put(pair.first).put(pair.second)) }
+            }
+        )
+    }
+}
+
+private fun KeyLayoutSwapUiPair.contains(keyId: String): Boolean =
+    first.equals(keyId, ignoreCase = true) || second.equals(keyId, ignoreCase = true)
+
+private fun KeyLayoutSwapUiPair.sameSwapAs(other: KeyLayoutSwapUiPair): Boolean =
+    (first.equals(other.first, ignoreCase = true) && second.equals(other.second, ignoreCase = true)) ||
+        (first.equals(other.second, ignoreCase = true) && second.equals(other.first, ignoreCase = true))
+
+private data class KeyDisplayLayoutTab(
+    val title: String,
+    val layoutScope: String,
+    val rows: List<KeyDisplayLayoutRow>,
+    val sideRail: KeyPreviewSideRail? = null
+) {
+    val choices: List<KeyDisplayChoice>
+        get() = sideRail?.let { listOf(it.choice) }.orEmpty() + rows.flatMap { it.keys }
+}
+
+private fun keyLayoutScopeName(value: String?): String? =
+    value.orEmpty()
+        .substringAfterLast('/')
+        .substringBeforeLast('.')
+        .trim()
+        .replace(Regex("[^A-Za-z0-9]+"), "")
+        .removeSuffix("KeyboardLargeSplit")
+        .removeSuffix("KeyboardSplit")
+        .removeSuffix("KeyboardViewLand")
+        .removeSuffix("KeyboardView")
+        .removeSuffix("KeyboardLand")
+        .removeSuffix("Keyboard")
+        .lowercase(Locale.ROOT)
+        .takeIf { it.isNotEmpty() }
+
+private fun keyLayoutScopeAliases(layoutScope: String): Set<String> =
+    when (keyLayoutScopeName(layoutScope)) {
+        "s2chineseqwerty" -> linkedSetOf(
+            "s2chineseqwerty",
+            "s3englishqwerty",
+            "s9doublepinqwerty",
+            "s17wubiqwerty",
+            "chineseqwerty",
+            "englishqwerty",
+            "doublepinqwerty",
+            "wubiqwerty",
+            "qwerty"
+        )
+        "s1chineset9" -> linkedSetOf("s1chineset9", "s8doublepint9", "chineset9", "doublepint9", "t9")
+        "s7stroket9" -> linkedSetOf("s7stroket9", "stroket9", "stroke")
+        "s4number" -> linkedSetOf("s4number", "s4numberkeyboard", "s26purenumber", "s26purenumberkeyboard", "number", "purenumber", "numeric")
+        "s28handwritefindwordt26" -> linkedSetOf("s28handwritefindwordt26", "s28", "handwritefindwordt26")
+        "s27handwritefindwordt9" -> linkedSetOf("s27handwritefindwordt9", "s27", "handwritefindwordt9")
+        else -> keyLayoutScopeName(layoutScope)?.let { linkedSetOf(it) } ?: linkedSetOf()
+    }
+
+private fun keyDisplayRow(
+    keys: List<KeyDisplayChoice>,
+    indentWeight: Float = 0f,
+    trailingIndentWeight: Float = 0f,
+    heightDp: Int = 38
+): KeyDisplayLayoutRow =
+    KeyDisplayLayoutRow(keys, indentWeight, trailingIndentWeight, heightDp)
+
+private fun keyChoice(keyId: String, label: String, group: String, weight: Float = 1f): KeyDisplayChoice =
+    KeyDisplayChoice(keyId, label, group, weight.coerceAtLeast(0.25f))
+
+private fun keyDisplayLetterRow(prefix: String, letters: String, group: String): List<KeyDisplayChoice> =
+    letters.map { keyChoice("${prefix}_key_$it", it.uppercaseChar().toString(), group) }
+
+private fun keyDisplayQwertyRows(prefix: String, group: String, includeNumberRow: Boolean): List<KeyDisplayLayoutRow> {
+    val rows = ArrayList<KeyDisplayLayoutRow>()
+    if (includeNumberRow) {
+        rows += keyDisplayRow("1234567890".map { keyChoice("${prefix}_key_$it", it.toString(), group) }, heightDp = 34)
+    }
+    rows += keyDisplayRow(keyDisplayLetterRow(prefix, "qwertyuiop", group), heightDp = 36)
+    rows += keyDisplayRow(keyDisplayLetterRow(prefix, "asdfghjkl", group), indentWeight = 0.5f, trailingIndentWeight = 0.5f, heightDp = 36)
+    rows += keyDisplayRow(
+        listOf(keyChoice("${prefix}_key_return", "返回键", "功能键", 1.32f)) +
+            keyDisplayLetterRow(prefix, "zxcvbnm", group) +
+            keyChoice("${prefix}_key_delete", "删除键", "功能键", 1.32f),
+        indentWeight = 0.15f,
+        trailingIndentWeight = 0.15f,
+        heightDp = 38
+    )
+    rows += keyDisplayRow(
+        listOf(
+            keyChoice("${prefix}_key_search", "搜索键", "动作键", 1.32f),
+            keyChoice("${prefix}_key_enter", "换行键", "功能键", 1.32f),
+            keyChoice("${prefix}_key_space", "空格键", "功能键", 4.2f),
+            keyChoice("${prefix}_key_send", "发送键", "动作键", 1.32f),
+            keyChoice("${prefix}_key_done", "完成键", "动作键", 1.32f)
+        ),
+        heightDp = 40
+    )
+    return rows
+}
+
+private fun keyDisplayLayoutTabs(): List<KeyDisplayLayoutTab> {
+    return listOf(
+        KeyDisplayLayoutTab(
+            "字母",
+            "s2chineseqwerty",
+            keyDisplayQwertyRows("S2", "同结构字母区", includeNumberRow = false)
+        ),
+        KeyDisplayLayoutTab(
+            "28键",
+            "s28handwritefindwordt26",
+            keyDisplayQwertyRows("S28", "28键同结构区", includeNumberRow = true)
+        ),
+        KeyDisplayLayoutTab(
+            "九键",
+            "s1chineset9",
+            listOf(
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S1_key_1", "@#", "九键符号键"),
+                        keyChoice("S1_key_2", "ABC", "九键"),
+                        keyChoice("S1_key_3", "DEF", "九键")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S1_key_4", "GHI", "九键"),
+                        keyChoice("S1_key_5", "JKL", "九键"),
+                        keyChoice("S1_key_6", "MNO", "九键")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S1_key_7", "PQRS", "九键"),
+                        keyChoice("S1_key_8", "TUV", "九键"),
+                        keyChoice("S1_key_9", "WXYZ", "九键")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S2_key_return", "返回键", "功能键", 1.1f),
+                        keyChoice("S2_key_space", "空格键", "功能键", 2.2f),
+                        keyChoice("S2_key_delete", "删除键", "功能键", 1.1f)
+                    ),
+                    indentWeight = 1f,
+                    heightDp = 40
+                )
+            ),
+            sideRail = KeyPreviewSideRail(keyChoice("S1_recycleview", "符号栏", "九键左侧符号栏", 1f))
+        ),
+        KeyDisplayLayoutTab(
+            "笔画",
+            "s7stroket9",
+            listOf(
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S7_key_1", "一", "笔画"),
+                        keyChoice("S7_key_2", "丨", "笔画"),
+                        keyChoice("S7_key_3", "丿", "笔画")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S7_key_4", "丶", "笔画"),
+                        keyChoice("S7_key_5", "乛", "笔画"),
+                        keyChoice("S7_key_star", "*", "笔画")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S7_key_symbol", "@#", "笔画符号键"),
+                        keyChoice("S7_key_comma", "，", "笔画"),
+                        keyChoice("S7_key_abc", "ABC", "笔画")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S2_key_return", "返回键", "功能键", 1.1f),
+                        keyChoice("S2_key_space", "空格键", "功能键", 2.2f),
+                        keyChoice("S2_key_delete", "删除键", "功能键", 1.1f)
+                    ),
+                    indentWeight = 1f,
+                    heightDp = 40
+                )
+            ),
+            sideRail = KeyPreviewSideRail(keyChoice("S7_recycleview", "符号栏", "笔画左侧符号栏", 1f))
+        ),
+        KeyDisplayLayoutTab(
+            "数字",
+            "s4number",
+            listOf(
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S4_key_1", "1", "数字面板"),
+                        keyChoice("S4_key_2", "2", "数字面板"),
+                        keyChoice("S4_key_3", "3", "数字面板")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S4_key_4", "4", "数字面板"),
+                        keyChoice("S4_key_5", "5", "数字面板"),
+                        keyChoice("S4_key_6", "6", "数字面板")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S4_key_7", "7", "数字面板"),
+                        keyChoice("S4_key_8", "8", "数字面板"),
+                        keyChoice("S4_key_9", "9", "数字面板")
+                    ),
+                    heightDp = 44
+                ),
+                keyDisplayRow(
+                    listOf(
+                        keyChoice("S2_key_return", "返回键", "功能键", 1f),
+                        keyChoice("S4_key_0", "0", "数字面板", 1f),
+                        keyChoice("S2_key_delete", "删除键", "功能键", 1f)
+                    ),
+                    heightDp = 44
+                )
+            )
+        )
+    )
+}
+
+@Composable
+private fun KeyDisplayKeyboardMap(
+    selectedKeyId: String,
+    mode: String,
+    text: String,
+    icon: String,
+    customIconPath: String,
+    enabled: Boolean,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    showReplacementPreview: Boolean = true,
+    keyBackground: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)? = null,
+    keyTextColor: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)? = null,
+    onSelectedKeyChange: (String) -> Unit
+) {
+    val tabs = remember { keyDisplayLayoutTabs() }
+    val selectedIndex = tabs.indexOfFirst { tab ->
+        tab.choices.any { it.keyId.equals(selectedKeyId, ignoreCase = true) }
+    }.takeIf { it >= 0 } ?: 0
+    var currentIndex by remember(selectedIndex) { mutableIntStateOf(selectedIndex) }
+    val selectedMode = KeyDisplayCustomizationPolicy.Mode.from(mode)
+    val selectedPreview = if (showReplacementPreview) {
+        when (selectedMode) {
+            KeyDisplayCustomizationPolicy.Mode.Text -> KeyDisplayCustomizationPolicy.sanitizeText(text)
+            KeyDisplayCustomizationPolicy.Mode.Icon -> if (customIconPath.isNotBlank() && icon == "custom") {
+                KeyDisplayCustomizationPolicy.builtinIconText("custom")
+            } else {
+                KeyDisplayCustomizationPolicy.builtinIconText(icon)
+            }
+        }
+    } else {
+        ""
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        InlineSegmentedTabs(
+            labels = tabs.map { it.title },
+            selectedIndex = currentIndex,
+            colors = colors,
+            onSelect = { currentIndex = it },
+            modifier = Modifier.fillMaxWidth()
+        )
+        KeyPreviewKeyboard(
+            rows = tabs[currentIndex].rows,
+            sideRail = tabs[currentIndex].sideRail,
+            selectedKeyId = selectedKeyId,
+            colors = colors,
+            onKeyClick = if (enabled) ({ keyId -> onSelectedKeyChange(keyId) }) else null,
+            keyBackground = keyBackground,
+            keyTextColor = keyTextColor,
+            keyBadge = { choice ->
+                if (choice.keyId.equals(selectedKeyId, ignoreCase = true) && selectedPreview.isNotBlank()) {
+                    selectedPreview
+                } else {
+                    null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun KeyDisplayVisualEditorCard(
+    displayEnabled: Boolean,
+    selectedKeyId: String,
+    mode: String,
+    text: String,
+    icon: String,
+    customIconPath: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onDisplayEnabledChange: (Boolean) -> Unit,
+    onSelectedKeyChange: (String) -> Unit,
+    onModeChange: (String) -> Unit,
+    onTextChange: (String) -> Unit,
+    onIconChange: (String) -> Unit,
+    onCustomIconPick: () -> Unit,
+    onCustomIconClear: () -> Unit
+) {
+    val selectedChoice = remember(selectedKeyId) {
+        keyDisplayChoices().firstOrNull { it.keyId.equals(selectedKeyId, ignoreCase = true) }
+    }
+    val selectedLabel = selectedChoice?.label ?: keyDisplayChoiceLabel(selectedKeyId)
+    val selectedGroup = selectedChoice?.group ?: "当前布局"
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(settingsCardContentPadding()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TaskSwitchLine(
+                title = "文本/图标替换",
+                summary = "$selectedLabel · $selectedGroup；关闭后跟随输入法原显示",
+                checked = displayEnabled,
+                colors = colors,
+                onCheckedChange = onDisplayEnabledChange
+            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 620.dp
+                val preview: @Composable (Modifier) -> Unit = { previewModifier ->
+                    KeyDisplayKeyboardMap(
+                        selectedKeyId = selectedKeyId,
+                        mode = mode,
+                        text = text,
+                        icon = icon,
+                        customIconPath = customIconPath,
+                        enabled = true,
+                        colors = colors,
+                        modifier = previewModifier,
+                        showReplacementPreview = displayEnabled,
+                        onSelectedKeyChange = onSelectedKeyChange
+                    )
+                }
+                val editor: @Composable (Modifier) -> Unit = { editorModifier ->
+                    KeyDisplayReplacementEditor(
+                        displayEnabled = displayEnabled,
+                        selectedLabel = "$selectedLabel · $selectedGroup",
+                        mode = mode,
+                        text = text,
+                        icon = icon,
+                        customIconPath = customIconPath,
+                        colors = colors,
+                        modifier = editorModifier,
+                        onModeChange = onModeChange,
+                        onTextChange = onTextChange,
+                        onIconChange = onIconChange,
+                        onCustomIconPick = onCustomIconPick,
+                        onCustomIconClear = onCustomIconClear
+                    )
+                }
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        preview(Modifier.weight(1.08f))
+                        editor(Modifier.weight(0.92f))
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        preview(Modifier.fillMaxWidth())
+                        editor(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class KeySurfaceColorPage(val label: String) {
+    Fill("背景"),
+    Pressed("按下"),
+    Border("边框"),
+    Shadow("阴影")
+}
+
+private enum class KeySurfacePreviewRole(val label: String, val previewText: String, val weight: Float) {
+    Normal("普通键", "A", 1f),
+    Function("功能键", "换行", 1.18f),
+    Search("搜索键", "搜索", 1.18f),
+    Action("动作键", "发送", 1.18f)
+}
+
+private data class KeySurfaceColorSpec(
+    val role: KeySurfacePreviewRole,
+    val title: String,
+    val colorKey: String
+)
+
+private data class KeySurfaceColorSnapshot(
+    val normalFill: Int,
+    val functionFill: Int,
+    val searchFill: Int,
+    val actionFill: Int,
+    val normalPressed: Int,
+    val functionPressed: Int,
+    val searchPressed: Int,
+    val actionPressed: Int,
+    val border: Int,
+    val normalShadow: Int,
+    val functionShadow: Int,
+    val searchShadow: Int,
+    val actionShadow: Int,
+    val keyAlpha: Int
+) {
+    fun fillFor(role: KeySurfacePreviewRole): Int = when (role) {
+        KeySurfacePreviewRole.Normal -> normalFill
+        KeySurfacePreviewRole.Function -> functionFill
+        KeySurfacePreviewRole.Search -> searchFill
+        KeySurfacePreviewRole.Action -> actionFill
+    }
+
+    fun pressedFor(role: KeySurfacePreviewRole): Int = when (role) {
+        KeySurfacePreviewRole.Normal -> normalPressed
+        KeySurfacePreviewRole.Function -> functionPressed
+        KeySurfacePreviewRole.Search -> searchPressed
+        KeySurfacePreviewRole.Action -> actionPressed
+    }
+
+    fun shadowFor(role: KeySurfacePreviewRole): Int = when (role) {
+        KeySurfacePreviewRole.Normal -> normalShadow
+        KeySurfacePreviewRole.Function -> functionShadow
+        KeySurfacePreviewRole.Search -> searchShadow
+        KeySurfacePreviewRole.Action -> actionShadow
+    }
+}
+
+private fun keySurfaceColorSpecsFor(page: KeySurfaceColorPage, darkMode: Boolean): List<KeySurfaceColorSpec> =
+    when (page) {
+        KeySurfaceColorPage.Fill -> listOf(
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Normal, "普通键背景", if (darkMode) ActionConfig.KEY_UI_DARK_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_KEY_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Function, "功能键背景", if (darkMode) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Search, "搜索键背景", if (darkMode) ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Action, "动作键背景", if (darkMode) ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR)
+        )
+        KeySurfaceColorPage.Pressed -> listOf(
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Normal, "普通键按下", if (darkMode) ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Function, "功能键按下", if (darkMode) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Search, "搜索键按下", if (darkMode) ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Action, "动作键按下", if (darkMode) ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR)
+        )
+        KeySurfaceColorPage.Border -> listOf(
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Normal, "按键边框色", if (darkMode) ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR else ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR)
+        )
+        KeySurfaceColorPage.Shadow -> listOf(
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Normal, "普通键阴影", if (darkMode) ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Function, "功能键阴影", if (darkMode) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Search, "搜索键阴影", if (darkMode) ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR),
+            KeySurfaceColorSpec(KeySurfacePreviewRole.Action, "动作键阴影", if (darkMode) ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR)
+        )
+    }
+
+private fun keySurfaceColorSnapshot(prefs: SharedPreferences, darkMode: Boolean): KeySurfaceColorSnapshot {
+    fun color(lightKey: String, darkKey: String): Int {
+        val key = if (darkMode) darkKey else lightKey
+        return prefs.getInt(key, defaultIntForPref(key))
+    }
+    return KeySurfaceColorSnapshot(
+        normalFill = color(ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.KEY_UI_DARK_KEY_COLOR),
+        functionFill = color(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR),
+        searchFill = color(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR),
+        actionFill = color(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR),
+        normalPressed = color(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR),
+        functionPressed = color(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR),
+        searchPressed = color(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR),
+        actionPressed = color(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR),
+        border = color(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR),
+        normalShadow = color(ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR),
+        functionShadow = color(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR),
+        searchShadow = color(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR),
+        actionShadow = color(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR),
+        keyAlpha = prefs.getInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA).coerceIn(0, 255)
+    )
+}
+
+@Composable
+private fun KeySurfaceColorEditorCard(
+    prefs: SharedPreferences,
+    darkMode: Boolean,
+    resetToken: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onChanged: () -> Unit
+) {
+    val pages = remember { KeySurfaceColorPage.values().toList() }
+    var pageIndex by remember { mutableIntStateOf(0) }
+    val page = pages[pageIndex.coerceIn(pages.indices)]
+    val specs = remember(page, darkMode) { keySurfaceColorSpecsFor(page, darkMode) }
+    var selectedColorKey by remember(page, darkMode) { mutableStateOf(specs.first().colorKey) }
+    var editingSpec by remember { mutableStateOf<KeySurfaceColorSpec?>(null) }
+    var localRevision by remember { mutableIntStateOf(0) }
+    val selectedSpec = specs.firstOrNull { it.colorKey == selectedColorKey } ?: specs.first()
+    val snapshot = remember(darkMode, resetToken, localRevision) { keySurfaceColorSnapshot(prefs, darkMode) }
+
+    fun colorFor(spec: KeySurfaceColorSpec): Int =
+        prefs.getInt(spec.colorKey, defaultIntForPref(spec.colorKey))
+
+    fun saveColor(spec: KeySurfaceColorSpec, color: Int) {
+        val defaultColor = defaultIntForPref(spec.colorKey)
+        prefs.edit().apply {
+            if (color == defaultColor) remove(spec.colorKey) else putInt(spec.colorKey, color)
+        }.apply()
+        selectedColorKey = spec.colorKey
+        localRevision++
+        onChanged()
+    }
+
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(settingsCardContentPadding()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                M3Text(
+                    if (darkMode) "深色键帽表面" else "浅色键帽表面",
+                    colors.onSurfaceVariant,
+                    12,
+                    FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                M3Text(selectedSpec.title, colors.primary, 12, FontWeight.SemiBold, maxLines = 1)
+            }
+            InlineSegmentedTabs(
+                labels = pages.map { it.label },
+                selectedIndex = pageIndex,
+                colors = colors,
+                onSelect = { pageIndex = it.coerceIn(pages.indices) }
+            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 640.dp
+                val narrow = maxWidth < 360.dp
+                val preview: @Composable (Modifier) -> Unit = { previewModifier ->
+                    KeySurfaceColorPreview(
+                        snapshot = snapshot,
+                        page = page,
+                        selectedSpec = selectedSpec,
+                        colors = colors,
+                        compact = narrow,
+                        modifier = previewModifier
+                    )
+                }
+                val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
+                    KeySurfaceColorChipGrid(
+                        specs = specs,
+                        selectedColorKey = selectedColorKey,
+                        colors = colors,
+                        modifier = controlsModifier,
+                        colorFor = ::colorFor,
+                        onSelect = { spec ->
+                            selectedColorKey = spec.colorKey
+                            editingSpec = spec
+                        }
+                    )
+                }
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        preview(Modifier.weight(0.86f))
+                        controls(Modifier.weight(1.14f))
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        preview(Modifier.fillMaxWidth())
+                        controls(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+    editingSpec?.let { spec ->
+        AdvancedColorPickerDialog(
+            title = spec.title,
+            initialColor = colorFor(spec),
+            colors = colors,
+            onDismiss = { editingSpec = null },
+            onConfirm = { selected ->
+                saveColor(spec, selected)
+                editingSpec = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun KeySurfaceColorPreview(
+    snapshot: KeySurfaceColorSnapshot,
+    page: KeySurfaceColorPage,
+    selectedSpec: KeySurfaceColorSpec,
+    colors: M3Palette,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val frameShape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
+    val roles = listOf(
+        KeySurfacePreviewRole.Normal,
+        KeySurfacePreviewRole.Function,
+        KeySurfacePreviewRole.Search,
+        KeySurfacePreviewRole.Action
+    )
+    Column(
+        modifier
+            .clip(frameShape)
+            .background(colors.surfaceVariant.copy(alpha = 0.16f))
+            .border(1.dp, colors.outline.copy(alpha = 0.11f), frameShape)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        val firstRow = if (compact) roles.take(2) else roles
+        val secondRow = if (compact) roles.drop(2) else emptyList()
+        KeySurfacePreviewRow(firstRow, snapshot, page, selectedSpec, colors)
+        if (secondRow.isNotEmpty()) {
+            KeySurfacePreviewRow(secondRow, snapshot, page, selectedSpec, colors)
+        }
+    }
+}
+
+@Composable
+private fun KeySurfacePreviewRow(
+    roles: List<KeySurfacePreviewRole>,
+    snapshot: KeySurfaceColorSnapshot,
+    page: KeySurfaceColorPage,
+    selectedSpec: KeySurfaceColorSpec,
+    colors: M3Palette
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        roles.forEach { role ->
+            val selected = selectedSpec.role == role || page == KeySurfaceColorPage.Border
+            val pressed = page == KeySurfaceColorPage.Pressed && selectedSpec.role == role
+            val fill = if (pressed) snapshot.pressedFor(role) else snapshot.fillFor(role)
+            KeySurfacePreviewKey(
+                text = if (pressed) "按下" else role.previewText,
+                fill = withAlpha(fill, (AndroidColor.alpha(fill) * snapshot.keyAlpha / 255f).roundToInt()),
+                border = if (page == KeySurfaceColorPage.Border) colorVisibleOrFallback(snapshot.border, colors.outline.toArgb()) else snapshot.border,
+                shadow = if (page == KeySurfaceColorPage.Shadow) snapshot.shadowFor(role) else snapshot.shadowFor(role),
+                selected = selected,
+                colors = colors,
+                modifier = Modifier.weight(role.weight)
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeySurfacePreviewKey(
+    text: String,
+    fill: Int,
+    border: Int,
+    shadow: Int,
+    selected: Boolean,
+    colors: M3Palette,
+    modifier: Modifier = Modifier
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    val fillColor = Color(fill)
+    val shadowColor = Color(shadow)
+    val textColor = if (fillColor.luminance() < 0.48f) Color.White else Color(0xFF1F2933)
+    Box(modifier.height(38.dp)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .offset(y = 2.dp)
+                .clip(shape)
+                .background(shadowColor)
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(shape)
+                .background(fillColor)
+                .border(
+                    1.dp,
+                    Color(colorVisibleOrFallback(border, if (selected) colors.primary.toArgb() else colors.outline.toArgb()))
+                        .copy(alpha = if (selected && AndroidColor.alpha(border) == 0) 0.48f else 1f),
+                    shape
+                )
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            M3Text(text, textColor, 12, FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun KeySurfaceColorChipGrid(
+    specs: List<KeySurfaceColorSpec>,
+    selectedColorKey: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    colorFor: (KeySurfaceColorSpec) -> Int,
+    onSelect: (KeySurfaceColorSpec) -> Unit
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = when {
+            specs.size == 1 -> 1
+            maxWidth >= 520.dp -> specs.size.coerceAtMost(4)
+            maxWidth >= 360.dp -> 2
+            else -> 1
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            specs.chunked(columns).forEach { rowSpecs ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowSpecs.forEach { spec ->
+                        KeySurfaceColorChip(
+                            spec = spec,
+                            color = colorFor(spec),
+                            selected = spec.colorKey == selectedColorKey,
+                            colors = colors,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelect(spec) }
+                        )
+                    }
+                    repeat(columns - rowSpecs.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeySurfaceColorChip(
+    spec: KeySurfaceColorSpec,
+    color: Int,
+    selected: Boolean,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Row(
+        modifier
+            .clip(shape)
+            .background(if (selected) colors.primary.copy(alpha = 0.10f) else colors.surfaceVariant.copy(alpha = 0.16f))
+            .border(1.dp, if (selected) colors.primary.copy(alpha = 0.38f) else colors.outline.copy(alpha = 0.10f), shape)
+            .settingsNoRippleClickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .background(Color(color))
+                .border(1.dp, colors.outline.copy(alpha = 0.18f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+        )
+        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+            M3Text(spec.title, if (selected) colors.primary else colors.onSurface, 12, FontWeight.Medium, maxLines = 1)
+            M3Text(formatColor(color), colors.onSurfaceVariant, 10, maxLines = 1)
+        }
+    }
+}
+
+private fun colorVisibleOrFallback(color: Int, fallback: Int): Int =
+    if (AndroidColor.alpha(color) == 0) fallback else color
+
+@Composable
+private fun KeyDisplayColorEditorCard(
+    colorEnabled: Boolean,
+    selectedKeyId: String,
+    backgroundColorLight: Int,
+    backgroundColorDark: Int,
+    pressedColorLight: Int,
+    pressedColorDark: Int,
+    textColorLight: Int,
+    textColorDark: Int,
+    darkColorMode: Boolean,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onColorEnabledChange: (Boolean) -> Unit,
+    onSelectedKeyChange: (String) -> Unit,
+    onDarkColorModeChange: (Boolean) -> Unit,
+    onBackgroundColorChange: (Int) -> Unit,
+    onPressedColorChange: (Int) -> Unit,
+    onTextColorChange: (Int) -> Unit
+) {
+    val selectedChoice = remember(selectedKeyId) {
+        keyDisplayChoices().firstOrNull { it.keyId.equals(selectedKeyId, ignoreCase = true) }
+    }
+    val selectedLabel = selectedChoice?.label ?: keyDisplayChoiceLabel(selectedKeyId)
+    val selectedGroup = selectedChoice?.group ?: "当前布局"
+    var editingColor by remember { mutableStateOf<KeyDisplayColorTarget?>(null) }
+    val activeBackgroundColor = if (darkColorMode) backgroundColorDark else backgroundColorLight
+    val activePressedColor = if (darkColorMode) pressedColorDark else pressedColorLight
+    val activeTextColor = if (darkColorMode) textColorDark else textColorLight
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(settingsCardContentPadding()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TaskSwitchLine(
+                title = "单键颜色覆盖",
+                summary = "$selectedLabel · $selectedGroup：背景、按下反馈、文本色",
+                checked = colorEnabled,
+                colors = colors,
+                onCheckedChange = onColorEnabledChange
+            )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 620.dp
+                val preview: @Composable (Modifier) -> Unit = { previewModifier ->
+                    KeyDisplayKeyboardMap(
+                        selectedKeyId = selectedKeyId,
+                        mode = KeyDisplayCustomizationPolicy.Mode.Text.id,
+                        text = "",
+                        icon = "",
+                        customIconPath = "",
+                        enabled = true,
+                        colors = colors,
+                        modifier = previewModifier,
+                        showReplacementPreview = false,
+                        keyBackground = { _, selected, _ ->
+                            if (selected && colorEnabled) Color(activeBackgroundColor) else null
+                        },
+                        keyTextColor = { _, selected, _ ->
+                            if (selected && colorEnabled) Color(activeTextColor) else null
+                        },
+                        onSelectedKeyChange = onSelectedKeyChange
+                    )
+                }
+                val editor: @Composable (Modifier) -> Unit = { editorModifier ->
+                    Column(editorModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                M3Text("颜色模式", colors.onSurface, 13, FontWeight.SemiBold, maxLines = 1)
+                                M3Text("浅色/深色分别保存，默认跟随宿主", colors.onSurfaceVariant, 11, maxLines = 1)
+                            }
+                            CompactLightDarkToggle(darkColorMode, colors) { if (colorEnabled) onDarkColorModeChange(it) }
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth().alpha(if (colorEnabled) 1f else 0.56f)) {
+                            val chipWide = maxWidth >= 420.dp
+                            if (chipWide) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    KeyDisplayColorChip("按键背景色", activeBackgroundColor, colors, Modifier.weight(1f), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Background
+                                    }
+                                    KeyDisplayColorChip("按下反馈色", activePressedColor, colors, Modifier.weight(1f), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Pressed
+                                    }
+                                    KeyDisplayColorChip("按键文本色", activeTextColor, colors, Modifier.weight(1f), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Text
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    KeyDisplayColorChip("按键背景色", activeBackgroundColor, colors, Modifier.fillMaxWidth(), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Background
+                                    }
+                                    KeyDisplayColorChip("按下反馈色", activePressedColor, colors, Modifier.fillMaxWidth(), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Pressed
+                                    }
+                                    KeyDisplayColorChip("按键文本色", activeTextColor, colors, Modifier.fillMaxWidth(), enabled = colorEnabled) {
+                                        editingColor = KeyDisplayColorTarget.Text
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        preview(Modifier.weight(1.08f))
+                        editor(Modifier.weight(0.92f))
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        preview(Modifier.fillMaxWidth())
+                        editor(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+    editingColor?.let { target ->
+        AdvancedColorPickerDialog(
+            title = target.title,
+            initialColor = when (target) {
+                KeyDisplayColorTarget.Background -> activeBackgroundColor
+                KeyDisplayColorTarget.Pressed -> activePressedColor
+                KeyDisplayColorTarget.Text -> activeTextColor
+            },
+            colors = colors,
+            onDismiss = { editingColor = null },
+            onConfirm = { selected ->
+                when (target) {
+                    KeyDisplayColorTarget.Background -> onBackgroundColorChange(selected)
+                    KeyDisplayColorTarget.Pressed -> onPressedColorChange(selected)
+                    KeyDisplayColorTarget.Text -> onTextColorChange(selected)
+                }
+                editingColor = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun PunctuationOffsetCard(
+    enabled: Boolean,
+    offsetX: Int,
+    offsetY: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onEnabledChange: (Boolean) -> Unit,
+    onOffsetXChange: (Int) -> Unit,
+    onOffsetYChange: (Int) -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(settingsCardContentPadding()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TaskSwitchLine(
+                title = "符号栏微调",
+                summary = "九键左侧符号栏等短标点位置微调",
+                checked = enabled,
+                colors = colors,
+                onCheckedChange = onEnabledChange
+            )
+            Row(
+                Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.56f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SwipeLabelAxisStepper("符号 X", offsetX, -40, 40, "dp", colors, Modifier.weight(1f), onOffsetXChange)
+                SwipeLabelAxisStepper("符号 Y", offsetY, -40, 40, "dp", colors, Modifier.weight(1f), onOffsetYChange)
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeySwapLayoutEditorCard(
+    enabled: Boolean,
+    selectedKeyId: String,
+    layoutJson: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onEnabledChange: (Boolean) -> Unit,
+    onSelectedKeyChange: (String) -> Unit,
+    onLayoutJsonChange: (String) -> Unit,
+    onImport: () -> Unit,
+    onClear: () -> Unit
+) {
+    val tabs = remember { keyDisplayLayoutTabs() }
+    val initialTab = remember(selectedKeyId) {
+        tabs.firstOrNull { tab ->
+            tab.choices.any { choice ->
+                keyLayoutSwapKeyId(choice.keyId)?.equals(keyLayoutSwapKeyId(selectedKeyId), ignoreCase = true) == true
+            }
+        } ?: tabs.first()
+    }
+    var activeLayoutScope by remember { mutableStateOf(initialTab.layoutScope) }
+    var activeLayoutTitle by remember { mutableStateOf(initialTab.title) }
+    val cleanJson = remember(layoutJson) { sanitizeKeyLayoutJsonForPrefs(layoutJson) }
+    val swaps = remember(cleanJson, activeLayoutScope) { keyLayoutSwapPairsFor(cleanJson, activeLayoutScope) }
+    var swapSourceKeyId by remember { mutableStateOf<String?>(null) }
+    var pendingSwap by remember { mutableStateOf<KeyLayoutSwapUiPair?>(null) }
+    val selectedLabel = keyDisplayChoiceLabel(selectedKeyId)
+    val sizeKb = remember(cleanJson) {
+        if (cleanJson.isBlank()) 0 else ((cleanJson.toByteArray(StandardCharsets.UTF_8).size + 1023) / 1024)
+    }
+    fun stageSwap(layoutScope: String, firstKeyId: String, secondKeyId: String, confirmImmediately: Boolean) {
+        val first = keyLayoutSwapKeyId(firstKeyId) ?: return
+        val second = keyLayoutSwapKeyId(secondKeyId) ?: return
+        if (first.equals(second, ignoreCase = true)) return
+        val pair = KeyLayoutSwapUiPair(first, second)
+        if (confirmImmediately) {
+            onLayoutJsonChange(withToggledKeyLayoutSwap(cleanJson, layoutScope, first, second))
+            pendingSwap = null
+            swapSourceKeyId = null
+        } else {
+            pendingSwap = pair
+            activeLayoutScope = layoutScope
+            swapSourceKeyId = null
+        }
+    }
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth().padding(settingsCardContentPadding()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TaskSwitchLine(
+                title = "布局互换",
+                summary = "自定义键位布局：拖动两个键生成预览，点应用后写入；开关只控制应用",
+                checked = enabled,
+                colors = colors,
+                onCheckedChange = onEnabledChange
+            )
+            KeySwapLayoutMap(
+                selectedKeyId = selectedKeyId,
+                sourceKeyId = swapSourceKeyId,
+                swaps = swaps,
+                pendingPair = pendingSwap,
+                colors = colors,
+                enabled = enabled,
+                onActiveLayoutChange = { tab ->
+                    activeLayoutScope = tab.layoutScope
+                    activeLayoutTitle = tab.title
+                    swapSourceKeyId = null
+                    pendingSwap = null
+                },
+                onKeyClick = { layoutScope, keyId ->
+                    val normalized = keyLayoutSwapKeyId(keyId) ?: return@KeySwapLayoutMap
+                    onSelectedKeyChange(normalized)
+                    val source = swapSourceKeyId
+                    if (source == null) {
+                        pendingSwap = null
+                    } else if (source.equals(normalized, ignoreCase = true)) {
+                        swapSourceKeyId = null
+                        pendingSwap = null
+                    } else {
+                        stageSwap(layoutScope, source, normalized, confirmImmediately = false)
+                    }
+                },
+                onKeyDrop = { layoutScope, source, target ->
+                    onSelectedKeyChange(target)
+                    stageSwap(layoutScope, source, target, confirmImmediately = false)
+                }
+            )
+            KeySwapCompactStatusLine(
+                layoutTitle = activeLayoutTitle,
+                selectedLabel = selectedLabel,
+                sourceKeyId = swapSourceKeyId,
+                pendingPair = pendingSwap,
+                swaps = swaps,
+                jsonSizeKb = sizeKb,
+                colors = colors,
+                onUseSelectedAsSource = {
+                    swapSourceKeyId = keyLayoutSwapKeyId(selectedKeyId)
+                    pendingSwap = null
+                },
+                onConfirmPending = {
+                    val pair = pendingSwap ?: return@KeySwapCompactStatusLine
+                    onLayoutJsonChange(withToggledKeyLayoutSwap(cleanJson, activeLayoutScope, pair.first, pair.second))
+                    pendingSwap = null
+                    swapSourceKeyId = null
+                },
+                onCancelPending = {
+                    pendingSwap = null
+                    swapSourceKeyId = null
+                },
+                onClearSource = {
+                    swapSourceKeyId = null
+                    pendingSwap = null
+                },
+                onRemoveSwap = { pair ->
+                    onLayoutJsonChange(withRemovedKeyLayoutSwap(cleanJson, activeLayoutScope, pair))
+                    pendingSwap = null
+                    swapSourceKeyId = null
+                }
+            )
+            KeySwapLayoutUtilityRow(
+                hasCustomLayout = cleanJson.isNotBlank(),
+                colors = colors,
+                onImport = onImport,
+                onClear = {
+                    swapSourceKeyId = null
+                    pendingSwap = null
+                    onClear()
+                }
+            )
+        }
+    }
+}
+
+private fun keyDisplayReplacementPreviewText(
+    mode: String,
+    text: String,
+    icon: String,
+    customIconPath: String
+): String = when (KeyDisplayCustomizationPolicy.Mode.from(mode)) {
+    KeyDisplayCustomizationPolicy.Mode.Text -> KeyDisplayCustomizationPolicy.sanitizeText(text)
+    KeyDisplayCustomizationPolicy.Mode.Icon -> if (icon == "custom" && customIconPath.isNotBlank()) {
+        "图标"
+    } else {
+        KeyDisplayCustomizationPolicy.builtinIconText(icon)
+    }
+}
+
+@Composable
+private fun KeyDisplayReplacementEditor(
+    displayEnabled: Boolean,
+    selectedLabel: String,
+    mode: String,
+    text: String,
+    icon: String,
+    customIconPath: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onModeChange: (String) -> Unit,
+    onTextChange: (String) -> Unit,
+    onIconChange: (String) -> Unit,
+    onCustomIconPick: () -> Unit,
+    onCustomIconClear: () -> Unit
+) {
+    var iconMenuExpanded by remember { mutableStateOf(false) }
+    val modeIndex = if (KeyDisplayCustomizationPolicy.Mode.from(mode) == KeyDisplayCustomizationPolicy.Mode.Icon) 1 else 0
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        M3Text("$selectedLabel 显示", colors.onSurface, 13, FontWeight.SemiBold, maxLines = 1)
+        BoxWithConstraints(Modifier.fillMaxWidth().alpha(if (displayEnabled) 1f else 0.56f)) {
+            val wide = maxWidth >= 520.dp
+            val modeTabs: @Composable (Modifier) -> Unit = { tabModifier ->
+                InlineSegmentedTabs(
+                    labels = listOf("文本", "图标"),
+                    selectedIndex = modeIndex,
+                    colors = colors,
+                    onSelect = { index ->
+                        if (displayEnabled) {
+                            onModeChange(if (index == 1) KeyDisplayCustomizationPolicy.Mode.Icon.id else KeyDisplayCustomizationPolicy.Mode.Text.id)
+                        }
+                    },
+                    modifier = tabModifier
+                )
+            }
+            val editor: @Composable (Modifier) -> Unit = { editorModifier ->
+                if (modeIndex == 0) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { if (displayEnabled) onTextChange(KeyDisplayCustomizationPolicy.sanitizeText(it)) },
+                        modifier = editorModifier,
+                        singleLine = true,
+                        enabled = displayEnabled,
+                        label = { Text("主显示文本") },
+                        supportingText = { Text("留空跟随输入法原显示") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.outline.copy(alpha = 0.32f),
+                            focusedLabelColor = colors.primary,
+                            unfocusedLabelColor = colors.onSurfaceVariant,
+                            focusedTextColor = colors.onSurface,
+                            unfocusedTextColor = colors.onSurface,
+                            disabledTextColor = colors.onSurfaceVariant,
+                            disabledBorderColor = colors.outline.copy(alpha = 0.18f),
+                            disabledLabelColor = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                            disabledSupportingTextColor = colors.onSurfaceVariant.copy(alpha = 0.72f)
+                        ),
+                        shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
+                    )
+                } else {
+                    KeyDisplayIconPickerInline(
+                        icon = icon,
+                        customIconPath = customIconPath,
+                        expanded = iconMenuExpanded,
+                        colors = colors,
+                        enabled = displayEnabled,
+                        modifier = editorModifier,
+                        onExpandedChange = { iconMenuExpanded = it },
+                        onIconChange = onIconChange,
+                        onCustomIconPick = onCustomIconPick,
+                        onCustomIconClear = onCustomIconClear
+                    )
+                }
+            }
+            if (wide) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    modeTabs(Modifier.widthIn(min = 144.dp).weight(0.62f))
+                    editor(Modifier.weight(1.38f))
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modeTabs(Modifier.fillMaxWidth())
+                    editor(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeySwapLayoutMap(
+    selectedKeyId: String,
+    sourceKeyId: String?,
+    swaps: List<KeyLayoutSwapUiPair>,
+    pendingPair: KeyLayoutSwapUiPair?,
+    colors: M3Palette,
+    enabled: Boolean,
+    onActiveLayoutChange: (KeyDisplayLayoutTab) -> Unit,
+    onKeyClick: (String, String) -> Unit,
+    onKeyDrop: (String, String, String) -> Unit
+) {
+    val tabs = remember { keyDisplayLayoutTabs() }
+    val selectedIndex = tabs.indexOfFirst { tab ->
+        tab.choices.any { choice ->
+            keyLayoutSwapKeyId(choice.keyId)?.equals(keyLayoutSwapKeyId(selectedKeyId), ignoreCase = true) == true
+        }
+    }.takeIf { it >= 0 } ?: 0
+    var currentIndex by remember(selectedIndex) { mutableIntStateOf(selectedIndex) }
+    val currentTab = tabs[currentIndex]
+    val previewSwaps = remember(swaps, pendingPair) { keyLayoutPreviewSwaps(swaps, pendingPair) }
+    LaunchedEffect(currentTab.layoutScope) {
+        onActiveLayoutChange(currentTab)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        InlineSegmentedTabs(
+            labels = tabs.map { it.title },
+            selectedIndex = currentIndex,
+            colors = colors,
+            onSelect = { currentIndex = it },
+            modifier = Modifier.fillMaxWidth()
+        )
+        KeyPreviewKeyboard(
+            rows = currentTab.rows,
+            sideRail = currentTab.sideRail,
+            selectedKeyId = selectedKeyId,
+            sourceKeyId = sourceKeyId,
+            swaps = previewSwaps,
+            pendingPair = pendingPair,
+            colors = colors,
+            modifier = Modifier.alpha(if (enabled) 1f else 0.72f),
+            onKeyClick = { keyId -> onKeyClick(currentTab.layoutScope, keyId) },
+            onKeyDrop = { from, to -> onKeyDrop(currentTab.layoutScope, from, to) },
+            keyIdentity = ::keyLayoutSwapKeyId,
+            keyText = { choice ->
+                val swapped = swappedKeyIdForPosition(choice.keyId, previewSwaps)
+                keyDisplayChoiceLabel(swapped)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeySwapCompactStatusLine(
+    layoutTitle: String,
+    selectedLabel: String,
+    sourceKeyId: String?,
+    pendingPair: KeyLayoutSwapUiPair?,
+    swaps: List<KeyLayoutSwapUiPair>,
+    jsonSizeKb: Int,
+    colors: M3Palette,
+    onUseSelectedAsSource: () -> Unit,
+    onConfirmPending: () -> Unit,
+    onCancelPending: () -> Unit,
+    onClearSource: () -> Unit,
+    onRemoveSwap: (KeyLayoutSwapUiPair) -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            KeySwapStatusPill("布局", layoutTitle, colors)
+            KeySwapStatusPill("当前", selectedLabel, colors, emphasis = sourceKeyId == null && pendingPair == null)
+            sourceKeyId?.let { KeySwapStatusPill("源键", keyDisplayChoiceLabel(it), colors, emphasis = pendingPair == null) }
+            pendingPair?.let {
+                KeySwapStatusPill("待应用", "${keyDisplayChoiceLabel(it.first)} ↔ ${keyDisplayChoiceLabel(it.second)}", colors, emphasis = true)
+            }
+            KeySwapStatusPill(
+                "已保存",
+                if (jsonSizeKb > 0) "${swaps.size} 组 · ${jsonSizeKb.coerceAtLeast(1)} KB" else "未改动",
+                colors
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            M3Text(
+                if (pendingPair != null) "当前只是预览，应用后才保存" else "拖动互换；精细模式先设源键再点目标",
+                colors.onSurfaceVariant,
+                11,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            if (pendingPair != null) {
+                KeySwapStatusAction("取消", colors, emphasized = false, onClick = onCancelPending)
+                KeySwapStatusAction("应用互换", colors, emphasized = true, onClick = onConfirmPending)
+            } else if (sourceKeyId == null) {
+                KeySwapStatusAction("设为源键", colors, emphasized = true, onClick = onUseSelectedAsSource)
+            } else {
+                KeySwapStatusAction("取消源键", colors, emphasized = false, onClick = onClearSource)
+            }
+        }
+        if (pendingPair == null) {
+            if (swaps.isNotEmpty()) {
+                KeySwapSavedPairsFlow(swaps, colors, onRemoveSwap)
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeySwapStatusPill(
+    title: String,
+    value: String,
+    colors: M3Palette,
+    emphasis: Boolean = false
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    Row(
+        Modifier
+            .heightIn(min = 28.dp)
+            .clip(shape)
+            .background(if (emphasis) colors.primary.copy(alpha = 0.13f) else colors.surfaceVariant.copy(alpha = 0.16f))
+            .border(1.dp, if (emphasis) colors.primary.copy(alpha = 0.28f) else colors.outline.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        M3Text(title, colors.onSurfaceVariant, 10, FontWeight.Medium, maxLines = 1)
+        M3Text(value, if (emphasis) colors.primary else colors.onSurface, 11, FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun KeySwapStatusAction(
+    text: String,
+    colors: M3Palette,
+    emphasized: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    Box(
+        Modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(if (emphasized) colors.primary.copy(alpha = 0.14f) else colors.surfaceVariant.copy(alpha = 0.14f))
+            .border(1.dp, if (emphasized) colors.primary.copy(alpha = 0.28f) else colors.outline.copy(alpha = 0.10f), shape)
+            .settingsNoRippleClickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        M3Text(text, if (emphasized) colors.primary else colors.onSurfaceVariant, 12, FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun KeySwapLayoutUtilityRow(
+    hasCustomLayout: Boolean,
+    colors: M3Palette,
+    onImport: () -> Unit,
+    onClear: () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 390.dp
+        val summary: @Composable (Modifier) -> Unit = { textModifier ->
+            M3Text(
+                if (hasCustomLayout) "已启用自定义布局 JSON，可继续用键位图微调" else "未导入 JSON 时跟随输入法原始布局",
+                colors.onSurfaceVariant,
+                11,
+                maxLines = if (compact) 2 else 1,
+                modifier = textModifier
+            )
+        }
+        val actions: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                KeySwapStatusAction(if (hasCustomLayout) "更换 JSON" else "导入 JSON", colors, emphasized = false, onClick = onImport)
+                if (hasCustomLayout) {
+                    KeySwapStatusAction("清除", colors, emphasized = false, onClick = onClear)
+                }
+            }
+        }
+        if (compact) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                summary(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    actions()
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                summary(Modifier.weight(1f))
+                actions()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeySwapSavedPairsFlow(
+    swaps: List<KeyLayoutSwapUiPair>,
+    colors: M3Palette,
+    onRemoveSwap: (KeyLayoutSwapUiPair) -> Unit
+) {
+    val visibleSwaps = remember(swaps) { swaps.takeLast(KEY_LAYOUT_SWAP_VISIBLE_LIMIT).asReversed() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            visibleSwaps.forEach { pair ->
+                KeySwapSavedPairChip(pair, colors) { onRemoveSwap(pair) }
+            }
+        }
+        if (swaps.size > visibleSwaps.size) {
+            M3Text(
+                "仅展示最近 $KEY_LAYOUT_SWAP_VISIBLE_LIMIT 组，其余保留在 JSON 中",
+                colors.onSurfaceVariant,
+                10,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeySwapSavedPairChip(
+    pair: KeyLayoutSwapUiPair,
+    colors: M3Palette,
+    onRemove: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.52f))
+            .border(1.dp, colors.outline.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        M3Text(
+            "${keyDisplayChoiceLabel(pair.first)} ↔ ${keyDisplayChoiceLabel(pair.second)}",
+            colors.onSurfaceVariant,
+            11,
+            FontWeight.Medium,
+            maxLines = 1
+        )
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "移除互换"
+                }
+                .settingsNoRippleClickable(onClick = onRemove),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(12.dp)) {
+                val stroke = 1.7.dp.toPx()
+                drawLine(
+                    color = colors.primary,
+                    start = Offset(size.width * 0.24f, size.height * 0.24f),
+                    end = Offset(size.width * 0.76f, size.height * 0.76f),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = colors.primary,
+                    start = Offset(size.width * 0.76f, size.height * 0.24f),
+                    end = Offset(size.width * 0.24f, size.height * 0.76f),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyPreviewKeyboard(
+    rows: List<KeyDisplayLayoutRow>,
+    sideRail: KeyPreviewSideRail? = null,
+    selectedKeyId: String,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    sourceKeyId: String? = null,
+    swaps: List<KeyLayoutSwapUiPair> = emptyList(),
+    pendingPair: KeyLayoutSwapUiPair? = null,
+    keyIdentity: (String) -> String? = ::keyDisplayEditorKeyId,
+    keyText: (KeyDisplayChoice) -> String = { it.label },
+    keyBadge: (KeyDisplayChoice) -> String? = { null },
+    keyBackground: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)? = null,
+    keyTextColor: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)? = null,
+    onKeyClick: ((String) -> Unit)? = null,
+    onKeyDrop: ((String, String) -> Unit)? = null
+) {
+    val selectedNormalized = keyIdentity(selectedKeyId)
+    val sourceNormalized = sourceKeyId?.let(keyIdentity)
+    val keyBounds = remember(rows, sideRail, keyIdentity) { LinkedHashMap<String, Rect>() }
+    val previewChoices = remember(rows, sideRail) { keyPreviewChoices(rows, sideRail) }
+    var dragState by remember { mutableStateOf<KeyPreviewDragState?>(null) }
+    var keyboardRootOffset by remember { mutableStateOf(Offset.Zero) }
+    val qwertyLike = remember(rows, sideRail) { sideRail == null && (rows.maxOfOrNull { it.keys.size } ?: 0) >= 7 }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val previewScale = if (qwertyLike) {
+            ((maxWidth.value - 20f) / 540f).coerceIn(0.74f, 1.06f)
+        } else {
+            1f
+        }
+        val horizontalPadding = if (qwertyLike) (10f * previewScale).roundToInt().coerceIn(6, 12).dp else 8.dp
+        val verticalPadding = if (qwertyLike) (8f * previewScale).roundToInt().coerceIn(6, 10).dp else 8.dp
+        val keySpacing = (6f * previewScale).roundToInt().coerceIn(4, 7).dp
+        val frameShape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
+        val inputModifier = if (onKeyClick != null || onKeyDrop != null) {
+            Modifier.pointerInput(rows, sideRail, keyboardRootOffset, onKeyClick, onKeyDrop, keyIdentity) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val source = keyPreviewHitTest(keyBounds, keyboardRootOffset + down.position)
+                        ?: return@awaitEachGesture
+                    val startPosition = down.position
+                    var latestPosition = down.position
+                    var exceededSlop = false
+                    val dragSlop = viewConfiguration.touchSlop * KEY_PREVIEW_DRAG_SLOP_MULTIPLIER
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        latestPosition = change.position
+                        val released = change.changedToUpIgnoreConsumed()
+                        val delta = latestPosition - startPosition
+                        if (!exceededSlop && onKeyDrop != null && delta.getDistance() > dragSlop) {
+                            exceededSlop = true
+                        }
+                        if (exceededSlop) {
+                            val hoverRoot = keyboardRootOffset + latestPosition
+                            val hoverTarget = keyPreviewHitTest(keyBounds, hoverRoot, excludedKeyId = source)
+                            val nextDragState = KeyPreviewDragState(
+                                keyId = source,
+                                dragging = true,
+                                targetKeyId = hoverTarget,
+                                dragPosition = latestPosition
+                            )
+                            if (dragState != nextDragState) {
+                                dragState = nextDragState
+                            }
+                            if (!released) {
+                                change.consume()
+                            }
+                        }
+                        if (released || !change.pressed) {
+                            break
+                        }
+                    }
+                    val releaseRoot = keyboardRootOffset + latestPosition
+                    val target = if (exceededSlop && onKeyDrop != null) {
+                        keyPreviewHitTest(keyBounds, releaseRoot, excludedKeyId = source)
+                    } else {
+                        null
+                    }
+                    dragState = null
+                    if (target != null && onKeyDrop != null) {
+                        onKeyDrop(source, target)
+                    } else if (!exceededSlop && onKeyClick != null) {
+                        onKeyClick(source)
+                    }
+                }
+            }
+        } else {
+            Modifier
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(frameShape)
+                .background(colors.surfaceVariant.copy(alpha = if (qwertyLike) 0.18f else 0.16f))
+                .border(1.dp, colors.outline.copy(alpha = 0.11f), frameShape)
+                .onGloballyPositioned { coordinates ->
+                    keyboardRootOffset = coordinates.positionInRoot()
+                }
+                .then(inputModifier)
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+        ) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(keySpacing)) {
+                KeyboardPreviewFrameChrome(qwertyLike, colors, previewScale)
+                if (sideRail != null && rows.isNotEmpty()) {
+                    val span = sideRail.rowSpan.coerceIn(1, rows.size)
+                    val railRows = rows.take(span)
+                    val railHeight = keyPreviewRailHeight(railRows, previewScale, keySpacing, qwertyLike)
+                    val railGridWeight = railRows.maxOfOrNull { keyPreviewRowWeight(it) }?.coerceAtLeast(1f) ?: 1f
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(keySpacing)) {
+                        KeyPreviewKey(
+                            choice = sideRail.choice,
+                            keyHeight = railHeight,
+                            textHeightDp = railHeight.value.roundToInt(),
+                            selectedNormalized = selectedNormalized,
+                            sourceNormalized = sourceNormalized,
+                            swaps = swaps,
+                            pendingPair = pendingPair,
+                            dragState = dragState,
+                            colors = colors,
+                            keyIdentity = keyIdentity,
+                            keyText = keyText,
+                            keyBadge = keyBadge,
+                            keyBackground = keyBackground,
+                            keyTextColor = keyTextColor,
+                            keyBounds = keyBounds,
+                            modifier = Modifier.weight(sideRail.widthWeight)
+                        )
+                        Column(Modifier.weight(railGridWeight), verticalArrangement = Arrangement.spacedBy(keySpacing)) {
+                            railRows.forEach { row ->
+                                KeyPreviewRow(
+                                    row = row,
+                                    previewScale = previewScale,
+                                    qwertyLike = qwertyLike,
+                                    keySpacing = keySpacing,
+                                    selectedNormalized = selectedNormalized,
+                                    sourceNormalized = sourceNormalized,
+                                    swaps = swaps,
+                                    pendingPair = pendingPair,
+                                    dragState = dragState,
+                                    colors = colors,
+                                    keyIdentity = keyIdentity,
+                                    keyText = keyText,
+                                    keyBadge = keyBadge,
+                                    keyBackground = keyBackground,
+                                    keyTextColor = keyTextColor,
+                                    keyBounds = keyBounds
+                                )
+                            }
+                        }
+                    }
+                    rows.drop(span).forEach { row ->
+                        KeyPreviewRow(
+                            row = row,
+                            previewScale = previewScale,
+                            qwertyLike = qwertyLike,
+                            keySpacing = keySpacing,
+                            selectedNormalized = selectedNormalized,
+                            sourceNormalized = sourceNormalized,
+                            swaps = swaps,
+                            pendingPair = pendingPair,
+                            dragState = dragState,
+                            colors = colors,
+                            keyIdentity = keyIdentity,
+                            keyText = keyText,
+                            keyBadge = keyBadge,
+                            keyBackground = keyBackground,
+                            keyTextColor = keyTextColor,
+                            keyBounds = keyBounds
+                        )
+                    }
+                } else {
+                    rows.forEach { row ->
+                        KeyPreviewRow(
+                            row = row,
+                            previewScale = previewScale,
+                            qwertyLike = qwertyLike,
+                            keySpacing = keySpacing,
+                            selectedNormalized = selectedNormalized,
+                            sourceNormalized = sourceNormalized,
+                            swaps = swaps,
+                            pendingPair = pendingPair,
+                            dragState = dragState,
+                            colors = colors,
+                            keyIdentity = keyIdentity,
+                            keyText = keyText,
+                            keyBadge = keyBadge,
+                            keyBackground = keyBackground,
+                            keyTextColor = keyTextColor,
+                            keyBounds = keyBounds
+                        )
+                    }
+                }
+            }
+            dragState?.takeIf { it.dragging }?.let { state ->
+                val shadowChoice = previewChoices.firstOrNull { choice ->
+                    (keyIdentity(choice.keyId) ?: choice.keyId).equals(state.keyId, ignoreCase = true)
+                }
+                KeyPreviewDragShadow(
+                    text = shadowChoice?.let(keyText) ?: keyDisplayChoiceLabel(state.keyId),
+                    badge = shadowChoice?.let(keyBadge),
+                    colors = colors,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                (state.dragPosition.x - 26.dp.toPx()).roundToInt(),
+                                (state.dragPosition.y - 20.dp.toPx()).roundToInt()
+                            )
+                        }
+                        .zIndex(3f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyboardPreviewFrameChrome(
+    qwertyLike: Boolean,
+    colors: M3Palette,
+    previewScale: Float
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    val barHeight = if (qwertyLike) (18f * previewScale).roundToInt().coerceIn(14, 20).dp else 16.dp
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(barHeight)
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.36f))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(if (qwertyLike) 4 else 3) { index ->
+            Box(
+                Modifier
+                    .weight(if (index == 1) 1.28f else 1f)
+                    .height(4.dp)
+                    .clip(shape)
+                    .background(colors.onSurfaceVariant.copy(alpha = if (index == 0) 0.20f else 0.13f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyPreviewRow(
+    row: KeyDisplayLayoutRow,
+    previewScale: Float,
+    qwertyLike: Boolean,
+    keySpacing: Dp,
+    selectedNormalized: String?,
+    sourceNormalized: String?,
+    swaps: List<KeyLayoutSwapUiPair>,
+    pendingPair: KeyLayoutSwapUiPair?,
+    dragState: KeyPreviewDragState?,
+    colors: M3Palette,
+    keyIdentity: (String) -> String?,
+    keyText: (KeyDisplayChoice) -> String,
+    keyBadge: (KeyDisplayChoice) -> String?,
+    keyBackground: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)?,
+    keyTextColor: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)?,
+    keyBounds: MutableMap<String, Rect>
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(keySpacing)) {
+        if (row.indentWeight > 0f) {
+            Spacer(Modifier.weight(row.indentWeight))
+        }
+        val heightDp = keyPreviewScaledHeightDp(row, previewScale, qwertyLike)
+        row.keys.forEach { choice ->
+            KeyPreviewKey(
+                choice = choice,
+                keyHeight = heightDp.dp,
+                textHeightDp = heightDp,
+                selectedNormalized = selectedNormalized,
+                sourceNormalized = sourceNormalized,
+                swaps = swaps,
+                pendingPair = pendingPair,
+                dragState = dragState,
+                colors = colors,
+                keyIdentity = keyIdentity,
+                keyText = keyText,
+                keyBadge = keyBadge,
+                keyBackground = keyBackground,
+                keyTextColor = keyTextColor,
+                keyBounds = keyBounds,
+                modifier = Modifier.weight(choice.weight)
+            )
+        }
+        if (row.trailingIndentWeight > 0f) {
+            Spacer(Modifier.weight(row.trailingIndentWeight))
+        }
+    }
+}
+
+@Composable
+private fun KeyPreviewKey(
+    choice: KeyDisplayChoice,
+    keyHeight: Dp,
+    textHeightDp: Int,
+    selectedNormalized: String?,
+    sourceNormalized: String?,
+    swaps: List<KeyLayoutSwapUiPair>,
+    pendingPair: KeyLayoutSwapUiPair?,
+    dragState: KeyPreviewDragState?,
+    colors: M3Palette,
+    keyIdentity: (String) -> String?,
+    keyText: (KeyDisplayChoice) -> String,
+    keyBadge: (KeyDisplayChoice) -> String?,
+    keyBackground: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)?,
+    keyTextColor: ((KeyDisplayChoice, Boolean, Boolean) -> Color?)?,
+    modifier: Modifier = Modifier,
+    keyBounds: MutableMap<String, Rect>? = null
+) {
+    val normalized = keyIdentity(choice.keyId)
+    val renderIdentity = normalized ?: choice.keyId
+    val selectable = normalized != null
+    val selected = normalized?.let { selectedNormalized?.equals(it, ignoreCase = true) == true } == true
+    val source = normalized?.let { sourceNormalized?.equals(it, ignoreCase = true) == true } == true
+    val pending = normalized?.let { pendingPair?.contains(it) == true } == true
+    val swapped = normalized?.let { id -> swaps.any { it.contains(id) } } == true
+    val dragging = normalized?.let { dragState?.keyId?.equals(it, ignoreCase = true) == true && dragState.dragging } == true
+    val dragTarget = normalized?.let { dragState?.targetKeyId?.equals(it, ignoreCase = true) == true } == true
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    val bg = keyBackground?.invoke(choice, selected, swapped) ?: when {
+        dragging -> colors.primary.copy(alpha = 0.18f)
+        dragTarget -> colors.primary.copy(alpha = 0.25f)
+        source -> colors.primary.copy(alpha = 0.24f)
+        pending -> colors.primary.copy(alpha = 0.21f)
+        selected -> colors.primary.copy(alpha = 0.17f)
+        swapped -> colors.primary.copy(alpha = 0.10f)
+        !selectable -> colors.surface.copy(alpha = 0.38f)
+        else -> colors.surface.copy(alpha = 0.56f)
+    }
+    val fg = keyTextColor?.invoke(choice, selected, swapped)
+        ?: when {
+            selected || source || pending || swapped || dragTarget -> colors.primary
+            !selectable -> colors.onSurfaceVariant
+            else -> colors.onSurface
+        }
+    val targetScale = when {
+        dragging -> 0.94f
+        dragTarget -> 1.05f
+        source || pending -> 1.025f
+        selected -> 1.015f
+        else -> 1f
+    }
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(
+            dampingRatio = 0.76f,
+            stiffness = settingsMotionSpringStiffness(520f, LocalSettingsMotionSpeed.current),
+            visibilityThreshold = 0.001f
+        ),
+        label = "key-preview-drag-scale"
+    )
+    val lift by animateFloatAsState(
+        targetValue = when {
+            dragTarget -> 6f
+            source || pending -> 3f
+            selected -> 1.5f
+            else -> 0f
+        },
+        animationSpec = tween(
+            durationMillis = settingsMotionDuration(100, LocalSettingsMotionSpeed.current),
+            easing = EaseOut
+        ),
+        label = "key-preview-drag-lift"
+    )
+    Box(
+        modifier
+            .zIndex(if (dragTarget) 2f else if (dragging || source || pending) 1f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                shadowElevation = lift.dp.toPx()
+                this.shape = shape
+                clip = false
+            }
+            .height(keyHeight)
+            .clip(shape)
+            .background(bg)
+            .border(
+                1.dp,
+                when {
+                    dragging -> colors.primary.copy(alpha = 0.62f)
+                    dragTarget -> colors.primary.copy(alpha = 0.76f)
+                    source -> colors.primary.copy(alpha = 0.72f)
+                    pending -> colors.primary.copy(alpha = 0.58f)
+                    selected -> colors.primary.copy(alpha = 0.44f)
+                    swapped -> colors.primary.copy(alpha = 0.28f)
+                    else -> colors.outline.copy(alpha = 0.10f)
+                },
+                shape
+            )
+            .onGloballyPositioned { coordinates ->
+                val topLeft = coordinates.positionInRoot()
+                if (normalized != null) {
+                    keyBounds?.set(
+                        normalized,
+                        Rect(
+                            topLeft.x,
+                            topLeft.y,
+                            topLeft.x + coordinates.size.width,
+                            topLeft.y + coordinates.size.height
+                        )
+                    )
+                } else {
+                    keyBounds?.remove(renderIdentity)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val text = keyText(choice)
+        M3Text(
+            text,
+            fg,
+            keyPreviewTextSize(text, textHeightDp),
+            FontWeight.SemiBold,
+            maxLines = 1,
+            textAlign = TextAlign.Center
+        )
+        keyBadge(choice)?.takeIf { it.isNotBlank() }?.let { badge ->
+            M3Text(
+                badge,
+                colors.primary.copy(alpha = 0.76f),
+                9,
+                FontWeight.Medium,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 5.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyPreviewDragShadow(
+    text: String,
+    badge: String?,
+    colors: M3Palette,
+    modifier: Modifier = Modifier
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    Box(
+        modifier
+            .size(width = 52.dp, height = 40.dp)
+            .graphicsLayer {
+                shadowElevation = 4.dp.toPx()
+                this.shape = shape
+                clip = false
+            }
+            .clip(shape)
+            .background(colors.primary.copy(alpha = 0.94f))
+            .border(1.dp, colors.onSurface.copy(alpha = 0.10f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        M3Text(text, colors.onPrimary, keyPreviewTextSize(text, 40), FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+        badge?.takeIf { it.isNotBlank() }?.let {
+            M3Text(
+                it,
+                colors.onPrimary.copy(alpha = 0.78f),
+                8,
+                FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 3.dp)
+            )
+        }
+    }
+}
+
+private data class KeyPreviewDragState(
+    val keyId: String,
+    val dragging: Boolean,
+    val targetKeyId: String? = null,
+    val dragPosition: Offset = Offset.Zero
+)
+
+private fun keyPreviewChoices(rows: List<KeyDisplayLayoutRow>, sideRail: KeyPreviewSideRail?): List<KeyDisplayChoice> =
+    sideRail?.let { listOf(it.choice) }.orEmpty() + rows.flatMap { it.keys }
+
+private fun keyPreviewScaledHeightDp(row: KeyDisplayLayoutRow, previewScale: Float, qwertyLike: Boolean): Int =
+    (row.heightDp * previewScale).roundToInt().coerceAtLeast(if (qwertyLike) 30 else 38)
+
+private fun keyPreviewRailHeight(
+    rows: List<KeyDisplayLayoutRow>,
+    previewScale: Float,
+    keySpacing: Dp,
+    qwertyLike: Boolean
+): Dp {
+    var height = 0.dp
+    rows.forEachIndexed { index, row ->
+        if (index > 0) height += keySpacing
+        height += keyPreviewScaledHeightDp(row, previewScale, qwertyLike).dp
+    }
+    return height
+}
+
+private fun keyPreviewRowWeight(row: KeyDisplayLayoutRow): Float =
+    row.indentWeight + row.trailingIndentWeight + row.keys.sumOf { it.weight.toDouble() }.toFloat()
+
+private fun keyPreviewHitTest(
+    keyBounds: Map<String, Rect>,
+    rootPosition: Offset,
+    excludedKeyId: String? = null
+): String? =
+    keyBounds.entries.lastOrNull { (targetId, bounds) ->
+        (excludedKeyId == null || !targetId.equals(excludedKeyId, ignoreCase = true)) &&
+            bounds.containsOffsetWithInset(rootPosition, KEY_PREVIEW_DROP_HIT_INSET_FRACTION)
+    }?.key
+
+private fun Rect.containsOffset(offset: Offset): Boolean =
+    offset.x >= left && offset.x <= right && offset.y >= top && offset.y <= bottom
+
+private fun Rect.containsOffsetWithInset(offset: Offset, insetFraction: Float): Boolean {
+    if (!containsOffset(offset)) return false
+    val insetX = width * insetFraction.coerceIn(0f, 0.45f)
+    val insetY = height * insetFraction.coerceIn(0f, 0.45f)
+    return offset.x >= left + insetX &&
+        offset.x <= right - insetX &&
+        offset.y >= top + insetY &&
+        offset.y <= bottom - insetY
+}
+
+private fun keyPreviewTextSize(text: String, heightDp: Int): Int =
+    when {
+        text.length >= 4 -> 10
+        text.length >= 3 -> 11
+        heightDp >= 44 -> 14
+        else -> 12
+    }
+
+private fun swappedKeyIdForPosition(keyId: String, swaps: List<KeyLayoutSwapUiPair>): String {
+    val normalized = keyLayoutSwapKeyId(keyId) ?: return keyId
+    return swaps.firstNotNullOfOrNull { pair ->
+        when {
+            pair.first.equals(normalized, ignoreCase = true) -> pair.second
+            pair.second.equals(normalized, ignoreCase = true) -> pair.first
+            else -> null
+        }
+    } ?: normalized
+}
+
+private fun keyLayoutPreviewSwaps(
+    saved: List<KeyLayoutSwapUiPair>,
+    pending: KeyLayoutSwapUiPair?
+): List<KeyLayoutSwapUiPair> {
+    pending ?: return saved
+    return dedupeKeyLayoutSwaps(saved.filterNot { it.contains(pending.first) || it.contains(pending.second) } + pending)
+}
+
+@Composable
+private fun KeyDisplayIconPickerInline(
+    icon: String,
+    customIconPath: String,
+    expanded: Boolean,
+    colors: M3Palette,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onExpandedChange: (Boolean) -> Unit,
+    onIconChange: (String) -> Unit,
+    onCustomIconPick: () -> Unit,
+    onCustomIconClear: () -> Unit
+) {
+    val iconOptions = remember {
+        listOf(
+            "magnifier" to "搜索键",
+            "enter" to "回车键",
+            "re_enter" to "返回键",
+            "delete" to "删除键",
+            "tick" to "确认键",
+            "right_arrow" to "右箭头",
+            "up_arrow" to "上箭头",
+            "space" to "空格键",
+            "custom" to "自定义图标"
+        )
+    }
+    val customName = customIconPath.substringAfterLast('/').ifBlank { "未导入" }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+            ToolboxItemSurface(
+                colors = colors,
+                soft = true,
+                onClick = { if (enabled) onExpandedChange(true) }
+            ) {
+                ListItem(
+                    headlineContent = { M3Text("图标别名", colors.onSurface, 14, FontWeight.Medium) },
+                    supportingContent = {
+                        val title = iconOptions.firstOrNull { it.first == icon }?.second ?: "搜索键"
+                        M3Text("$title  ${KeyDisplayCustomizationPolicy.builtinIconText(icon)}", colors.onSurfaceVariant, 12, maxLines = 1)
+                    },
+                    trailingContent = { M3Text("⌄", colors.primary, 22, FontWeight.Bold) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
+            }
+            AnchoredChoiceMenu(
+                expanded = expanded && enabled,
+                colors = colors,
+                onDismiss = { onExpandedChange(false) }
+            ) {
+                iconOptions.forEach { (id, title) ->
+                    AnchoredChoiceItem(
+                        title = "$title  ${KeyDisplayCustomizationPolicy.builtinIconText(id)}",
+                        colors = colors,
+                        selected = icon == id,
+                        onClick = {
+                            onExpandedChange(false)
+                            onIconChange(id)
+                        }
+                    )
+                }
+            }
+        }
+        if (icon == "custom") {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 360.dp
+                val importButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+                    TaskActionButton(
+                        title = if (customIconPath.isBlank()) "导入 SVG/XML" else "更换图标",
+                        summary = "导入 SVG/XML/图片，压缩后持久化缓存",
+                        colors = colors,
+                        modifier = buttonModifier,
+                        onClick = { if (enabled) onCustomIconPick() }
+                    )
+                }
+                val clearButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+                    TaskActionButton(
+                        title = "清除图标",
+                        summary = "清除当前键替换，回到宿主原显示",
+                        colors = colors,
+                        modifier = buttonModifier,
+                        onClick = { if (enabled) onCustomIconClear() }
+                    )
+                }
+                if (compact) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        importButton(Modifier.fillMaxWidth())
+                        if (customIconPath.isNotBlank()) clearButton(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        importButton(Modifier.weight(1f))
+                        if (customIconPath.isNotBlank()) clearButton(Modifier.weight(1f))
+                    }
+                }
+            }
+            M3Text("当前：$customName", colors.onSurfaceVariant, 11, maxLines = 1)
+        }
+    }
+}
+
+private enum class KeyDisplayColorTarget(val title: String) {
+    Background("按键背景色"),
+    Pressed("按下反馈色"),
+    Text("按键文本色")
+}
+
+@Composable
+private fun KeyDisplayColorChip(
+    title: String,
+    color: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Row(
+        modifier
+            .clip(shape)
+            .background(colors.surfaceVariant.copy(alpha = 0.16f))
+            .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
+            .then(if (enabled) Modifier.settingsNoRippleClickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .background(Color(color))
+                .border(1.dp, colors.outline.copy(alpha = 0.18f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+        )
+        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+            M3Text(title, colors.onSurface, 12, FontWeight.Medium, maxLines = 1)
+            M3Text(formatColor(color), colors.onSurfaceVariant, 10, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun FontModeChoiceCard(
+    mode: FontMode,
+    customFontName: String,
+    colors: M3Palette,
+    onSelect: (FontMode) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val label = when (mode) {
+        FontMode.DEFAULT -> "默认"
+        FontMode.SYSTEM -> "系统"
+        FontMode.CUSTOM -> "自定义"
+    }
+    Box(Modifier.fillMaxWidth()) {
+        ToolboxItemSurface(colors = colors, onClick = { expanded = true }) {
+            ListItem(
+                headlineContent = { M3Text("字体模式", colors.onSurface, 16, FontWeight.Medium) },
+                supportingContent = {
+                    M3Text(
+                        when (mode) {
+                            FontMode.DEFAULT -> "跟随微信输入法 / 模块默认字体"
+                            FontMode.SYSTEM -> "使用 Android 系统默认字体"
+                            FontMode.CUSTOM -> "当前：$customFontName"
+                        },
+                        colors.onSurfaceVariant,
+                        13,
+                        maxLines = 2
+                    )
+                },
+                trailingContent = { M3Text(label, colors.primary, 13, FontWeight.SemiBold) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+            )
+        }
+        AnchoredChoiceMenu(
+            expanded = expanded,
+            colors = colors,
+            onDismiss = { expanded = false }
+        ) {
+            listOf(
+                FontMode.DEFAULT to ("默认" to "跟随宿主与模块默认"),
+                FontMode.SYSTEM to ("系统" to "使用 Android 系统字体"),
+                FontMode.CUSTOM to ("自定义" to "导入并使用 ttf/otf 文件")
+            ).forEach { (candidate, texts) ->
+                AnchoredChoiceItem(
+                    title = texts.first,
+                    summary = texts.second,
+                    colors = colors,
+                    selected = mode == candidate,
+                    onClick = {
+                        expanded = false
+                        onSelect(candidate)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactStepperCard(
+    title: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    modifier: Modifier,
+    unit: String,
+    onValueChange: (Int) -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                M3Text(title, colors.onSurface, 13, FontWeight.Medium, maxLines = 1)
+                M3Text("$value$unit", colors.primary, 14, FontWeight.SemiBold)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                StepperIconButton(increment = false, colors = colors, enabled = value > min) {
+                    onValueChange((value - 1).coerceAtLeast(min))
+                }
+                Spacer(Modifier.width(8.dp))
+                StepperIconButton(increment = true, colors = colors, enabled = value < max) {
+                    onValueChange((value + 1).coerceAtMost(max))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepperRow(
+    title: String,
+    summary: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onValueChange: (Int) -> Unit
+) {
+    if (max - min > 40) {
+        SliderRow(
+            title = title,
+            summary = summary,
+            value = value,
+            min = min,
+            max = max,
+            colors = colors,
+            onValueChange = onValueChange,
+            onDragEnd = {}
+        )
+        return
+    }
+    ToolboxItemSurface(colors = colors) {
+        ListItem(
+            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
+            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StepperIconButton(increment = false, colors = colors, enabled = value > min) {
+                        onValueChange((value - 1).coerceAtLeast(min))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    StepperIconButton(increment = true, colors = colors, enabled = value < max) {
+                        onValueChange((value + 1).coerceAtMost(max))
+                    }
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun TextInputRow(
+    title: String,
+    summary: String,
+    value: String,
+    colors: M3Palette,
+    onValueChange: (String) -> Unit,
+    isError: Boolean = false,
+    singleLine: Boolean = true
+) {
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                isError = isError,
+                textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                modifier = Modifier
+                    .fillMaxWidth(),
+                shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepperPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var value by remember { mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key))) }
+    StepperRow(
+        title = title,
+        summary = "当前 $value$unit",
+        value = value,
+        min = min,
+        max = max,
+        colors = colors,
+        onValueChange = {
+            prefs.edit().putInt(key, it).apply()
+            value = it
+            onChanged()
+        }
+    )
+}
+
+@Composable
+private fun SingleSliderPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
+        CompactSliderControl(
+            prefs = prefs,
+            key = key,
+            title = title,
+            unit = unit,
+            min = min,
+            max = max,
+            resetToken = resetToken,
+            colors = colors,
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            onChanged = onChanged
+        )
+    }
+}
+
+@Composable
+private fun PairedSliderPrefRow(
+    prefs: SharedPreferences,
+    firstKey: String,
+    firstTitle: String,
+    firstUnit: String,
+    firstMin: Int,
+    firstMax: Int,
+    secondKey: String,
+    secondTitle: String,
+    secondUnit: String,
+    secondMin: Int,
+    secondMax: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    // Use the exact same outer surface tokens, padding, corner hierarchy and background behavior
+    // as peer setting cards; only the two compact controls remain paired inside it.
+    ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
+            val stack = maxWidth < 340.dp
+            if (stack) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CompactSliderControl(prefs, firstKey, firstTitle, firstUnit, firstMin, firstMax, resetToken, colors, Modifier.fillMaxWidth(), onChanged)
+                    CompactSliderControl(prefs, secondKey, secondTitle, secondUnit, secondMin, secondMax, resetToken, colors, Modifier.fillMaxWidth(), onChanged)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CompactSliderControl(prefs, firstKey, firstTitle, firstUnit, firstMin, firstMax, resetToken, colors, Modifier.weight(1f), onChanged)
+                    CompactSliderControl(prefs, secondKey, secondTitle, secondUnit, secondMin, secondMax, resetToken, colors, Modifier.weight(1f), onChanged)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorSystemPreferenceCard(
+    modifier: Modifier = Modifier,
+    uiEngine: Int,
+    themeMode: Int,
+    colorSpec: Int,
+    paletteStyle: Int,
+    colors: M3Palette,
+    onUiEngineSelect: (Int) -> Unit,
+    onThemeModeSelect: (Int) -> Unit,
+    onColorSpecSelect: (Int) -> Unit,
+    onPaletteClick: () -> Unit
+) {
+    val paletteLabel = listOf(
+        "Tonal Spot", "Neutral", "Vibrant", "Expressive", "Rainbow",
+        "Fruit Salad", "Monochrome", "Fidelity", "Content"
+    )[paletteStyle.coerceIn(0, 8)]
+    val themeModeLabel = when (themeMode) {
+        SETTINGS_THEME_MODE_LIGHT -> "浅色"
+        SETTINGS_THEME_MODE_DARK -> "深色"
+        else -> "跟随系统"
+    }
+    val themeModeTab = when (themeMode) {
+        SETTINGS_THEME_MODE_LIGHT -> 0
+        SETTINGS_THEME_MODE_DARK -> 1
+        else -> 2
+    }
+    ToolboxItemSurface(colors = colors, modifier = modifier) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                M3Text("主题与色彩系统", colors.onSurface, 16, FontWeight.Medium)
+                Spacer(Modifier.height(3.dp))
+                M3Text(
+                    "${settingsUiEngineLabel(uiEngine)} · $themeModeLabel · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
+                    colors.onSurfaceVariant,
+                    13,
+                    maxLines = 3
+                )
+                Spacer(Modifier.height(12.dp))
+                M3Text("UI 引擎", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                InlineSegmentedTabs(
+                    labels = listOf("Material 3", "MIUI X"),
+                    selectedIndex = uiEngine.coerceIn(0, 1),
+                    colors = colors,
+                    onSelect = onUiEngineSelect
+                )
+                Spacer(Modifier.height(12.dp))
+                M3Text("主题模式", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                InlineSegmentedTabs(
+                    labels = listOf("浅色", "深色", "跟随系统"),
+                    selectedIndex = themeModeTab,
+                    colors = colors,
+                    onSelect = onThemeModeSelect
+                )
+                Spacer(Modifier.height(12.dp))
+                M3Text("色彩规格", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                InlineSegmentedTabs(
+                    labels = listOf("Material 3 (2021)", "Expressive (2025)"),
+                    selectedIndex = colorSpec.coerceIn(0, 1),
+                    colors = colors,
+                    onSelect = onColorSpecSelect
+                )
+            }
+            M3Divider(colors)
+            ListItem(
+                headlineContent = { M3Text("调色板样式", colors.onSurface, 15, FontWeight.Medium) },
+                supportingContent = { M3Text(paletteLabel, colors.onSurfaceVariant, 13) },
+                trailingContent = { M3Text("›", colors.primary, 24) },
+                modifier = Modifier.settingsNoRippleClickable(onClick = onPaletteClick),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactSliderControl(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onChanged: () -> Unit
+) {
+    var value by remember(key, resetToken) {
+        mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key)).coerceIn(min, max))
+    }
+    Column(modifier = modifier.defaultMinSize(minHeight = 104.dp).padding(horizontal = 4.dp, vertical = 4.dp)) {
+        M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
+        Spacer(Modifier.height(3.dp))
+        M3Text("当前 $value$unit", colors.onSurfaceVariant, 12, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        UnifiedSliderTrack(
+            value = value,
+            min = min,
+            max = max,
+            colors = colors,
+            onValueChange = {
+                value = it
+            },
+            onInteractionEnd = { finalValue ->
+                value = finalValue
+                prefs.edit().putInt(key, finalValue).apply()
+                onChanged()
+            }
+        )
+    }
+}
+
+@Composable
+private fun SliderPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    unit: String,
+    min: Int,
+    max: Int,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var value by remember(key, resetToken) {
+        mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key)).coerceIn(min, max))
+    }
+    SliderRow(
+        title = title,
+        summary = "当前 $value$unit",
+        value = value,
+        min = min,
+        max = max,
+        colors = colors,
+        onValueChange = {
+            value = it
+        },
+        onDragEnd = { finalValue ->
+            value = finalValue
+            prefs.edit().putInt(key, finalValue).apply()
+            onChanged()
+        }
+    )
+}
+
+@Composable
+private fun SliderRow(
+    title: String,
+    summary: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onValueChange: (Int) -> Unit,
+    onDragEnd: (Int) -> Unit = {}
+) {
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
+                }
+                var showInputDialog by remember { mutableStateOf(false) }
+                var inputText by remember { mutableStateOf("") }
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(SettingsSceneShapeTokens.Circle)
+                        .background(colors.primaryContainer.copy(alpha = 0.78f))
+                        .clickable {
+                            inputText = value.toString()
+                            showInputDialog = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    M3Text(value.toString(), colors.onSurfaceVariant, 22, FontWeight.Medium)
+                }
+                if (showInputDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showInputDialog = false },
+                        title = { M3Text(title, colors.onSurface, 18, FontWeight.Medium) },
+                        text = {
+                            Column {
+                                M3Text("请输入数值 ($min ~ $max)", colors.onSurfaceVariant, 14)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = inputText,
+                                    onValueChange = { raw ->
+                                        inputText = raw.filterIndexed { index, c ->
+                                            c.isDigit() || (c == '-' && index == 0 && min < 0)
+                                        }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton("确定", colors) {
+                                val parsed = inputText.toIntOrNull()
+                                if (parsed != null) {
+                                    onValueChange(parsed.coerceIn(min, max))
+                                    onDragEnd(parsed.coerceIn(min, max))
+                                }
+                                showInputDialog = false
+                            }
+                        },
+                        dismissButton = {
+                            TextButton("取消", colors) { showInputDialog = false }
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            UnifiedSliderTrack(
+                value = value,
+                min = min,
+                max = max,
+                colors = colors,
+                onValueChange = onValueChange,
+                onInteractionEnd = { onDragEnd(it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnifiedSliderTrack(
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    activeColor: Color = colors.primaryContainer,
+    thumbColor: Color = colors.primary,
+    onValueChange: (Int) -> Unit,
+    onInteractionEnd: (Int) -> Unit
+) {
+    val range = (max - min).coerceAtLeast(1)
+    var visualValue by remember(min, max) { mutableIntStateOf(value.coerceIn(min, max)) }
+    var dragging by remember { mutableStateOf(false) }
+    var awaitingEchoValue by remember { mutableStateOf<Int?>(null) }
+    val fraction = ((visualValue - min).toFloat() / range).coerceIn(0f, 1f)
+    var widthPx by remember { mutableIntStateOf(1) }
+    val hapticView = LocalView.current
+    val density = LocalDensity.current
+    val thumbSize = 38.dp
+    val thumbSizePx = with(density) { thumbSize.toPx() }
+    val thumbHitSlopPx = with(density) { 8.dp.toPx() }
+    val currentFraction by rememberUpdatedState(fraction)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnInteractionEnd by rememberUpdatedState(onInteractionEnd)
+
+    // External preference/import updates are accepted while idle. During a gesture they are held
+    // back so a stale preference echo cannot snap the thumb away from the finger. The user's final
+    // release wins; its parent echo clears the guard, with a bounded fallback reconciliation.
+    LaunchedEffect(value, min, max, dragging) {
+        val incoming = value.coerceIn(min, max)
+        if (dragging) return@LaunchedEffect
+        val awaiting = awaitingEchoValue
+        when {
+            awaiting == null -> visualValue = incoming
+            incoming == awaiting -> {
+                visualValue = incoming
+                awaitingEchoValue = null
+            }
+            else -> {
+                delay(500L)
+                if (!dragging && awaitingEchoValue == awaiting) {
+                    visualValue = value.coerceIn(min, max)
+                    awaitingEchoValue = null
+                }
+            }
+        }
+    }
+    // Visual state changes immediately on every pointer event. Runtime/material callbacks are
+    // conflated to at most one value per display frame; no coroutine/job is launched per event.
+    LaunchedEffect(Unit) {
+        snapshotFlow { if (dragging) visualValue else null }
+            .filter { it != null }
+            .collect {
+                withFrameNanos { }
+                if (dragging) currentOnValueChange(visualValue)
+            }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = visualValue.toFloat(),
+                    range = min.toFloat()..max.toFloat()
+                )
+                setProgress { requested ->
+                    val next = requested.roundToInt().coerceIn(min, max)
+                    visualValue = next
+                    currentOnValueChange(next)
+                    awaitingEchoValue = next
+                    currentOnInteractionEnd(next)
+                    true
+                }
+            }
+            .pointerInput(min, max, widthPx, thumbSizePx, thumbHitSlopPx) {
+                val travel = (widthPx - thumbSizePx).coerceAtLeast(1f)
+                fun valueForThumbLeft(left: Float): Int =
+                    (min + (left.coerceIn(0f, travel) / travel * range).roundToInt()).coerceIn(min, max)
+
+                fun thumbLeft(): Float = travel * currentFraction
+
+                fun isInThumb(x: Float, y: Float): Boolean {
+                    val left = thumbLeft()
+                    val right = left + thumbSizePx
+                    val top = (size.height - thumbSizePx) / 2f
+                    val bottom = top + thumbSizePx
+                    return x >= left - thumbHitSlopPx &&
+                        x <= right + thumbHitSlopPx &&
+                        y >= top - thumbHitSlopPx &&
+                        y <= bottom + thumbHitSlopPx
+                }
+
+                awaitEachGesture {
+                    var changed = false
+                    var lastValue = Int.MIN_VALUE
+                    var lastHapticMs = 0L
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startedOnThumb = isInThumb(down.position.x, down.position.y)
+                    // First-touch ownership is strict: the expanded hit target belongs to the
+                    // thumb, while the visible track is inert and remains available to scrolling.
+                    if (!startedOnThumb) return@awaitEachGesture
+                    val grabOffset = down.position.x - thumbLeft()
+                    dragging = true
+                    awaitingEchoValue = null
+                    down.consume()
+
+                    fun emitValue(pointerX: Float) {
+                        val newValue = valueForThumbLeft(pointerX - grabOffset)
+                        if (newValue == lastValue) return
+                        visualValue = newValue
+                        changed = true
+                        lastValue = newValue
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastHapticMs >= 48L) {
+                            performSliderTick(hapticView)
+                            lastHapticMs = now
+                        }
+                    }
+
+                    // A captured thumb follows the pointer continuously from the exact grab offset.
+                    val pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == pointerId }
+                            ?: break
+                        if (!change.pressed) break
+                        emitValue(change.position.x)
+                        change.consume()
+                    }
+                    if (changed) {
+                        val finalValue = visualValue.coerceIn(min, max)
+                        currentOnValueChange(finalValue)
+                        awaitingEchoValue = finalValue
+                        currentOnInteractionEnd(finalValue)
+                    }
+                    dragging = false
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val trackHeight = 14.dp
+        val tickCount = 12
+        val inactiveTrack = Color.White.copy(alpha = 0.07f)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(SettingsSceneShapeTokens.Capsule)
+                .background(inactiveTrack)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction.coerceAtLeast(0.001f))
+                .height(trackHeight)
+                .clip(SettingsSceneShapeTokens.Capsule)
+                .background(activeColor.copy(alpha = 0.62f))
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .padding(horizontal = 28.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(tickCount) { index ->
+                val tickFraction = if (tickCount <= 1) 0f else index.toFloat() / (tickCount - 1)
+                val active = tickFraction <= fraction
+                Box(
+                    modifier = Modifier
+                        .size(3.dp)
+                        .clip(SettingsSceneShapeTokens.Circle)
+                        .background(if (active) colors.primary.copy(alpha = 0.74f) else colors.onSurfaceVariant.copy(alpha = 0.20f))
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .offset(x = (maxWidth - thumbSize) * fraction)
+                .size(thumbSize)
+                .clip(SettingsSceneShapeTokens.Circle)
+                .background(colors.surface.copy(alpha = 0.72f))
+                .border(2.dp, thumbColor, SettingsSceneShapeTokens.Circle)
+        )
+    }
+}
+
+private fun performSliderTick(view: View) {
+    val flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+    val ok = runCatching {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, flags)
+    }.getOrDefault(false)
+    if (!ok) {
+        runCatching { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, flags) }
+    }
+}
+
+@Composable
+private fun SwitchPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    summary: String,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    var checked by remember(key, resetToken) {
+        mutableStateOf(prefs.getBoolean(key, defaultBooleanForPref(key)))
+    }
+    SwitchRow(title, summary, checked, colors) {
+        if (prefs.edit().putBoolean(key, it).commit()) {
+            checked = it
+            onChanged()
+        }
+    }
+}
+
+@Composable
+private fun StringColorPrefRow(
+    title: String,
+    value: String,
+    colors: M3Palette,
+    expressionPrefs: SharedPreferences? = null,
+    expressionIntKey: String? = null,
+    resetToken: Int = 0,
+    onExpressionChanged: () -> Unit = {},
+    onChanged: (String) -> Unit
+) {
+    var editing by remember(value) { mutableStateOf(parseColorInt(value)?.let(::formatColor) ?: value) }
+    var colorPickerOpen by remember { mutableStateOf(false) }
+    val baseAlpha = parseColorInt(value)?.let { AndroidColor.alpha(it) } ?: 255
+    val parsed = parseColorInt(editing, baseAlpha) ?: parseColorInt(value) ?: AndroidColor.WHITE
+    val alpha = AndroidColor.alpha(parsed).coerceIn(0, 255)
+
+    fun updateColor(color: Int, notify: Boolean = true) {
+        val formatted = formatColor(color)
+        editing = formatted
+        if (notify) onChanged(formatted)
+    }
+
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text("颜色代码 + 不透明度：$alpha/255", colors.onSurfaceVariant, 13)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+                        .background(Color(parsed))
+                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+                        .clickable { colorPickerOpen = true }
+                )
+            }
+            if (expressionPrefs != null && expressionIntKey != null) {
+                DynamicColorCompactInputForColorKey(
+                    prefs = expressionPrefs,
+                    intKey = expressionIntKey,
+                    resetToken = resetToken,
+                    colors = colors,
+                    onChanged = onExpressionChanged,
+                    summary = "留空用固定色",
+                    fixedContent = {
+                        OutlinedTextField(
+                            value = editing,
+                            onValueChange = { input ->
+                                editing = input
+                                parseColorInt(input, alpha)?.let { onChanged(formatColor(it)) }
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
+                            placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        UnifiedSliderTrack(
+                            value = alpha,
+                            min = 0,
+                            max = 255,
+                            colors = colors,
+                            onValueChange = { newAlpha ->
+                                updateColor(AppearanceColorInputPolicy.withAlpha(parsed, newAlpha), notify = false)
+                            },
+                            onInteractionEnd = { onChanged(editing) }
+                        )
+                    }
+                )
+            } else {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = editing,
+                    onValueChange = { input ->
+                        editing = input
+                        parseColorInt(input, alpha)?.let { onChanged(formatColor(it)) }
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
+                    placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
+                )
+                Spacer(Modifier.height(10.dp))
+                UnifiedSliderTrack(
+                    value = alpha,
+                    min = 0,
+                    max = 255,
+                    colors = colors,
+                    onValueChange = { newAlpha ->
+                        updateColor(AppearanceColorInputPolicy.withAlpha(parsed, newAlpha), notify = false)
+                    },
+                    onInteractionEnd = { onChanged(editing) }
+                )
+            }
+        }
+    }
+    if (colorPickerOpen) {
+        AdvancedColorPickerDialog(
+            title = title,
+            initialColor = parsed,
+            colors = colors,
+            onDismiss = { colorPickerOpen = false },
+            onConfirm = {
+                updateColor(it)
+                colorPickerOpen = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun KeyShadowColorsPrefRow(
+    prefs: SharedPreferences,
+    normalKey: String,
+    functionKey: String,
+    enterKey: String,
+    title: String,
+    resetToken: Int,
+    colors: M3Palette,
+    kindLabel: String = "阴影",
+    onChanged: () -> Unit
+) {
+    fun currentColor(key: String): Int = prefs.getInt(key, defaultIntForPref(key))
+    var normalColor by remember(normalKey, resetToken) { mutableIntStateOf(currentColor(normalKey)) }
+    var functionColor by remember(functionKey, resetToken) { mutableIntStateOf(currentColor(functionKey)) }
+    var enterColor by remember(enterKey, resetToken) { mutableIntStateOf(currentColor(enterKey)) }
+    var editingKey by remember { mutableStateOf<String?>(null) }
+
+    fun colorFor(key: String): Int = when (key) {
+        normalKey -> normalColor
+        functionKey -> functionColor
+        enterKey -> enterColor
+        else -> AndroidColor.TRANSPARENT
+    }
+
+    fun labelFor(key: String): String = when (key) {
+        normalKey -> "普通键$kindLabel"
+        functionKey -> "功能键$kindLabel"
+        enterKey -> "动作键$kindLabel"
+        else -> title
+    }
+
+    fun updateColorState(key: String, color: Int) {
+        when (key) {
+            normalKey -> normalColor = color
+            functionKey -> functionColor = color
+            enterKey -> enterColor = color
+        }
+    }
+
+    fun saveColor(key: String, color: Int, notify: Boolean) {
+        updateColorState(key, color)
+        if (notify) {
+            prefs.edit().putInt(key, color).apply()
+            onChanged()
+        }
+    }
+
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+            Spacer(Modifier.height(3.dp))
+            M3Text("普通 / 功能 / 动作键$kindLabel，支持固定色与动态表达式", colors.onSurfaceVariant, 13, maxLines = 2)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShadowColorChip(
+                    label = "普通",
+                    color = normalColor,
+                    colors = colors,
+                    modifier = Modifier.weight(1f)
+                ) { editingKey = normalKey }
+                ShadowColorChip(
+                    label = "功能",
+                    color = functionColor,
+                    colors = colors,
+                    modifier = Modifier.weight(1f)
+                ) { editingKey = functionKey }
+                ShadowColorChip(
+                    label = "动作",
+                    color = enterColor,
+                    colors = colors,
+                    modifier = Modifier.weight(1f)
+                ) { editingKey = enterKey }
+            }
+            val expressionKeys = remember(normalKey, functionKey, enterKey) { listOf(normalKey, functionKey, enterKey) }
+            var expressionKeyIndex by remember(normalKey, functionKey, enterKey, resetToken) { mutableIntStateOf(0) }
+            val selectedKey = expressionKeys[expressionKeyIndex.coerceIn(0, 2)]
+            val selectedColor = colorFor(selectedKey)
+            val selectedAlpha = AndroidColor.alpha(selectedColor).coerceIn(0, 255)
+            Spacer(Modifier.height(10.dp))
+            InlineSegmentedTabs(
+                labels = listOf("普通", "功能", "发送"),
+                selectedIndex = expressionKeyIndex.coerceIn(0, 2),
+                colors = colors,
+                onSelect = { index -> expressionKeyIndex = index.coerceIn(0, 2) }
+            )
+            Spacer(Modifier.height(8.dp))
+            M3Text("${labelFor(selectedKey)}不透明度：$selectedAlpha/255", colors.onSurfaceVariant, 12, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
+            UnifiedSliderTrack(
+                value = selectedAlpha,
+                min = 0,
+                max = 255,
+                colors = colors,
+                onValueChange = { newAlpha ->
+                    val next = AppearanceColorInputPolicy.withAlpha(selectedColor, newAlpha)
+                    saveColor(selectedKey, next, notify = false)
+                },
+                onInteractionEnd = { finalAlpha ->
+                    val committed = AppearanceColorInputPolicy.withAlpha(colorFor(selectedKey), finalAlpha)
+                    saveColor(selectedKey, committed, notify = true)
+                }
+            )
+            DynamicColorExpressionInputForColorKey(
+                prefs,
+                selectedKey,
+                labelFor(selectedKey),
+                resetToken,
+                colors,
+                onChanged,
+                summary = "留空用固定色；可追加 ?alpha=0..255 覆盖透明度"
+            )
+        }
+    }
+
+    editingKey?.let { key ->
+        AdvancedColorPickerDialog(
+            title = labelFor(key),
+            initialColor = colorFor(key),
+            colors = colors,
+            onDismiss = { editingKey = null },
+            onConfirm = { selected ->
+                saveColor(key, selected, notify = true)
+                editingKey = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun ShadowColorChip(
+    label: String,
+    color: Int,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.surfaceContainer.copy(alpha = 0.72f))
+            .border(1.dp, colors.outline.copy(alpha = 0.16f), shape)
+            .settingsNoRippleClickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .width(54.dp)
+                .height(30.dp)
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .background(Color(color)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .width(42.dp)
+                    .height(20.dp)
+                    .offset(y = (-2).dp)
+                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                    .background(colors.surface)
+                    .border(1.dp, colors.outline.copy(alpha = 0.12f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        M3Text(label, colors.onSurface, 12, FontWeight.Medium)
+        M3Text(formatColor(color), colors.onSurfaceVariant, 10, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ColorPrefRow(
+    prefs: SharedPreferences,
+    key: String,
+    title: String,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    fun currentColor(): Int = prefs.getInt(key, defaultIntForPref(key))
+    var colorInt by remember(key, resetToken) { mutableIntStateOf(currentColor()) }
+    var value by remember(key, resetToken) { mutableStateOf(formatColor(colorInt)) }
+    var colorPickerOpen by remember { mutableStateOf(false) }
+    val alpha = AndroidColor.alpha(colorInt).coerceIn(0, 255)
+
+    fun saveColor(newColor: Int, notify: Boolean) {
+        colorInt = newColor
+        value = formatColor(newColor)
+        prefs.edit().putInt(key, newColor).apply()
+        if (notify) onChanged()
+    }
+
+    fun colorWithAlpha(newAlpha: Int): Int =
+        AppearanceColorInputPolicy.withAlpha(colorInt, newAlpha)
+
+    ToolboxItemSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text("颜色代码 + 不透明度：$alpha/255", colors.onSurfaceVariant, 13, maxLines = 2)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+                        .background(Color(colorInt))
+                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+                        .clickable { colorPickerOpen = true }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            DynamicColorCompactInputForColorKey(
+                prefs = prefs,
+                intKey = key,
+                resetToken = resetToken,
+                colors = colors,
+                onChanged = onChanged,
+                summary = "留空用固定色",
+                fixedContent = {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = {
+                            value = it
+                            parseColorInt(it, alpha)?.let { parsed -> saveColor(parsed, true) }
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
+                        placeholder = { M3Text(formatColor(defaultIntForPref(key)), colors.onSurfaceVariant, 14) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    UnifiedSliderTrack(
+                        value = alpha,
+                        min = 0,
+                        max = 255,
+                        colors = colors,
+                        onValueChange = { newAlpha ->
+                            colorInt = colorWithAlpha(newAlpha)
+                            value = formatColor(colorInt)
+                        },
+                        onInteractionEnd = { finalAlpha ->
+                            saveColor(colorWithAlpha(finalAlpha), true)
+                        }
+                    )
+                }
+            )
+        }
+    }
+    if (colorPickerOpen) {
+        AdvancedColorPickerDialog(
+            title = title,
+            initialColor = colorInt,
+            colors = colors,
+            onDismiss = { colorPickerOpen = false },
+            onConfirm = {
+                saveColor(it, true)
+                colorPickerOpen = false
+            }
+        )
+    }
+}
+
+
+private data class ExpandedCandidateSurfacePref(
+    val title: String,
+    val colorLightKey: String,
+    val colorDarkKey: String,
+    val alphaLightKey: String,
+    val alphaDarkKey: String,
+    val cornerKey: String,
+    val summary: String
+)
+
+private val expandedCandidateSurfacePrefs = listOf(
+    ExpandedCandidateSurfacePref(
+        "展开根背景",
+        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK,
+        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK,
+        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_CORNER,
+        "仅作用 S6AlternativeWordsKeyboard / ImeAlternativeWordsPanel 展开根容器"
+    ),
+    ExpandedCandidateSurfacePref(
+        "左侧选拼音栏背景",
+        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK,
+        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_DARK,
+        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_CORNER,
+        "独立于主候选栏拼音间距"
+    ),
+    ExpandedCandidateSurfacePref(
+        "首笔画栏普通态背景",
+        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_DARK,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_CORNER,
+        "仅 ImeStrokeFilterView 展开候选首笔画条"
+    ),
+    ExpandedCandidateSurfacePref(
+        "首笔画栏选中态背景",
+        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_DARK,
+        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_CORNER,
+        "选中/按下态，不影响九键主键盘首笔画键"
+    ),
+    ExpandedCandidateSurfacePref(
+        "展开界面删除键背景",
+        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK,
+        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_LIGHT,
+        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_DARK,
+        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_CORNER,
+        "仅匹配 ime_key_alternative_delete_bg / _pressed"
+    )
+)
+
+@Composable
+private fun ExpandedCandidateAppearanceSettings(
+    prefs: SharedPreferences,
+    darkMode: Boolean,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        SectionCaption(
+            title = "展开界面",
+            summary = "S6 候选词展开 / T9 横屏候选面板专属；浅色/深色分开配置，支持动态颜色表达式。",
+            colors = colors
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 620.dp
+            if (compact) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    expandedCandidateSurfacePrefs.forEach { spec ->
+                        ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        expandedCandidateSurfacePrefs.take(3).forEach { spec ->
+                            ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        expandedCandidateSurfacePrefs.drop(3).forEach { spec ->
+                            ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedCandidateSurfacePrefCard(
+    prefs: SharedPreferences,
+    spec: ExpandedCandidateSurfacePref,
+    darkMode: Boolean,
+    resetToken: Int,
+    colors: M3Palette,
+    onChanged: () -> Unit
+) {
+    val colorKey = if (darkMode) spec.colorDarkKey else spec.colorLightKey
+    val alphaKey = if (darkMode) spec.alphaDarkKey else spec.alphaLightKey
+    Column(Modifier.fillMaxWidth()) {
+        BackgroundColorPrefRow(
+            prefs = prefs,
+            colorKey = colorKey,
+            alphaKey = alphaKey,
+            title = if (darkMode) "深色${spec.title}" else "浅色${spec.title}",
+            resetToken = resetToken,
+            colors = colors
+        ) { onChanged() }
+        SliderPrefRow(
+            prefs = prefs,
+            key = spec.cornerKey,
+            title = "${spec.title}圆角",
+            unit = "dp",
+            min = 0,
+            max = ActionConfig.MAX_UI_EXPANDED_BG_CORNER,
+            resetToken = resetToken,
+            colors = colors,
+            onChanged = onChanged
+        )
     }
 }
 
@@ -8619,9 +16897,9 @@ private fun RowScope.SettingsBottomTab(
     val color = baseColor.copy(alpha = baseColor.alpha * contentAlpha.coerceIn(0f, 1f))
     Column(
         modifier = Modifier
-            .clip(Capsule())
+            .clip(RoundedCornerShape(999.dp))
             .clickable(
-                interactionSource = null,
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick
@@ -8885,11 +17163,11 @@ private class SettingsDampedDragAnimation(
         }
     }
 
-    fun animateToValue(value: Float, liquidPress: Boolean = true) {
+    fun animateToValue(value: Float, pressFeedback: Boolean = true) {
         animationScope.launch {
             mutatorMutex.mutate {
                 dragJob?.cancel()
-                if (liquidPress) press()
+                if (pressFeedback) press()
                 val targetValue = value.coerceIn(valueRange)
                 requestedValue = targetValue
                 valueAnimation.animateTo(
@@ -8932,7 +17210,7 @@ private class SettingsDampedDragAnimation(
                 if (velocity != 0f) {
                     velocityAnimation.animateTo(0f, velocityAnimationSpec)
                 }
-                if (liquidPress) release()
+                if (pressFeedback) release()
             }
         }
     }
@@ -10228,8 +18506,7 @@ private fun Section(
                     SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
                     colors.primaryContainer,
                     SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
-                    modifierFallbackAlpha = 0.72f,
-                    dynamicGlowAlpha = 0.65f
+                    modifierFallbackAlpha = 0.72f
                 ) else Modifier
             )
     ) {
@@ -10318,8 +18595,7 @@ private fun SearchResultRow(
                     SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight,
                     colors.primaryContainer,
                     SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
-                    modifierFallbackAlpha = 0.82f,
-                    dynamicGlowAlpha = 0.75f
+                    modifierFallbackAlpha = 0.82f
                 ) else Modifier
             )
             .padding(if (focused) 2.dp else 0.dp)
@@ -11088,9 +19364,15 @@ private fun LockedSettingsGroup(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = 12.dp)
-                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-                    .background(colors.background.copy(alpha = 0.82f))
+                    .zIndex(1f)
+                    .drawBehind {
+                        val bleed = 2.dp.toPx()
+                        drawRect(
+                            color = colors.background.copy(alpha = 0.985f),
+                            topLeft = Offset(-bleed, -bleed),
+                            size = Size(size.width + bleed * 2f, size.height + bleed * 2f)
+                        )
+                    }
                     .settingsNoRippleClickable(onClick = onLockedClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -11189,12 +19471,6 @@ private fun ToolboxItemSurface(
     val solidOpacity = settingsCardOpacityFactor()
     val hazeStyle = rememberSettingsCardHazeStyle(colors, token)
     val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)
-    val scene = if (effectiveSoft) {
-        SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay
-    } else {
-        SettingsSurfaceMaterialPolicy.Scene.PrimaryCard
-    }
-    val sharedBackdropMaterial = glassPrimary && LocalSettingsBackdrop.current != null
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -11205,20 +19481,12 @@ private fun ToolboxItemSurface(
             )
             .clip(cardShape)
             .then(
-                if (sharedBackdropMaterial) {
-                    Modifier.settingsSceneMaterial(
-                        scene = scene,
-                        containerColor = colors.surface,
-                        shape = cardShape,
-                        modifierFallbackAlpha = materialTokens.fallbackSurfaceAlpha
-                    )
-                } else if (hazeActive) Modifier.hazeEffect(state = hazeState, style = hazeStyle)
+                if (hazeActive) Modifier.hazeEffect(state = hazeState, style = hazeStyle)
                 else Modifier
             )
             .then(if (onClick == null) Modifier else Modifier.settingsNoRippleClickable(onClick = onClick)),
         shape = cardShape,
         color = when {
-            sharedBackdropMaterial -> Color.Transparent
             hazeActive -> Color.Transparent
             glassPrimary -> colors.surface.copy(alpha = materialTokens.fallbackSurfaceAlpha)
             backgroundEnabled -> colors.surface.copy(alpha = (if (miuix) 0.82f else 0.76f) * solidOpacity)
@@ -11229,7 +19497,6 @@ private fun ToolboxItemSurface(
         tonalElevation = if (effectiveSoft || miuix || backgroundEnabled) 0.dp else 1.dp,
         shadowElevation = if (!effectiveSoft && !backgroundEnabled) token.cardShadowDp.dp else 0.dp,
         border = when {
-            sharedBackdropMaterial -> null
             backgroundEnabled && miuix -> BorderStroke(
                 1.dp,
                 Color.White.copy(alpha = if (effectiveSoft) 0.08f else 0.13f)
@@ -11703,2494 +19970,6 @@ private fun SettingsBackgroundImageCard(
     }
 }
 
-private fun interfaceEffectStrengthSummary(
-    effect: Int,
-    effectiveRenderer: SettingsSurfaceMaterialPolicy.Renderer,
-    cardBlurPercent: Int,
-    solidOpacity: Int,
-    renderQuality: Int
-): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
-    SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> "卡片与对话框模糊 $cardBlurPercent%"
-    else -> "实色卡片不透明度 $solidOpacity/255"
-}
-
-@Composable
-private fun SettingsInterfaceEffectCard(
-    modifier: Modifier = Modifier,
-    effect: Int,
-    effectiveRenderer: SettingsSurfaceMaterialPolicy.Renderer,
-    uiEngine: Int,
-    cardBlurPercent: Int,
-    solidOpacity: Int,
-    renderQuality: Int,
-    motionSpeed: Int,
-    colors: M3Palette,
-    menuExpanded: Boolean,
-    strengthExpanded: Boolean,
-    onMenuExpandedChange: (Boolean) -> Unit,
-    onStrengthExpandedChange: (Boolean) -> Unit,
-    onEffectSelect: (Int) -> Unit,
-    onCardBlurChange: (Int) -> Unit,
-    onCardBlurDragEnd: () -> Unit,
-    onSolidOpacityChange: (Int) -> Unit,
-    onSolidOpacityDragEnd: () -> Unit,
-    onRenderQualitySelect: (Int) -> Unit,
-    onMotionSpeedSelect: (Int) -> Unit
-) {
-    val motionSpeed = LocalSettingsMotionSpeed.current
-    val safeEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.84f,
-                        stiffness = settingsMotionSpringStiffness(440f, motionSpeed)
-                    )
-                )
-        ) {
-            Box(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onMenuExpandedChange(true) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
-                        M3Text("界面效果", colors.onSurface, 16, FontWeight.SemiBold)
-                        Spacer(Modifier.height(3.dp))
-                        M3Text(bottomBarEffectLabel(safeEffect, uiEngine), colors.onSurfaceVariant, 12, maxLines = 2)
-                    }
-                    M3Text("更改", colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
-                }
-                BottomBarEffectDialog(
-                    expanded = menuExpanded,
-                    selected = safeEffect,
-                    uiEngine = uiEngine,
-                    colors = colors,
-                    onDismiss = { onMenuExpandedChange(false) },
-                    onSelect = onEffectSelect
-                )
-            }
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                M3Divider(colors)
-                Spacer(Modifier.height(12.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val controlsSideBySide = maxWidth >= 520.dp
-                    if (controlsSideBySide) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            SettingsInlineSegmentedControl(
-                                title = "渲染效果质量",
-                                summary = SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)],
-                                labels = listOf("效率", "均衡", "精致"),
-                                selectedIndex = renderQuality,
-                                colors = colors,
-                                modifier = Modifier.weight(1f),
-                                onSelect = onRenderQualitySelect
-                            )
-                            SettingsInlineSegmentedControl(
-                                title = "动画速率",
-                                summary = SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)],
-                                labels = listOf("快速", "均衡", "优雅"),
-                                selectedIndex = motionSpeed,
-                                colors = colors,
-                                modifier = Modifier.weight(1f),
-                                onSelect = onMotionSpeedSelect
-                            )
-                        }
-                    } else {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            SettingsInlineSegmentedControl("渲染效果质量", SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)], listOf("效率", "均衡", "精致"), renderQuality, colors, Modifier.fillMaxWidth(), onRenderQualitySelect)
-                            SettingsInlineSegmentedControl("动画速率", SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)], listOf("快速", "均衡", "优雅"), motionSpeed, colors, Modifier.fillMaxWidth(), onMotionSpeedSelect)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                M3Divider(colors)
-                Spacer(Modifier.height(8.dp))
-                val iconRotation by animateFloatAsState(
-                    targetValue = if (strengthExpanded) 180f else 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = settingsMotionSpringStiffness(520f, motionSpeed)
-                    ),
-                    label = "settings-interface-effect-strength-chevron"
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
-                        .clickable { onStrengthExpandedChange(!strengthExpanded) }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (strengthExpanded) "收起效果强度" else "展开效果强度"
-                        }
-                        .padding(horizontal = 2.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
-                        M3Text("效果强度", colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
-                        Spacer(Modifier.height(2.dp))
-                        M3Text(interfaceEffectStrengthSummary(safeEffect, effectiveRenderer, cardBlurPercent, solidOpacity, renderQuality), colors.onSurfaceVariant, 12, maxLines = 2)
-                    }
-                    Image(
-                        painter = painterResource(R.drawable.ic_expand_line),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
-                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
-                    )
-                }
-                AnimatedVisibility(
-                    visible = strengthExpanded,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(settingsMotionDuration(160, motionSpeed), easing = EaseOut)),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(settingsMotionDuration(100, motionSpeed), easing = EaseOut))
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        AnimatedContent(targetState = safeEffect, label = "settings-interface-effect-controls") { mode ->
-                            when (mode) {
-                                SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> Column(Modifier.fillMaxWidth()) {
-                                    M3Text("卡片与对话框模糊 · $cardBlurPercent%", colors.onSurface, 14, FontWeight.Medium)
-                                    Spacer(Modifier.height(3.dp))
-                                    M3Text("只作用于主卡片、展开内容和二级对话框；不改变原始背景图或底栏。", colors.onSurfaceVariant, 12, maxLines = 2)
-                                    Spacer(Modifier.height(10.dp))
-                                    UnifiedSliderTrack(
-                                        value = cardBlurPercent,
-                                        min = 0,
-                                        max = 100,
-                                        colors = colors,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onValueChange = onCardBlurChange,
-                                        onInteractionEnd = { onCardBlurDragEnd() }
-                                    )
-                                }
-                                else -> Column(Modifier.fillMaxWidth()) {
-                                    M3Text("实色卡片不透明度 · $solidOpacity/255", colors.onSurface, 14, FontWeight.Medium)
-                                    Spacer(Modifier.height(6.dp))
-                                    UnifiedSliderTrack(
-                                        value = solidOpacity,
-                                        min = 0,
-                                        max = 255,
-                                        colors = colors,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onValueChange = onSolidOpacityChange,
-                                        onInteractionEnd = { onSolidOpacityDragEnd() }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsInlineSegmentedControl(
-    title: String,
-    summary: String,
-    labels: List<String>,
-    selectedIndex: Int,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onSelect: (Int) -> Unit
-) {
-    Column(modifier) {
-        M3Text(title, colors.onSurface, 14, FontWeight.SemiBold)
-        Spacer(Modifier.height(2.dp))
-        M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            labels.forEachIndexed { index, label ->
-                val selected = selectedIndex == index
-                val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
-                Box(
-                    Modifier.weight(1f).heightIn(min = 40.dp).clip(shape)
-                        .background(if (selected) colors.primary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.035f))
-                        .border(1.dp, if (selected) colors.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f), shape)
-                        .clickable { onSelect(index) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    M3Text(if (selected) "✓ $label" else label, if (selected) colors.primary else colors.onSurfaceVariant, 12, if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PreferenceRow(
-    title: String,
-    summary: String,
-    colors: M3Palette,
-    onClick: () -> Unit
-) = PreferenceRow(
-    title = title,
-    summary = summary,
-    colors = colors,
-    trailing = null,
-    onClick = onClick
-)
-
-@Composable
-private fun PreferenceRow(
-    title: String,
-    summary: String,
-    colors: M3Palette,
-    onClick: (() -> Unit)? = null,
-    trailing: String? = null
-) {
-    ToolboxItemSurface(colors = colors, onClick = onClick) {
-        ListItem(
-            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
-            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
-            trailingContent = {
-                when {
-                    trailing != null -> M3Text(trailing, colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
-                    onClick != null -> M3Text("›", colors.primary, 24, FontWeight.Normal)
-                }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
-    }
-}
-
-@Composable
-private fun PairedPreferenceRow(
-    modifier: Modifier = Modifier,
-    firstTitle: String,
-    firstSummary: String,
-    secondTitle: String,
-    secondSummary: String,
-    colors: M3Palette,
-    onFirstClick: () -> Unit,
-    onSecondClick: () -> Unit
-) {
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            val stackCards = maxWidth < 360.dp
-            if (stackCards) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactPreferenceTile(firstTitle, firstSummary, colors, Modifier.fillMaxWidth(), onFirstClick)
-                    CompactPreferenceTile(secondTitle, secondSummary, colors, Modifier.fillMaxWidth(), onSecondClick)
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompactPreferenceTile(
-                        title = firstTitle,
-                        summary = firstSummary,
-                        colors = colors,
-                        modifier = Modifier.weight(1f),
-                        onClick = onFirstClick
-                    )
-                    CompactPreferenceTile(
-                        title = secondTitle,
-                        summary = secondSummary,
-                        colors = colors,
-                        modifier = Modifier.weight(1f),
-                        onClick = onSecondClick
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactPreferenceTile(
-    title: String,
-    summary: String,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 72.dp)
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.035f))
-            .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
-            .settingsNoRippleClickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
-        }
-    }
-}
-
-@Composable
-private fun PanelBehaviorTaskCard(
-    modifier: Modifier = Modifier,
-    prefs: SharedPreferences,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    var clipboardAutoReturn by remember(resetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED)))
-    }
-    var clipboardPinTop by remember(resetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED)))
-    }
-    var emojiAutoReturn by remember(resetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED)))
-    }
-
-    fun save(key: String, value: Boolean, applyLocal: (Boolean) -> Unit) {
-        applyLocal(value)
-        prefs.edit().putBoolean(key, value).apply()
-        onChanged()
-    }
-
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-            TaskSwitchLine(
-                title = "剪贴板自动返回",
-                summary = "点击一次剪贴板内容后回到主键盘",
-                checked = clipboardAutoReturn,
-                colors = colors,
-                onCheckedChange = { save(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, it) { next -> clipboardAutoReturn = next } }
-            )
-            M3Divider(colors)
-            TaskSwitchLine(
-                title = "剪贴板粘贴置顶",
-                summary = "点击剪贴板内容粘贴后自动置顶",
-                checked = clipboardPinTop,
-                colors = colors,
-                onCheckedChange = { save(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, it) { next -> clipboardPinTop = next } }
-            )
-            M3Divider(colors)
-            TaskSwitchLine(
-                title = "表情自动返回",
-                summary = "点击一次表情后回到主键盘",
-                checked = emojiAutoReturn,
-                colors = colors,
-                onCheckedChange = { save(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, it) { next -> emojiAutoReturn = next } }
-            )
-        }
-    }
-}
-
-@Composable
-private fun WallpaperTaskCard(
-    target: WallpaperTarget,
-    enabled: Boolean,
-    currentName: String,
-    colors: M3Palette,
-    onCheckedChange: (Boolean) -> Unit,
-    onImportLocal: () -> Unit,
-    onImportUrl: () -> Unit,
-    onClear: () -> Unit
-) {
-    ToolboxItemSurface(colors = colors) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    M3Text("${target.title}壁纸", colors.onSurface, 16, FontWeight.SemiBold)
-                    Spacer(Modifier.height(3.dp))
-                    M3Text(if (enabled) "当前：$currentName" else "用于${target.title}背景", colors.onSurfaceVariant, 13, maxLines = 2)
-                }
-                Switch(checked = enabled, onCheckedChange = onCheckedChange)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TaskActionButton(
-                    title = "选择本地文件",
-                    summary = "导入图片或 GIF",
-                    colors = colors,
-                    modifier = Modifier.weight(1f),
-                    onClick = onImportLocal
-                )
-                TaskActionButton(
-                    title = "从 URL 导入",
-                    summary = "粘贴图片或 GIF 链接",
-                    colors = colors,
-                    modifier = Modifier.weight(1f),
-                    onClick = onImportUrl
-                )
-            }
-            if (enabled) {
-                Spacer(Modifier.height(8.dp))
-                TaskActionButton(
-                    title = "清除${target.title}壁纸",
-                    summary = "恢复颜色或渐变",
-                    colors = colors,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onClear
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskSwitchLine(
-    title: String,
-    summary: String,
-    checked: Boolean,
-    colors: M3Palette,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-            .settingsNoRippleClickable { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
-            M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
-            Spacer(Modifier.height(2.dp))
-            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun AppearanceWindowEffectsCard(
-    prefs: SharedPreferences,
-    backgroundAlphaKey: String,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    var blurEnabled by remember(resetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED)))
-    }
-    var highlightEnabled by remember(resetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, defaultBooleanForPref(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED)))
-    }
-    ToolboxItemSurface(colors = colors) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            TaskSwitchLine("背景模糊", "模糊键盘背景与底栏", blurEnabled, colors) { enabled ->
-                if (blurEnabled != enabled) {
-                    blurEnabled = enabled
-                    prefs.edit().putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, enabled).apply()
-                    onChanged()
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CompactSliderControl(
-                    prefs, ActionConfig.KEY_UI_WINDOW_BLUR_RADIUS, "模糊半径", "", 0, 100,
-                    resetToken, colors, Modifier.weight(1f).alpha(if (blurEnabled) 1f else 0.45f), onChanged
-                )
-                CompactSliderControl(
-                    prefs, backgroundAlphaKey, "背景透明度", "", 0, 255,
-                    resetToken, colors, Modifier.weight(1f), onChanged
-                )
-            }
-            M3Divider(colors)
-            TaskSwitchLine("边缘高光", "绘制键盘轮廓高光", highlightEnabled, colors) { enabled ->
-                if (highlightEnabled != enabled) {
-                    highlightEnabled = enabled
-                    prefs.edit().putBoolean(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED, enabled).apply()
-                    onChanged()
-                }
-            }
-            CompactSliderControl(
-                prefs, ActionConfig.KEY_UI_EDGE_HIGHLIGHT_INTENSITY, "高光强度", "", 0, 200,
-                resetToken, colors, Modifier.fillMaxWidth().alpha(if (highlightEnabled) 1f else 0.45f), onChanged
-            )
-        }
-    }
-}
-
-@Composable
-private fun GradientSettingsCard(
-    prefs: SharedPreferences,
-    colorCount: Int,
-    effect: Int,
-    direction: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    onEffectChange: (Int) -> Unit,
-    onDirectionChange: (Int) -> Unit,
-    onChanged: () -> Unit
-) {
-    val effects = listOf("线性", "径向", "对称", "角度", "菱形")
-    ToolboxItemSurface(colors = colors) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            M3Text("渐变设置", colors.onSurface, 15, FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            SegmentedTabs(effects, effect.coerceIn(0, 4), colors, onEffectChange)
-            if (effect == 0 || effect == 2) {
-                Spacer(Modifier.height(12.dp))
-                M3Text("方向", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                SegmentedTabs(listOf("↓", "→", "↘", "↗"), direction.coerceIn(0, 3), colors, onDirectionChange)
-                Spacer(Modifier.height(8.dp))
-                CompactSliderControl(
-                    prefs, ActionConfig.KEY_UI_BG_GRADIENT_ANGLE, "渐变角度", "°", 0, 360,
-                    resetToken, colors, Modifier.fillMaxWidth(), onChanged
-                )
-            }
-            if (effect == 1 || effect == 3 || effect == 4) {
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactSliderControl(
-                        prefs, ActionConfig.KEY_UI_BG_GRADIENT_CENTER_X, "中心 X", "%", 0, 100,
-                        resetToken, colors, Modifier.weight(1f), onChanged
-                    )
-                    CompactSliderControl(
-                        prefs, ActionConfig.KEY_UI_BG_GRADIENT_CENTER_Y, "中心 Y", "%", 0, 100,
-                        resetToken, colors, Modifier.weight(1f), onChanged
-                    )
-                }
-            }
-            val showRadius = effect == 1 || effect == 4
-            val showBalance = effect == 2 || effect == 4 || (effect == 1 && colorCount >= 3)
-            if (showRadius || showBalance) {
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (showRadius) {
-                        CompactSliderControl(
-                            prefs, ActionConfig.KEY_UI_BG_GRADIENT_RADIUS, "渐变半径", "%", 20, 200,
-                            resetToken, colors, Modifier.weight(1f), onChanged
-                        )
-                    }
-                    if (showBalance) {
-                        CompactSliderControl(
-                            prefs, ActionConfig.KEY_UI_BG_GRADIENT_BALANCE, "过渡位置", "%", 5, 95,
-                            resetToken, colors, Modifier.weight(1f), onChanged
-                        )
-                    }
-                }
-            }
-            if (effect == 3) {
-                Spacer(Modifier.height(8.dp))
-                CompactSliderControl(
-                    prefs, ActionConfig.KEY_UI_BG_GRADIENT_ANGLE, "起始角度", "°", 0, 360,
-                    resetToken, colors, Modifier.fillMaxWidth(), onChanged
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResponsiveActionGroup(
-    first: @Composable () -> Unit,
-    second: (@Composable () -> Unit)? = null
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (second == null) {
-            Row(Modifier.fillMaxWidth()) { first() }
-        } else if (maxWidth < 360.dp) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                first()
-                second()
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                first()
-                second()
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskActionButton(
-    title: String,
-    summary: String,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 66.dp)
-            .clip(shape)
-            .background(colors.surfaceVariant.copy(alpha = 0.20f))
-            .border(1.dp, colors.outline.copy(alpha = 0.11f), shape)
-            .settingsNoRippleClickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Column(verticalArrangement = Arrangement.Center) {
-            M3Text(title, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 2)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 12, maxLines = 2)
-        }
-    }
-}
-
-@Composable
-@OptIn(ExperimentalMaterial3Api::class)
-private fun SegmentedPreferenceRow(
-    modifier: Modifier = Modifier,
-    title: String,
-    summary: String,
-    labels: List<String>,
-    selectedIndex: Int,
-    horizontalScrollable: Boolean = false,
-    colors: M3Palette,
-    onSelect: (Int) -> Unit
-) {
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (horizontalScrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                labels.forEachIndexed { index, label ->
-                    val selected = selectedIndex == index
-                    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-                    Box(
-                        modifier = Modifier
-                            .then(if (horizontalScrollable) Modifier.width(IntrinsicSize.Max) else Modifier.weight(1f))
-                            .defaultMinSize(minHeight = if (horizontalScrollable) 48.dp else 42.dp)
-                            .clip(shape)
-                            .background(
-                                if (selected) colors.primary.copy(alpha = 0.14f)
-                                else Color.White.copy(alpha = 0.035f)
-                            )
-                            .border(
-                                1.dp,
-                                if (selected) colors.primary.copy(alpha = 0.30f)
-                                else Color.White.copy(alpha = 0.08f),
-                                shape
-                            )
-                            .clickable { onSelect(index) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (horizontalScrollable) {
-                            Text(
-                                text = if (selected) "✓  $label" else label,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
-                                style = TextStyle(
-                                    color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            )
-                        } else {
-                            M3Text(
-                                text = if (selected) "✓  $label" else label,
-                                color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                sizeSp = 14,
-                                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(
-    title: String,
-    summary: String,
-    checked: Boolean,
-    colors: M3Palette,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    ToolboxItemSurface(colors = colors, onClick = { onCheckedChange(!checked) }) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 66.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp), horizontalAlignment = Alignment.Start) {
-                M3Text(
-                    title,
-                    colors.onSurface,
-                    16,
-                    FontWeight.Medium,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Start
-                )
-                Spacer(Modifier.height(3.dp))
-                M3Text(
-                    summary,
-                    colors.onSurfaceVariant,
-                    13,
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 2,
-                    textAlign = TextAlign.Start
-                )
-            }
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange
-            )
-        }
-    }
-}
-
-@Composable
-private fun SwitchSliderPrefRow(
-    prefs: SharedPreferences,
-    switchKey: String,
-    sliderKey: String,
-    title: String,
-    summary: String,
-    valueLabel: String,
-    unit: String,
-    min: Int,
-    max: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    onSwitchChanged: () -> Unit,
-    onSliderChanged: () -> Unit
-) {
-    var checked by remember(switchKey, resetToken) {
-        mutableStateOf(prefs.getBoolean(switchKey, defaultBooleanForPref(switchKey)))
-    }
-    var value by remember(sliderKey, resetToken) {
-        mutableIntStateOf(prefs.getInt(sliderKey, defaultIntForPref(sliderKey)).coerceIn(min, max))
-    }
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-                    Spacer(Modifier.height(3.dp))
-                    M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
-                }
-                Switch(
-                    checked = checked,
-                    onCheckedChange = { enabled ->
-                        if (prefs.edit().putBoolean(switchKey, enabled).commit()) {
-                            checked = enabled
-                            onSwitchChanged()
-                        }
-                    }
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    M3Text(valueLabel, colors.onSurface, 14, FontWeight.Medium)
-                    Spacer(Modifier.height(2.dp))
-                    M3Text("当前 $value$unit", colors.onSurfaceVariant, 12, maxLines = 1)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(SettingsSceneShapeTokens.Circle)
-                        .background(colors.primaryContainer.copy(alpha = 0.78f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    M3Text(value.toString(), colors.onSurfaceVariant, 18, FontWeight.Medium)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            UnifiedSliderTrack(
-                value = value,
-                min = min,
-                max = max,
-                colors = colors,
-                onValueChange = {
-                    value = it
-                },
-                onInteractionEnd = { finalValue ->
-                    value = finalValue
-                    prefs.edit().putInt(sliderKey, finalValue).apply()
-                    onSliderChanged()
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun TripleStepperRow(
-    firstTitle: String,
-    firstValue: Int,
-    secondTitle: String,
-    secondValue: Int,
-    thirdTitle: String,
-    thirdValue: Int,
-    min: Int,
-    max: Int,
-    unit: String,
-    colors: M3Palette,
-    onFirstChange: (Int) -> Unit,
-    onSecondChange: (Int) -> Unit,
-    onThirdChange: (Int) -> Unit
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stackSteppers = maxWidth < 420.dp
-        if (stackSteppers) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactStepperCard(firstTitle, firstValue, min, max, colors, Modifier.fillMaxWidth(), unit, onFirstChange)
-                CompactStepperCard(secondTitle, secondValue, min, max, colors, Modifier.fillMaxWidth(), unit, onSecondChange)
-                CompactStepperCard(thirdTitle, thirdValue, min, max, colors, Modifier.fillMaxWidth(), unit, onThirdChange)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                CompactStepperCard(firstTitle, firstValue, min, max, colors, Modifier.weight(1f), unit, onFirstChange)
-                CompactStepperCard(secondTitle, secondValue, min, max, colors, Modifier.weight(1f), unit, onSecondChange)
-                CompactStepperCard(thirdTitle, thirdValue, min, max, colors, Modifier.weight(1f), unit, onThirdChange)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PairedStepperRow(
-    firstTitle: String,
-    firstValue: Int,
-    firstMin: Int,
-    firstMax: Int,
-    secondTitle: String,
-    secondValue: Int,
-    secondMin: Int,
-    secondMax: Int,
-    colors: M3Palette,
-    onFirstChange: (Int) -> Unit,
-    onSecondChange: (Int) -> Unit
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val stackSteppers = maxWidth < 360.dp
-        if (stackSteppers) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactStepperCard(firstTitle, firstValue, firstMin, firstMax, colors, Modifier.fillMaxWidth(), "dp", onFirstChange)
-                CompactStepperCard(secondTitle, secondValue, secondMin, secondMax, colors, Modifier.fillMaxWidth(), "dp", onSecondChange)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CompactStepperCard(firstTitle, firstValue, firstMin, firstMax, colors, Modifier.weight(1f), "dp", onFirstChange)
-                CompactStepperCard(secondTitle, secondValue, secondMin, secondMax, colors, Modifier.weight(1f), "dp", onSecondChange)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwipeLabelUnifiedEditorCard(
-    modifier: Modifier = Modifier,
-    checked: Boolean,
-    selectedLayout: String,
-    qwertySize: Int,
-    t9Size: Int,
-    strokeSize: Int,
-    upX: Int,
-    upY: Int,
-    downX: Int,
-    downY: Int,
-    darkColorMode: Boolean,
-    upColor: String,
-    downColor: String,
-    colors: M3Palette,
-    prefs: SharedPreferences,
-    resetToken: Int,
-    onExpressionChanged: () -> Unit,
-    onCheckedChange: (Boolean) -> Unit,
-    onLayoutChange: (String) -> Unit,
-    onQwertySizeChange: (Int) -> Unit,
-    onT9SizeChange: (Int) -> Unit,
-    onStrokeSizeChange: (Int) -> Unit,
-    onUpXChange: (Int) -> Unit,
-    onUpYChange: (Int) -> Unit,
-    onDownXChange: (Int) -> Unit,
-    onDownYChange: (Int) -> Unit,
-    onDarkColorModeChange: (Boolean) -> Unit,
-    onUpColorChange: (String) -> Unit,
-    onDownColorChange: (String) -> Unit,
-    onReset: () -> Unit
-) {
-    val layouts = listOf(
-        ActionConfig.LABEL_LAYOUT_QWERTY to "26键",
-        ActionConfig.LABEL_LAYOUT_T9 to "9键",
-        ActionConfig.LABEL_LAYOUT_STROKE to "笔画"
-    )
-    val activeSize = when (selectedLayout) {
-        ActionConfig.LABEL_LAYOUT_T9 -> t9Size
-        ActionConfig.LABEL_LAYOUT_STROKE -> strokeSize
-        else -> qwertySize
-    }
-    val onActiveSizeChange: (Int) -> Unit = when (selectedLayout) {
-        ActionConfig.LABEL_LAYOUT_T9 -> onT9SizeChange
-        ActionConfig.LABEL_LAYOUT_STROKE -> onStrokeSizeChange
-        else -> onQwertySizeChange
-    }
-    val editorAlpha = if (checked) 1f else 0.56f
-    Column(modifier.fillMaxWidth()) {
-        ToolboxItemSurface(colors = colors) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    M3Text("上下滑文本位置", colors.onSurface, 15, FontWeight.SemiBold)
-                    M3Text("方形预览常驻，右侧切换键盘布局", colors.onSurfaceVariant, 12, maxLines = 1)
-                }
-                Switch(checked = checked, onCheckedChange = onCheckedChange)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().alpha(editorAlpha),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                SwipeLabelSquarePreview(
-                    selectedLayout = selectedLayout,
-                    labelSize = activeSize,
-                    labelsEnabled = checked,
-                    upX = upX,
-                    upY = upY,
-                    downX = downX,
-                    downY = downY,
-                    upColor = upColor,
-                    downColor = downColor,
-                    colors = colors,
-                    prefs = prefs,
-                    resetToken = resetToken,
-                    darkColorMode = darkColorMode,
-                    modifier = Modifier.weight(1.32f).widthIn(min = 156.dp).aspectRatio(1f)
-                )
-                Column(
-                    modifier = Modifier.weight(0.68f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    M3Text("键盘布局", colors.onSurfaceVariant, 11, FontWeight.SemiBold, maxLines = 1)
-                    layouts.forEach { (layout, label) ->
-                        val selected = selectedLayout == layout
-                        val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                                .clip(shape)
-                                .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.surfaceVariant.copy(alpha = 0.24f))
-                                .border(
-                                    1.dp,
-                                    if (selected) colors.primary.copy(alpha = 0.34f) else colors.outline.copy(alpha = 0.11f),
-                                    shape
-                                )
-                                .clickable { onLayoutChange(layout) }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            M3Text(label, if (selected) colors.primary else colors.onSurfaceVariant, 13, FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            if (selected) M3Text("已选", colors.primary, 11, FontWeight.Bold, maxLines = 1)
-                        }
-                    }
-                    SwipeLabelAxisStepper(
-                        title = "字号",
-                        value = activeSize,
-                        min = 1,
-                        max = 36,
-                        unit = "sp",
-                        colors = colors,
-                        modifier = Modifier.fillMaxWidth(),
-                        onValueChange = onActiveSizeChange
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            M3Text("位置微调", colors.onSurfaceVariant, 11, FontWeight.SemiBold, maxLines = 1)
-            Spacer(Modifier.height(7.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwipeLabelAxisStepper("上滑 X", upX, -48, 48, "", colors, Modifier.weight(1f), onUpXChange)
-                SwipeLabelAxisStepper("上滑 Y", upY, -48, 48, "", colors, Modifier.weight(1f), onUpYChange)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwipeLabelAxisStepper("下滑 X", downX, -48, 48, "", colors, Modifier.weight(1f), onDownXChange)
-                SwipeLabelAxisStepper("下滑 Y", downY, -48, 48, "", colors, Modifier.weight(1f), onDownYChange)
-            }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                M3Text("上下滑文本颜色", colors.onSurface, 15, FontWeight.SemiBold)
-                M3Text("分别设置上滑与下滑标签的浅色、深色", colors.onSurfaceVariant, 12, maxLines = 2)
-            }
-            CompactLightDarkToggle(darkColorMode, colors, onDarkColorModeChange)
-        }
-        Spacer(Modifier.height(8.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 520.dp) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.weight(1f)) { StringColorPrefRow("上滑文本颜色", upColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onUpColorChange) }
-                    Box(Modifier.weight(1f)) { StringColorPrefRow("下滑文本颜色", downColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onDownColorChange) }
-                }
-            } else {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StringColorPrefRow("上滑文本颜色", upColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onUpColorChange)
-                    StringColorPrefRow("下滑文本颜色", downColor, colors, expressionPrefs = prefs, expressionIntKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, resetToken = resetToken, onExpressionChanged = onExpressionChanged, onChanged = onDownColorChange)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton("重置文本外观", colors, onReset)
-        }
-    }
-}
-
-@Composable
-private fun SwipeLabelSquarePreview(
-    upX: Int,
-    upY: Int,
-    downX: Int,
-    downY: Int,
-    colors: M3Palette,
-    prefs: SharedPreferences,
-    resetToken: Int,
-    darkColorMode: Boolean,
-    modifier: Modifier = Modifier,
-    selectedLayout: String = ActionConfig.LABEL_LAYOUT_QWERTY,
-    labelSize: Int = 10,
-    labelsEnabled: Boolean = true,
-    upColor: String = ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT,
-    downColor: String = ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT
-) {
-    val context = LocalContext.current
-    val density = LocalDensity.current.density
-    val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
-    val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
-    val backgroundEnabled = LocalSettingsBackgroundEnabled.current
-    val shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, soft = true)
-    val keycapPreviewColors = remember(context.resources, prefs, resetToken, darkColorMode) {
-        SwipeLabelKeycapPreviewColorPolicy.resolve(context.resources, prefs, darkColorMode)
-    }
-    val upLabelKey = if (darkColorMode) ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT
-    val downLabelKey = if (darkColorMode) ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT
-    val upFixedColor = parseColorInt(upColor) ?: colors.primary.toArgb()
-    val downFixedColor = parseColorInt(downColor) ?: colors.primary.toArgb()
-    val upPreviewColor = Color(remember(context.resources, prefs, resetToken, darkColorMode, upColor) {
-        DynamicColorExpression.resolvePreference(context.resources, prefs, upLabelKey, upFixedColor)
-    })
-    val downPreviewColor = Color(remember(context.resources, prefs, resetToken, darkColorMode, downColor) {
-        DynamicColorExpression.resolvePreference(context.resources, prefs, downLabelKey, downFixedColor)
-    })
-    val labelsLuminance = (upPreviewColor.copy(alpha = 1f).luminance() + downPreviewColor.copy(alpha = 1f).luminance()) / 2f
-    val useLightPreview = labelsLuminance < 0.54f
-    val previewGrid = if (useLightPreview) Color(0xFFCDD2D8) else Color(0xFF454A52)
-    val keyContent = Color(keycapPreviewColors.primaryText)
-    val keyContentOutline = Color(keycapPreviewColors.primaryTextOutline)
-    // The preview is transparent by design: its keycap samples/inherits the material already
-    // owned by SwipeLabelUnifiedEditorCard instead of constructing a nested glass/glow surface.
-    val previewMaterialBackground = Color.Transparent
-    val previewBorder = colors.outline.copy(alpha = if (backgroundEnabled) 0.12f else 0.14f)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(previewMaterialBackground)
-            .border(1.dp, previewBorder, shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(0.78f),
-            shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
-            // Preview the same single-owner contract as the keyboard: the surrounding host skin
-            // supplies the key surface; WeTyper contributes only the optional border/content.
-            color = Color.Transparent,
-            border = BorderStroke(1.dp, Color(keycapPreviewColors.border).copy(alpha = Color(keycapPreviewColors.border).alpha.coerceAtLeast(if (backgroundEnabled) 0.18f else 0.16f))),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp
-        ) {
-            Canvas(
-                Modifier.fillMaxSize()
-            ) {
-                val keyLeft = 0f
-                val keyTop = 0f
-                val keyRight = size.width
-                val keyBottom = size.height
-                val primaryPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                    color = keyContent.toArgb()
-                    textAlign = AndroidPaint.Align.CENTER
-                    textSize = 44.sp.toPx()
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                }
-                val primaryMetrics = primaryPaint.fontMetrics
-                val primaryBaseline = size.height / 2f - (primaryMetrics.ascent + primaryMetrics.descent) / 2f
-                primaryPaint.style = AndroidPaint.Style.STROKE
-                primaryPaint.strokeWidth = 1.8f * density
-                primaryPaint.color = keyContentOutline.toArgb()
-                drawContext.canvas.nativeCanvas.drawText("A", size.width / 2f, primaryBaseline, primaryPaint)
-                primaryPaint.style = AndroidPaint.Style.FILL
-                primaryPaint.color = keyContent.toArgb()
-                drawContext.canvas.nativeCanvas.drawText("A", size.width / 2f, primaryBaseline, primaryPaint)
-                if (labelsEnabled) {
-                    val previewTextScale = 1.42f
-                    val actualSize = (labelSize.coerceIn(6, 36) * previewTextScale).roundToInt().coerceIn(10, 48)
-                    val labelPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                        color = upPreviewColor.toArgb()
-                        textSize = actualSize.sp.toPx()
-                        typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    }
-                    fun drawReadableLabel(text: String, x: Float, baseline: Float, color: Color) {
-                        val outline = if (color.copy(alpha = 1f).luminance() < 0.52f) AndroidColor.WHITE else AndroidColor.BLACK
-                        labelPaint.style = AndroidPaint.Style.STROKE
-                        labelPaint.strokeWidth = 2.2f * density
-                        labelPaint.color = outline
-                        labelPaint.alpha = 210
-                        drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
-                        labelPaint.style = AndroidPaint.Style.FILL
-                        labelPaint.color = color.toArgb()
-                        labelPaint.alpha = 255
-                        drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
-                    }
-                    fun inkBounds(text: String): LabelInkBounds {
-                        val bounds = android.graphics.Rect()
-                        labelPaint.getTextBounds(text, 0, text.length, bounds)
-                        return LabelInkBounds(
-                            bounds.left.toFloat(), bounds.top.toFloat(),
-                            bounds.right.toFloat(), bounds.bottom.toFloat()
-                        )
-                    }
-                    val upText = "上滑"
-                    val downText = "下滑"
-                    val upPlacement = placeUpLabelInkInsideKey(
-                        keyLeft, keyTop, keyRight, keyBottom, inkBounds(upText),
-                        upX * density, upY * density, landscape = false
-                    )
-                    val downPlacement = placeDownLabelInkInsideKey(
-                        keyLeft, keyTop, keyRight, keyBottom, inkBounds(downText),
-                        downX * density, downY * density
-                    )
-                    drawContext.canvas.nativeCanvas.save()
-                    drawContext.canvas.nativeCanvas.clipRect(keyLeft, keyTop, keyRight, keyBottom)
-                    drawReadableLabel(upText, upPlacement.drawX, upPlacement.baseline, upPreviewColor)
-                    drawReadableLabel(downText, downPlacement.drawX, downPlacement.baseline, downPreviewColor)
-                    drawContext.canvas.nativeCanvas.restore()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwipeLabelAxisStepper(
-    title: String,
-    value: Int,
-    min: Int,
-    max: Int,
-    unit: String,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onValueChange: (Int) -> Unit
-) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(shape)
-            .background(colors.surfaceVariant.copy(alpha = 0.22f))
-            .border(1.dp, colors.outline.copy(alpha = 0.10f), shape)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        StepperIconButton(increment = false, colors = colors, enabled = value > min) { onValueChange((value - 1).coerceAtLeast(min)) }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            M3Text(title, colors.onSurfaceVariant, 10, FontWeight.Medium, maxLines = 1)
-            val display = if (unit.isNotEmpty()) "$value$unit" else value.toString()
-            M3Text(display, colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
-        }
-        StepperIconButton(increment = true, colors = colors, enabled = value < max) { onValueChange((value + 1).coerceAtMost(max)) }
-    }
-}
-
-@Composable
-private fun FontModeChoiceCard(
-    mode: FontMode,
-    customFontName: String,
-    colors: M3Palette,
-    onSelect: (FontMode) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val label = when (mode) {
-        FontMode.DEFAULT -> "默认"
-        FontMode.SYSTEM -> "系统"
-        FontMode.CUSTOM -> "自定义"
-    }
-    Box(Modifier.fillMaxWidth()) {
-        ToolboxItemSurface(colors = colors, onClick = { expanded = true }) {
-            ListItem(
-                headlineContent = { M3Text("字体模式", colors.onSurface, 16, FontWeight.Medium) },
-                supportingContent = {
-                    M3Text(
-                        when (mode) {
-                            FontMode.DEFAULT -> "跟随微信输入法 / 模块默认字体"
-                            FontMode.SYSTEM -> "使用 Android 系统默认字体"
-                            FontMode.CUSTOM -> "当前：$customFontName"
-                        },
-                        colors.onSurfaceVariant,
-                        13,
-                        maxLines = 2
-                    )
-                },
-                trailingContent = { M3Text(label, colors.primary, 13, FontWeight.SemiBold) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            )
-        }
-        AnchoredChoiceMenu(
-            expanded = expanded,
-            colors = colors,
-            onDismiss = { expanded = false }
-        ) {
-            listOf(
-                FontMode.DEFAULT to ("默认" to "跟随宿主与模块默认"),
-                FontMode.SYSTEM to ("系统" to "使用 Android 系统字体"),
-                FontMode.CUSTOM to ("自定义" to "导入并使用 ttf/otf 文件")
-            ).forEach { (candidate, texts) ->
-                AnchoredChoiceItem(
-                    title = texts.first,
-                    summary = texts.second,
-                    colors = colors,
-                    selected = mode == candidate,
-                    onClick = {
-                        expanded = false
-                        onSelect(candidate)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactStepperCard(
-    title: String,
-    value: Int,
-    min: Int,
-    max: Int,
-    colors: M3Palette,
-    modifier: Modifier,
-    unit: String,
-    onValueChange: (Int) -> Unit
-) {
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                M3Text(title, colors.onSurface, 13, FontWeight.Medium, maxLines = 1)
-                M3Text("$value$unit", colors.primary, 14, FontWeight.SemiBold)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                StepperIconButton(increment = false, colors = colors, enabled = value > min) {
-                    onValueChange((value - 1).coerceAtLeast(min))
-                }
-                Spacer(Modifier.width(8.dp))
-                StepperIconButton(increment = true, colors = colors, enabled = value < max) {
-                    onValueChange((value + 1).coerceAtMost(max))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepperRow(
-    title: String,
-    summary: String,
-    value: Int,
-    min: Int,
-    max: Int,
-    colors: M3Palette,
-    onValueChange: (Int) -> Unit
-) {
-    if (max - min > 40) {
-        SliderRow(
-            title = title,
-            summary = summary,
-            value = value,
-            min = min,
-            max = max,
-            colors = colors,
-            onValueChange = onValueChange,
-            onDragEnd = {}
-        )
-        return
-    }
-    ToolboxItemSurface(colors = colors) {
-        ListItem(
-            headlineContent = { M3Text(title, colors.onSurface, 16, FontWeight.Medium) },
-            supportingContent = { M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2) },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepperIconButton(increment = false, colors = colors, enabled = value > min) {
-                        onValueChange((value - 1).coerceAtLeast(min))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    StepperIconButton(increment = true, colors = colors, enabled = value < max) {
-                        onValueChange((value + 1).coerceAtMost(max))
-                    }
-                }
-            },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-        )
-    }
-}
-
-@Composable
-private fun TextInputRow(
-    title: String,
-    summary: String,
-    value: String,
-    colors: M3Palette,
-    onValueChange: (String) -> Unit,
-    isError: Boolean = false,
-    singleLine: Boolean = true
-) {
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = singleLine,
-                isError = isError,
-                textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
-                modifier = Modifier
-                    .fillMaxWidth(),
-                shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current)
-            )
-        }
-    }
-}
-
-@Composable
-private fun StepperPrefRow(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    unit: String,
-    min: Int,
-    max: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    var value by remember { mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key))) }
-    StepperRow(
-        title = title,
-        summary = "当前 $value$unit",
-        value = value,
-        min = min,
-        max = max,
-        colors = colors,
-        onValueChange = {
-            prefs.edit().putInt(key, it).apply()
-            value = it
-            onChanged()
-        }
-    )
-}
-
-@Composable
-private fun SingleSliderPrefRow(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    unit: String,
-    min: Int,
-    max: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
-        CompactSliderControl(
-            prefs = prefs,
-            key = key,
-            title = title,
-            unit = unit,
-            min = min,
-            max = max,
-            resetToken = resetToken,
-            colors = colors,
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            onChanged = onChanged
-        )
-    }
-}
-
-@Composable
-private fun PairedSliderPrefRow(
-    prefs: SharedPreferences,
-    firstKey: String,
-    firstTitle: String,
-    firstUnit: String,
-    firstMin: Int,
-    firstMax: Int,
-    secondKey: String,
-    secondTitle: String,
-    secondUnit: String,
-    secondMin: Int,
-    secondMax: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    // Use the exact same outer surface tokens, padding, corner hierarchy and background behavior
-    // as peer setting cards; only the two compact controls remain paired inside it.
-    ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
-            val stack = maxWidth < 340.dp
-            if (stack) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactSliderControl(prefs, firstKey, firstTitle, firstUnit, firstMin, firstMax, resetToken, colors, Modifier.fillMaxWidth(), onChanged)
-                    CompactSliderControl(prefs, secondKey, secondTitle, secondUnit, secondMin, secondMax, resetToken, colors, Modifier.fillMaxWidth(), onChanged)
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CompactSliderControl(prefs, firstKey, firstTitle, firstUnit, firstMin, firstMax, resetToken, colors, Modifier.weight(1f), onChanged)
-                    CompactSliderControl(prefs, secondKey, secondTitle, secondUnit, secondMin, secondMax, resetToken, colors, Modifier.weight(1f), onChanged)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ColorSystemPreferenceCard(
-    modifier: Modifier = Modifier,
-    uiEngine: Int,
-    themeMode: Int,
-    colorSpec: Int,
-    paletteStyle: Int,
-    colors: M3Palette,
-    onUiEngineSelect: (Int) -> Unit,
-    onThemeModeSelect: (Int) -> Unit,
-    onColorSpecSelect: (Int) -> Unit,
-    onPaletteClick: () -> Unit
-) {
-    val paletteLabel = listOf(
-        "Tonal Spot", "Neutral", "Vibrant", "Expressive", "Rainbow",
-        "Fruit Salad", "Monochrome", "Fidelity", "Content"
-    )[paletteStyle.coerceIn(0, 8)]
-    val themeModeLabel = when (themeMode) {
-        SETTINGS_THEME_MODE_LIGHT -> "浅色"
-        SETTINGS_THEME_MODE_DARK -> "深色"
-        else -> "跟随系统"
-    }
-    val themeModeTab = when (themeMode) {
-        SETTINGS_THEME_MODE_LIGHT -> 0
-        SETTINGS_THEME_MODE_DARK -> 1
-        else -> 2
-    }
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Column(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                M3Text("主题与色彩系统", colors.onSurface, 16, FontWeight.Medium)
-                Spacer(Modifier.height(3.dp))
-                M3Text(
-                    "${settingsUiEngineLabel(uiEngine)} · $themeModeLabel · ${if (colorSpec == 0) "Material 3 (2021)" else "Expressive (2025)"} · $paletteLabel",
-                    colors.onSurfaceVariant,
-                    13,
-                    maxLines = 3
-                )
-                Spacer(Modifier.height(12.dp))
-                M3Text("UI 引擎", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                InlineSegmentedTabs(
-                    labels = listOf("Material 3", "MIUI X"),
-                    selectedIndex = uiEngine.coerceIn(0, 1),
-                    colors = colors,
-                    onSelect = onUiEngineSelect
-                )
-                Spacer(Modifier.height(12.dp))
-                M3Text("主题模式", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                InlineSegmentedTabs(
-                    labels = listOf("浅色", "深色", "跟随系统"),
-                    selectedIndex = themeModeTab,
-                    colors = colors,
-                    onSelect = onThemeModeSelect
-                )
-                Spacer(Modifier.height(12.dp))
-                M3Text("色彩规格", colors.onSurfaceVariant, 12, FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                InlineSegmentedTabs(
-                    labels = listOf("Material 3 (2021)", "Expressive (2025)"),
-                    selectedIndex = colorSpec.coerceIn(0, 1),
-                    colors = colors,
-                    onSelect = onColorSpecSelect
-                )
-            }
-            M3Divider(colors)
-            ListItem(
-                headlineContent = { M3Text("调色板样式", colors.onSurface, 15, FontWeight.Medium) },
-                supportingContent = { M3Text(paletteLabel, colors.onSurfaceVariant, 13) },
-                trailingContent = { M3Text("›", colors.primary, 24) },
-                modifier = Modifier.settingsNoRippleClickable(onClick = onPaletteClick),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactSliderControl(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    unit: String,
-    min: Int,
-    max: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onChanged: () -> Unit
-) {
-    var value by remember(key, resetToken) {
-        mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key)).coerceIn(min, max))
-    }
-    Column(modifier = modifier.defaultMinSize(minHeight = 104.dp).padding(horizontal = 4.dp, vertical = 4.dp)) {
-        M3Text(title, colors.onSurface, 14, FontWeight.Medium, maxLines = 2)
-        Spacer(Modifier.height(3.dp))
-        M3Text("当前 $value$unit", colors.onSurfaceVariant, 12, maxLines = 1)
-        Spacer(Modifier.height(8.dp))
-        UnifiedSliderTrack(
-            value = value,
-            min = min,
-            max = max,
-            colors = colors,
-            onValueChange = {
-                value = it
-            },
-            onInteractionEnd = { finalValue ->
-                value = finalValue
-                prefs.edit().putInt(key, finalValue).apply()
-                onChanged()
-            }
-        )
-    }
-}
-
-@Composable
-private fun SliderPrefRow(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    unit: String,
-    min: Int,
-    max: Int,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    var value by remember(key, resetToken) {
-        mutableIntStateOf(prefs.getInt(key, defaultIntForPref(key)).coerceIn(min, max))
-    }
-    SliderRow(
-        title = title,
-        summary = "当前 $value$unit",
-        value = value,
-        min = min,
-        max = max,
-        colors = colors,
-        onValueChange = {
-            value = it
-        },
-        onDragEnd = { finalValue ->
-            value = finalValue
-            prefs.edit().putInt(key, finalValue).apply()
-            onChanged()
-        }
-    )
-}
-
-@Composable
-private fun SliderRow(
-    title: String,
-    summary: String,
-    value: Int,
-    min: Int,
-    max: Int,
-    colors: M3Palette,
-    onValueChange: (Int) -> Unit,
-    onDragEnd: (Int) -> Unit = {}
-) {
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-                    Spacer(Modifier.height(3.dp))
-                    M3Text(summary, colors.onSurfaceVariant, 13, maxLines = 2)
-                }
-                var showInputDialog by remember { mutableStateOf(false) }
-                var inputText by remember { mutableStateOf("") }
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(SettingsSceneShapeTokens.Circle)
-                        .background(colors.primaryContainer.copy(alpha = 0.78f))
-                        .clickable {
-                            inputText = value.toString()
-                            showInputDialog = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    M3Text(value.toString(), colors.onSurfaceVariant, 22, FontWeight.Medium)
-                }
-                if (showInputDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showInputDialog = false },
-                        title = { M3Text(title, colors.onSurface, 18, FontWeight.Medium) },
-                        text = {
-                            Column {
-                                M3Text("请输入数值 ($min ~ $max)", colors.onSurfaceVariant, 14)
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = inputText,
-                                    onValueChange = { raw ->
-                                        inputText = raw.filterIndexed { index, c ->
-                                            c.isDigit() || (c == '-' && index == 0 && min < 0)
-                                        }
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            TextButton("确定", colors) {
-                                val parsed = inputText.toIntOrNull()
-                                if (parsed != null) {
-                                    onValueChange(parsed.coerceIn(min, max))
-                                    onDragEnd(parsed.coerceIn(min, max))
-                                }
-                                showInputDialog = false
-                            }
-                        },
-                        dismissButton = {
-                            TextButton("取消", colors) { showInputDialog = false }
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            UnifiedSliderTrack(
-                value = value,
-                min = min,
-                max = max,
-                colors = colors,
-                onValueChange = onValueChange,
-                onInteractionEnd = { onDragEnd(it) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun UnifiedSliderTrack(
-    value: Int,
-    min: Int,
-    max: Int,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    activeColor: Color = colors.primaryContainer,
-    thumbColor: Color = colors.primary,
-    onValueChange: (Int) -> Unit,
-    onInteractionEnd: (Int) -> Unit
-) {
-    val range = (max - min).coerceAtLeast(1)
-    var visualValue by remember(min, max) { mutableIntStateOf(value.coerceIn(min, max)) }
-    var dragging by remember { mutableStateOf(false) }
-    var awaitingEchoValue by remember { mutableStateOf<Int?>(null) }
-    val fraction = ((visualValue - min).toFloat() / range).coerceIn(0f, 1f)
-    var widthPx by remember { mutableIntStateOf(1) }
-    val hapticView = LocalView.current
-    val density = LocalDensity.current
-    val thumbSize = 38.dp
-    val thumbSizePx = with(density) { thumbSize.toPx() }
-    val thumbHitSlopPx = with(density) { 8.dp.toPx() }
-    val currentFraction by rememberUpdatedState(fraction)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnInteractionEnd by rememberUpdatedState(onInteractionEnd)
-
-    // External preference/import updates are accepted while idle. During a gesture they are held
-    // back so a stale preference echo cannot snap the thumb away from the finger. The user's final
-    // release wins; its parent echo clears the guard, with a bounded fallback reconciliation.
-    LaunchedEffect(value, min, max, dragging) {
-        val incoming = value.coerceIn(min, max)
-        if (dragging) return@LaunchedEffect
-        val awaiting = awaitingEchoValue
-        when {
-            awaiting == null -> visualValue = incoming
-            incoming == awaiting -> {
-                visualValue = incoming
-                awaitingEchoValue = null
-            }
-            else -> {
-                delay(500L)
-                if (!dragging && awaitingEchoValue == awaiting) {
-                    visualValue = value.coerceIn(min, max)
-                    awaitingEchoValue = null
-                }
-            }
-        }
-    }
-    // Visual state changes immediately on every pointer event. Runtime/material callbacks are
-    // conflated to at most one value per display frame; no coroutine/job is launched per event.
-    LaunchedEffect(Unit) {
-        snapshotFlow { if (dragging) visualValue else null }
-            .filter { it != null }
-            .collect {
-                withFrameNanos { }
-                if (dragging) currentOnValueChange(visualValue)
-            }
-    }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
-            .semantics {
-                progressBarRangeInfo = ProgressBarRangeInfo(
-                    current = visualValue.toFloat(),
-                    range = min.toFloat()..max.toFloat()
-                )
-                setProgress { requested ->
-                    val next = requested.roundToInt().coerceIn(min, max)
-                    visualValue = next
-                    currentOnValueChange(next)
-                    awaitingEchoValue = next
-                    currentOnInteractionEnd(next)
-                    true
-                }
-            }
-            .pointerInput(min, max, widthPx, thumbSizePx, thumbHitSlopPx) {
-                val travel = (widthPx - thumbSizePx).coerceAtLeast(1f)
-                fun valueForThumbLeft(left: Float): Int =
-                    (min + (left.coerceIn(0f, travel) / travel * range).roundToInt()).coerceIn(min, max)
-
-                fun thumbLeft(): Float = travel * currentFraction
-
-                fun isInThumb(x: Float, y: Float): Boolean {
-                    val left = thumbLeft()
-                    val right = left + thumbSizePx
-                    val top = (size.height - thumbSizePx) / 2f
-                    val bottom = top + thumbSizePx
-                    return x >= left - thumbHitSlopPx &&
-                        x <= right + thumbHitSlopPx &&
-                        y >= top - thumbHitSlopPx &&
-                        y <= bottom + thumbHitSlopPx
-                }
-
-                awaitEachGesture {
-                    var changed = false
-                    var lastValue = Int.MIN_VALUE
-                    var lastHapticMs = 0L
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val startedOnThumb = isInThumb(down.position.x, down.position.y)
-                    // First-touch ownership is strict: the expanded hit target belongs to the
-                    // thumb, while the visible track is inert and remains available to scrolling.
-                    if (!startedOnThumb) return@awaitEachGesture
-                    val grabOffset = down.position.x - thumbLeft()
-                    dragging = true
-                    awaitingEchoValue = null
-                    down.consume()
-
-                    fun emitValue(pointerX: Float) {
-                        val newValue = valueForThumbLeft(pointerX - grabOffset)
-                        if (newValue == lastValue) return
-                        visualValue = newValue
-                        changed = true
-                        lastValue = newValue
-                        val now = SystemClock.uptimeMillis()
-                        if (now - lastHapticMs >= 48L) {
-                            performSliderTick(hapticView)
-                            lastHapticMs = now
-                        }
-                    }
-
-                    // A captured thumb follows the pointer continuously from the exact grab offset.
-                    val pointerId = down.id
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == pointerId }
-                            ?: break
-                        if (!change.pressed) break
-                        emitValue(change.position.x)
-                        change.consume()
-                    }
-                    if (changed) {
-                        val finalValue = visualValue.coerceIn(min, max)
-                        currentOnValueChange(finalValue)
-                        awaitingEchoValue = finalValue
-                        currentOnInteractionEnd(finalValue)
-                    }
-                    dragging = false
-                }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val trackHeight = 14.dp
-        val tickCount = 12
-        val inactiveTrack = Color.White.copy(alpha = 0.07f)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(SettingsSceneShapeTokens.Capsule)
-                .background(inactiveTrack)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction.coerceAtLeast(0.001f))
-                .height(trackHeight)
-                .clip(SettingsSceneShapeTokens.Capsule)
-                .background(activeColor.copy(alpha = 0.62f))
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .padding(horizontal = 28.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            repeat(tickCount) { index ->
-                val tickFraction = if (tickCount <= 1) 0f else index.toFloat() / (tickCount - 1)
-                val active = tickFraction <= fraction
-                Box(
-                    modifier = Modifier
-                        .size(3.dp)
-                        .clip(SettingsSceneShapeTokens.Circle)
-                        .background(if (active) colors.primary.copy(alpha = 0.74f) else colors.onSurfaceVariant.copy(alpha = 0.20f))
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .offset(x = (maxWidth - thumbSize) * fraction)
-                .size(thumbSize)
-                .clip(SettingsSceneShapeTokens.Circle)
-                .background(colors.surface.copy(alpha = 0.72f))
-                .border(2.dp, thumbColor, SettingsSceneShapeTokens.Circle)
-        )
-    }
-}
-
-private fun performSliderTick(view: View) {
-    val flags = HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
-    val ok = runCatching {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK, flags)
-    }.getOrDefault(false)
-    if (!ok) {
-        runCatching { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, flags) }
-    }
-}
-
-@Composable
-private fun SwitchPrefRow(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    summary: String,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    var checked by remember(key, resetToken) {
-        mutableStateOf(prefs.getBoolean(key, defaultBooleanForPref(key)))
-    }
-    SwitchRow(title, summary, checked, colors) {
-        if (prefs.edit().putBoolean(key, it).commit()) {
-            checked = it
-            onChanged()
-        }
-    }
-}
-
-@Composable
-private fun StringColorPrefRow(
-    title: String,
-    value: String,
-    colors: M3Palette,
-    expressionPrefs: SharedPreferences? = null,
-    expressionIntKey: String? = null,
-    resetToken: Int = 0,
-    onExpressionChanged: () -> Unit = {},
-    onChanged: (String) -> Unit
-) {
-    var editing by remember(value) { mutableStateOf(parseColorInt(value)?.let(::formatColor) ?: value) }
-    var colorPickerOpen by remember { mutableStateOf(false) }
-    val baseAlpha = parseColorInt(value)?.let { AndroidColor.alpha(it) } ?: 255
-    val parsed = parseColorInt(editing, baseAlpha) ?: parseColorInt(value) ?: AndroidColor.WHITE
-    val alpha = AndroidColor.alpha(parsed).coerceIn(0, 255)
-
-    fun updateColor(color: Int, notify: Boolean = true) {
-        val formatted = formatColor(color)
-        editing = formatted
-        if (notify) onChanged(formatted)
-    }
-
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-                    Spacer(Modifier.height(3.dp))
-                    M3Text("颜色代码 + 不透明度：$alpha/255", colors.onSurfaceVariant, 13)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-                        .background(Color(parsed))
-                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-                        .clickable { colorPickerOpen = true }
-                )
-            }
-            if (expressionPrefs != null && expressionIntKey != null) {
-                DynamicColorCompactInputForColorKey(
-                    prefs = expressionPrefs,
-                    intKey = expressionIntKey,
-                    resetToken = resetToken,
-                    colors = colors,
-                    onChanged = onExpressionChanged,
-                    summary = "留空用固定色",
-                    fixedContent = {
-                        OutlinedTextField(
-                            value = editing,
-                            onValueChange = { input ->
-                                editing = input
-                                parseColorInt(input, alpha)?.let { onChanged(formatColor(it)) }
-                            },
-                            singleLine = true,
-                            textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
-                            placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        UnifiedSliderTrack(
-                            value = alpha,
-                            min = 0,
-                            max = 255,
-                            colors = colors,
-                            onValueChange = { newAlpha ->
-                                updateColor(AppearanceColorInputPolicy.withAlpha(parsed, newAlpha), notify = false)
-                            },
-                            onInteractionEnd = { onChanged(editing) }
-                        )
-                    }
-                )
-            } else {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = editing,
-                    onValueChange = { input ->
-                        editing = input
-                        parseColorInt(input, alpha)?.let { onChanged(formatColor(it)) }
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
-                    placeholder = { M3Text("#AARRGGBB", colors.onSurfaceVariant, 14) }
-                )
-                Spacer(Modifier.height(10.dp))
-                UnifiedSliderTrack(
-                    value = alpha,
-                    min = 0,
-                    max = 255,
-                    colors = colors,
-                    onValueChange = { newAlpha ->
-                        updateColor(AppearanceColorInputPolicy.withAlpha(parsed, newAlpha), notify = false)
-                    },
-                    onInteractionEnd = { onChanged(editing) }
-                )
-            }
-        }
-    }
-    if (colorPickerOpen) {
-        AdvancedColorPickerDialog(
-            title = title,
-            initialColor = parsed,
-            colors = colors,
-            onDismiss = { colorPickerOpen = false },
-            onConfirm = {
-                updateColor(it)
-                colorPickerOpen = false
-            }
-        )
-    }
-}
-
-@Composable
-private fun KeyShadowColorsPrefRow(
-    prefs: SharedPreferences,
-    normalKey: String,
-    functionKey: String,
-    enterKey: String,
-    title: String,
-    resetToken: Int,
-    colors: M3Palette,
-    kindLabel: String = "阴影",
-    onChanged: () -> Unit
-) {
-    fun currentColor(key: String): Int = prefs.getInt(key, defaultIntForPref(key))
-    var normalColor by remember(normalKey, resetToken) { mutableIntStateOf(currentColor(normalKey)) }
-    var functionColor by remember(functionKey, resetToken) { mutableIntStateOf(currentColor(functionKey)) }
-    var enterColor by remember(enterKey, resetToken) { mutableIntStateOf(currentColor(enterKey)) }
-    var editingKey by remember { mutableStateOf<String?>(null) }
-
-    fun colorFor(key: String): Int = when (key) {
-        normalKey -> normalColor
-        functionKey -> functionColor
-        enterKey -> enterColor
-        else -> AndroidColor.TRANSPARENT
-    }
-
-    fun labelFor(key: String): String = when (key) {
-        normalKey -> "普通键$kindLabel"
-        functionKey -> "功能键$kindLabel"
-        enterKey -> "发送键$kindLabel"
-        else -> title
-    }
-
-    fun updateColorState(key: String, color: Int) {
-        when (key) {
-            normalKey -> normalColor = color
-            functionKey -> functionColor = color
-            enterKey -> enterColor = color
-        }
-    }
-
-    fun saveColor(key: String, color: Int, notify: Boolean) {
-        updateColorState(key, color)
-        if (notify) {
-            prefs.edit().putInt(key, color).apply()
-            onChanged()
-        }
-    }
-
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-            Spacer(Modifier.height(3.dp))
-            M3Text("普通 / 功能 / 发送键独立$kindLabel，支持固定色与动态表达式", colors.onSurfaceVariant, 13, maxLines = 2)
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ShadowColorChip(
-                    label = "普通",
-                    color = normalColor,
-                    colors = colors,
-                    modifier = Modifier.weight(1f)
-                ) { editingKey = normalKey }
-                ShadowColorChip(
-                    label = "功能",
-                    color = functionColor,
-                    colors = colors,
-                    modifier = Modifier.weight(1f)
-                ) { editingKey = functionKey }
-                ShadowColorChip(
-                    label = "发送",
-                    color = enterColor,
-                    colors = colors,
-                    modifier = Modifier.weight(1f)
-                ) { editingKey = enterKey }
-            }
-            val expressionKeys = remember(normalKey, functionKey, enterKey) { listOf(normalKey, functionKey, enterKey) }
-            var expressionKeyIndex by remember(normalKey, functionKey, enterKey, resetToken) { mutableIntStateOf(0) }
-            val selectedKey = expressionKeys[expressionKeyIndex.coerceIn(0, 2)]
-            val selectedColor = colorFor(selectedKey)
-            val selectedAlpha = AndroidColor.alpha(selectedColor).coerceIn(0, 255)
-            Spacer(Modifier.height(10.dp))
-            InlineSegmentedTabs(
-                labels = listOf("普通", "功能", "发送"),
-                selectedIndex = expressionKeyIndex.coerceIn(0, 2),
-                colors = colors,
-                onSelect = { index -> expressionKeyIndex = index.coerceIn(0, 2) }
-            )
-            Spacer(Modifier.height(8.dp))
-            M3Text("${labelFor(selectedKey)}不透明度：$selectedAlpha/255", colors.onSurfaceVariant, 12, maxLines = 1)
-            Spacer(Modifier.height(6.dp))
-            UnifiedSliderTrack(
-                value = selectedAlpha,
-                min = 0,
-                max = 255,
-                colors = colors,
-                onValueChange = { newAlpha ->
-                    val next = AppearanceColorInputPolicy.withAlpha(selectedColor, newAlpha)
-                    saveColor(selectedKey, next, notify = false)
-                },
-                onInteractionEnd = { finalAlpha ->
-                    val committed = AppearanceColorInputPolicy.withAlpha(colorFor(selectedKey), finalAlpha)
-                    saveColor(selectedKey, committed, notify = true)
-                }
-            )
-            DynamicColorExpressionInputForColorKey(
-                prefs,
-                selectedKey,
-                labelFor(selectedKey),
-                resetToken,
-                colors,
-                onChanged,
-                summary = "留空用固定色；可追加 ?alpha=0..255 覆盖透明度"
-            )
-        }
-    }
-
-    editingKey?.let { key ->
-        AdvancedColorPickerDialog(
-            title = labelFor(key),
-            initialColor = colorFor(key),
-            colors = colors,
-            onDismiss = { editingKey = null },
-            onConfirm = { selected ->
-                saveColor(key, selected, notify = true)
-                editingKey = null
-            }
-        )
-    }
-}
-
-@Composable
-private fun ShadowColorChip(
-    label: String,
-    color: Int,
-    colors: M3Palette,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.surfaceContainer.copy(alpha = 0.72f))
-            .border(1.dp, colors.outline.copy(alpha = 0.16f), shape)
-            .settingsNoRippleClickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .width(54.dp)
-                .height(30.dp)
-                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
-                .background(Color(color)),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                Modifier
-                    .width(42.dp)
-                    .height(20.dp)
-                    .offset(y = (-2).dp)
-                    .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
-                    .background(colors.surface)
-                    .border(1.dp, colors.outline.copy(alpha = 0.12f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        M3Text(label, colors.onSurface, 12, FontWeight.Medium)
-        M3Text(formatColor(color), colors.onSurfaceVariant, 10, maxLines = 1)
-    }
-}
-
-@Composable
-private fun ColorPrefRow(
-    prefs: SharedPreferences,
-    key: String,
-    title: String,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    fun currentColor(): Int = prefs.getInt(key, defaultIntForPref(key))
-    var colorInt by remember(key, resetToken) { mutableIntStateOf(currentColor()) }
-    var value by remember(key, resetToken) { mutableStateOf(formatColor(colorInt)) }
-    var colorPickerOpen by remember { mutableStateOf(false) }
-    val alpha = AndroidColor.alpha(colorInt).coerceIn(0, 255)
-
-    fun saveColor(newColor: Int, notify: Boolean) {
-        colorInt = newColor
-        value = formatColor(newColor)
-        prefs.edit().putInt(key, newColor).apply()
-        if (notify) onChanged()
-    }
-
-    fun colorWithAlpha(newAlpha: Int): Int =
-        AppearanceColorInputPolicy.withAlpha(colorInt, newAlpha)
-
-    ToolboxItemSurface(colors = colors) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    M3Text(title, colors.onSurface, 16, FontWeight.Medium)
-                    Spacer(Modifier.height(3.dp))
-                    M3Text("颜色代码 + 不透明度：$alpha/255", colors.onSurfaceVariant, 13, maxLines = 2)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-                        .background(Color(colorInt))
-                        .border(1.dp, colors.outline.copy(alpha = 0.22f), SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
-                        .clickable { colorPickerOpen = true }
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            DynamicColorCompactInputForColorKey(
-                prefs = prefs,
-                intKey = key,
-                resetToken = resetToken,
-                colors = colors,
-                onChanged = onChanged,
-                summary = "留空用固定色",
-                fixedContent = {
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = {
-                            value = it
-                            parseColorInt(it, alpha)?.let { parsed -> saveColor(parsed, true) }
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = SettingsSceneShapeTokens.secondaryOverlay(LocalSettingsUiEngine.current),
-                        placeholder = { M3Text(formatColor(defaultIntForPref(key)), colors.onSurfaceVariant, 14) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    UnifiedSliderTrack(
-                        value = alpha,
-                        min = 0,
-                        max = 255,
-                        colors = colors,
-                        onValueChange = { newAlpha ->
-                            colorInt = colorWithAlpha(newAlpha)
-                            value = formatColor(colorInt)
-                        },
-                        onInteractionEnd = { finalAlpha ->
-                            saveColor(colorWithAlpha(finalAlpha), true)
-                        }
-                    )
-                }
-            )
-        }
-    }
-    if (colorPickerOpen) {
-        AdvancedColorPickerDialog(
-            title = title,
-            initialColor = colorInt,
-            colors = colors,
-            onDismiss = { colorPickerOpen = false },
-            onConfirm = {
-                saveColor(it, true)
-                colorPickerOpen = false
-            }
-        )
-    }
-}
-
-
-private data class ExpandedCandidateSurfacePref(
-    val title: String,
-    val colorLightKey: String,
-    val colorDarkKey: String,
-    val alphaLightKey: String,
-    val alphaDarkKey: String,
-    val cornerKey: String,
-    val summary: String
-)
-
-private val expandedCandidateSurfacePrefs = listOf(
-    ExpandedCandidateSurfacePref(
-        "展开根背景",
-        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK,
-        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_EXPANDED_ROOT_BG_CORNER,
-        "仅作用 S6AlternativeWordsKeyboard / ImeAlternativeWordsPanel 展开根容器"
-    ),
-    ExpandedCandidateSurfacePref(
-        "左侧选拼音栏背景",
-        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK,
-        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_CORNER,
-        "独立于主候选栏拼音间距"
-    ),
-    ExpandedCandidateSurfacePref(
-        "首笔画栏普通态背景",
-        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_CORNER,
-        "仅 ImeStrokeFilterView 展开候选首笔画条"
-    ),
-    ExpandedCandidateSurfacePref(
-        "首笔画栏选中态背景",
-        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_CORNER,
-        "选中/按下态，不影响九键主键盘首笔画键"
-    ),
-    ExpandedCandidateSurfacePref(
-        "展开界面删除键背景",
-        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK,
-        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_LIGHT,
-        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_DARK,
-        ActionConfig.KEY_UI_EXPANDED_DELETE_BG_CORNER,
-        "仅匹配 ime_key_alternative_delete_bg / _pressed"
-    )
-)
-
-@Composable
-private fun ExpandedCandidateAppearanceSettings(
-    prefs: SharedPreferences,
-    darkMode: Boolean,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    Column(Modifier.fillMaxWidth()) {
-        SectionCaption(
-            title = "展开界面",
-            summary = "S6 候选词展开 / T9 横屏候选面板专属；浅色/深色分开配置，支持动态颜色表达式。",
-            colors = colors
-        )
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < 620.dp
-            if (compact) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    expandedCandidateSurfacePrefs.forEach { spec ->
-                        ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
-                    }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        expandedCandidateSurfacePrefs.take(3).forEach { spec ->
-                            ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
-                        }
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        expandedCandidateSurfacePrefs.drop(3).forEach { spec ->
-                            ExpandedCandidateSurfacePrefCard(prefs, spec, darkMode, resetToken, colors, onChanged)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpandedCandidateSurfacePrefCard(
-    prefs: SharedPreferences,
-    spec: ExpandedCandidateSurfacePref,
-    darkMode: Boolean,
-    resetToken: Int,
-    colors: M3Palette,
-    onChanged: () -> Unit
-) {
-    val colorKey = if (darkMode) spec.colorDarkKey else spec.colorLightKey
-    val alphaKey = if (darkMode) spec.alphaDarkKey else spec.alphaLightKey
-    Column(Modifier.fillMaxWidth()) {
-        BackgroundColorPrefRow(
-            prefs = prefs,
-            colorKey = colorKey,
-            alphaKey = alphaKey,
-            title = if (darkMode) "深色${spec.title}" else "浅色${spec.title}",
-            resetToken = resetToken,
-            colors = colors
-        ) { onChanged() }
-        SliderPrefRow(
-            prefs = prefs,
-            key = spec.cornerKey,
-            title = "${spec.title}圆角",
-            unit = "dp",
-            min = 0,
-            max = ActionConfig.MAX_UI_EXPANDED_BG_CORNER,
-            resetToken = resetToken,
-            colors = colors,
-            onChanged = onChanged
-        )
-    }
-}
 
 @Composable
 private fun SectionCaption(title: String, summary: String, colors: M3Palette) {
@@ -14790,19 +20569,7 @@ private fun modulePackageStamp(context: Context): String {
 }
 
 private fun Context.wetypeReloadTargetPackages(): List<String> {
-    val targets = linkedSetOf<String>()
-    runCatching {
-        ModuleActivationTracker.readStatus(this).sourcePackage
-            ?.takeIf { it.isNotBlank() }
-            ?.let(targets::add)
-    }
-    runCatching {
-        ActionConfig.statusPrefs(this).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE, null)
-            ?.takeIf { it.isNotBlank() }
-            ?.let(targets::add)
-    }
-    targets += ActionConfig.TARGET_PACKAGE
-    return targets.toList()
+    return ReloadTargetPackages.resolve(this)
 }
 
 private fun defaultIntForPref(key: String): Int =
@@ -14840,6 +20607,8 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN
         ActionConfig.KEY_UI_KEY_CORNER_RADIUS -> ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS
         ActionConfig.KEY_UI_KEY_BG_ALPHA -> ActionConfig.DEFAULT_UI_KEY_BG_ALPHA
+        ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT -> ActionConfig.DEFAULT_UI_KEY_TEXT_SIZE_PERCENT
+        ActionConfig.KEY_UI_KEY_TEXT_WEIGHT -> ActionConfig.DEFAULT_UI_KEY_TEXT_WEIGHT
         ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN
         ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN -> ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN
         ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING -> ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_TOP_PADDING
@@ -14879,12 +20648,16 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_DARK_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_KEY_COLOR
         ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR
         ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR
+        ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_COLOR
+        ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_COLOR
         ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR
         ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR
         ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_PRESSED_COLOR
+        ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR
+        ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR
         ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_KEY_BORDER_COLOR
@@ -14893,8 +20666,11 @@ private fun defaultIntForPref(key: String): Int =
         ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR
         ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR
         ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_SHADOW_COLOR
+        ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR
+        ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_SHADOW_COLOR
         ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR
         ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR -> ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR
+        ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR -> ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR
         ActionConfig.KEY_UI_POPUP_BG_ALPHA_LIGHT,
         ActionConfig.KEY_UI_POPUP_BG_ALPHA_DARK,
         ActionConfig.KEY_UI_TOOLBAR_ICON_BG_ALPHA_LIGHT,
@@ -14916,16 +20692,33 @@ private fun defaultBooleanForPref(key: String): Boolean =
     when {
         key == ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
         key == ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED -> ActionConfig.DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_POPUP_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_KEY_DISPLAY_ENABLED
+        key == ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED -> ActionConfig.DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED
         key == ActionConfig.KEY_UI_LOGO_ENABLED -> ActionConfig.DEFAULT_UI_LOGO_ENABLED
         key == ActionConfig.KEY_UI_LOGO_HIDE_ENABLED -> ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED
         key == ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED -> ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED
+        key == ActionConfig.KEY_UI_BRAND_COLOR_DIRECT -> ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT
         key == ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_ENABLED -> ActionConfig.DEFAULT_UI_BG_WALLPAPER_ENABLED
         key == ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_ENABLED -> ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_ENABLED
         key == ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED -> ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_ENABLED
+        key == ActionConfig.KEY_UI_PANEL_HIDE_ENABLED -> ActionConfig.DEFAULT_UI_PANEL_HIDE_ENABLED
         key == ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED -> ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED
+        key == ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED -> ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED
         key == ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED -> ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED
         key == ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED -> ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED
         key == ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED -> ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED
+        key == ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED -> ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED
+        key == ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED -> ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED
+        key == ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR -> ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR
         key == ActionConfig.KEY_SOUND_ENABLED -> ActionConfig.DEFAULT_SOUND_ENABLED
         key == KeyFeedbackSlot.NORMAL.enabledKey() -> true
         key == KeyFeedbackSlot.FUNCTION.enabledKey() -> false
@@ -14945,25 +20738,12 @@ private fun defaultBooleanForPref(key: String): Boolean =
         else -> false
     }
 
-private fun readAppearanceEnabled(context: Context, prefs: SharedPreferences): Boolean {
-    if (prefs.contains(ActionConfig.KEY_UI_APPEARANCE_ENABLED)) {
-        return prefs.getBoolean(
-            ActionConfig.KEY_UI_APPEARANCE_ENABLED,
-            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-        )
-    }
-    val personalizationPrefs = ActionConfig.personalizationPrefs(context)
-    if (personalizationPrefs.getBoolean("appearance_enabled", false)) {
-        return true
-    }
-    val defaultsVersion = prefs.getInt("ui_appearance_defaults_version", 0)
-    return ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED ||
-        defaultsVersion in 1..8 ||
-        prefs.contains(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED) ||
-        prefs.contains(ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED) ||
-        prefs.contains(ActionConfig.KEY_UI_LIGHT_BG_ALPHA) ||
-        prefs.contains(ActionConfig.KEY_UI_DARK_BG_ALPHA)
-}
+@Suppress("UNUSED_PARAMETER")
+private fun readAppearanceEnabled(context: Context, prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
+    )
 
 private fun parseColorInt(value: String, currentAlpha: Int = 255): Int? =
     AppearanceColorInputPolicy.parse(value, currentAlpha)
@@ -15001,13 +20781,12 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putString("debug_input", preservedDebug)
         .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, preservedActivation)
         .putBoolean(ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED)
-        .putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-        .putInt(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE)
-        .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)
-        .remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_ENABLED)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE)
         .let { scopedOffsetEditor ->
             arrayOf(
                 ActionConfig.LABEL_LAYOUT_QWERTY,
@@ -15021,16 +20800,16 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
             }
             scopedOffsetEditor
         }
-        .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT)
-        .putString(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK)
-        .putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_LIGHT)
-        .putString(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_UP_SWIPE_LABEL_COLOR_DARK)
-        .putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_LIGHT)
-        .putString(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK, ActionConfig.DEFAULT_DOWN_SWIPE_LABEL_COLOR_DARK)
-        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
-        .putInt(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE, ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT)
+        .remove(ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK)
+        .remove(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT)
+        .remove(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK)
+        .remove(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT)
+        .remove(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)
+        .remove(ActionConfig.KEY_SWIPE_THRESHOLD_DP)
+        .remove(ActionConfig.KEY_SWIPE_THRESHOLD_DP_QWERTY)
+        .remove(ActionConfig.KEY_SWIPE_THRESHOLD_DP_T9)
+        .remove(ActionConfig.KEY_SWIPE_THRESHOLD_DP_STROKE)
         .putBoolean(ActionConfig.KEY_HAPTIC_ENABLED, ActionConfig.DEFAULT_HAPTIC_ENABLED)
         .putInt(ActionConfig.KEY_HAPTIC_DOWN_MODE, ActionConfig.DEFAULT_HAPTIC_DOWN_MODE)
         .putInt(ActionConfig.KEY_HAPTIC_UP_MODE, ActionConfig.DEFAULT_HAPTIC_UP_MODE)
@@ -15051,11 +20830,18 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_WHITELIST, ActionConfig.DEFAULT_MIUI_BOTTOM_WHITELIST)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR)
+        .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR)
+        .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_DISABLE_XIAOAI, ActionConfig.DEFAULT_MIUI_BOTTOM_DISABLE_XIAOAI)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_LOAD_DEX, ActionConfig.DEFAULT_MIUI_BOTTOM_LOAD_DEX)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PHONE_WINDOW, ActionConfig.DEFAULT_MIUI_BOTTOM_PHONE_WINDOW)
         .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR)
         .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED)
+        .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
         .putInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         .putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
@@ -15152,6 +20938,7 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_KEY_DISPLAY_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, ActionConfig.DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT)
         .putBoolean(ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED, ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED)
@@ -15198,6 +20985,8 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_CORNER, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_CORNER)
         .putInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
         .putInt(ActionConfig.KEY_UI_KEY_BG_ALPHA, ActionConfig.DEFAULT_UI_KEY_BG_ALPHA)
+        .putInt(ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT, ActionConfig.DEFAULT_UI_KEY_TEXT_SIZE_PERCENT)
+        .putInt(ActionConfig.KEY_UI_KEY_TEXT_WEIGHT, ActionConfig.DEFAULT_UI_KEY_TEXT_WEIGHT)
         .putInt(ActionConfig.KEY_UI_TOOLBAR_ICON_BG_OPACITY, ActionConfig.DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY)
         .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, ActionConfig.DEFAULT_UI_LOGO_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED)
@@ -15209,6 +20998,11 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED)
         .putString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
         .putString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
+        .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+        .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_BG_LEFT_MARGIN)
         .putInt(ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN, ActionConfig.DEFAULT_UI_NORMAL_CANDIDATE_BG_LEFT_MARGIN)
         .putInt(ActionConfig.KEY_UI_CANDIDATE_PINYIN_LEFT_MARGIN, ActionConfig.DEFAULT_UI_CANDIDATE_PINYIN_LEFT_MARGIN)
@@ -15223,12 +21017,16 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR)
+        .putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_COLOR)
+        .putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_PRESSED_COLOR)
+        .putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR)
+        .putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_BORDER_COLOR)
@@ -15237,6 +21035,8 @@ private fun resetAppearance(prefs: SharedPreferences) {
         .putInt(ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_SHADOW_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_SHADOW_COLOR)
+        .putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR)
+        .putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_SHADOW_COLOR)
         .putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR)
         .putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR)
         .also { editor ->
@@ -15244,7 +21044,7 @@ private fun resetAppearance(prefs: SharedPreferences) {
                 editor.remove(colorKey).remove(alphaKey).remove(DynamicColorExpression.expressionKey(colorKey))
             }
         }
-        .removeDynamicColorExpressions(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, ActionConfig.KEY_UI_DARK_BG_COLOR_2, ActionConfig.KEY_UI_DARK_BG_COLOR_3, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)
+        .removeDynamicColorExpressions(ActionConfig.KEY_UI_LIGHT_BG_COLOR, ActionConfig.KEY_UI_DARK_BG_COLOR, ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, ActionConfig.KEY_UI_LIGHT_BG_COLOR_3, ActionConfig.KEY_UI_DARK_BG_COLOR_2, ActionConfig.KEY_UI_DARK_BG_COLOR_3, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_BG_COLOR_DARK, ActionConfig.KEY_UI_BRAND_COLOR, ActionConfig.KEY_UI_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT, ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK, ActionConfig.KEY_UI_LIGHT_KEY_COLOR, ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, ActionConfig.KEY_UI_LIGHT_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_PINYIN_RAIL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK)
         .commit()
 }
 
@@ -15288,6 +21088,10 @@ private fun syncPersonalizationPrefs(
     val colorBorderAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED,
         ActionConfig.DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED
+    )
+    val keyDisplayAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
+        ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED,
+        ActionConfig.DEFAULT_UI_APPEARANCE_KEY_DISPLAY_ENABLED
     )
     val logoFontAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED,
@@ -15356,18 +21160,22 @@ private fun syncPersonalizationPrefs(
     val darkKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_COLOR), keyBgAlpha)
     val lightFunctionKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR), keyBgAlpha)
     val darkFunctionKeyColor = withAlpha(prefs.getInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR), keyBgAlpha)
-    fun resolveSendKeyColor(key: String, defaultValue: Int): Int {
+    fun resolveAccentActionKeyColor(key: String, defaultValue: Int): Int {
         val stored = prefs.getInt(key, defaultValue)
         val expression = prefs.getString(DynamicColorExpression.expressionKey(key), null)
         val shouldFollowBrand = expression.isNullOrBlank() && (!prefs.contains(key) || stored == defaultValue)
         return withAlpha(if (shouldFollowBrand) brandColor else stored, keyBgAlpha)
     }
-    val lightSendKeyColor = resolveSendKeyColor(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-    val darkSendKeyColor = resolveSendKeyColor(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
+    val lightSearchKeyColor = resolveAccentActionKeyColor(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_COLOR)
+    val darkSearchKeyColor = resolveAccentActionKeyColor(ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_COLOR)
+    val lightSendKeyColor = resolveAccentActionKeyColor(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
+    val darkSendKeyColor = resolveAccentActionKeyColor(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
     val lightKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_PRESSED_COLOR)
     val darkKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_KEY_PRESSED_COLOR)
     val lightFunctionKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR)
     val darkFunctionKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_PRESSED_COLOR)
+    val lightSearchKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR)
+    val darkSearchKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_PRESSED_COLOR)
     val lightSendKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR)
     val darkSendKeyPressedColor = prefs.getInt(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR)
     val lightKeyBorderColor = prefs.getInt(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, ActionConfig.DEFAULT_UI_LIGHT_KEY_BORDER_COLOR)
@@ -15380,6 +21188,14 @@ private fun syncPersonalizationPrefs(
     )
     val darkFunctionKeyShadowColor = prefs.getInt(
         ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR,
+        darkKeyShadowColor
+    )
+    val lightSearchKeyShadowColor = prefs.getInt(
+        ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR,
+        lightKeyShadowColor
+    )
+    val darkSearchKeyShadowColor = prefs.getInt(
+        ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR,
         darkKeyShadowColor
     )
     val lightSendKeyShadowColor = prefs.getInt(
@@ -15495,6 +21311,7 @@ private fun syncPersonalizationPrefs(
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, bottomBarAppearanceEnabled)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, keyToolbarAppearanceEnabled)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, colorBorderAppearanceEnabled)
+        .putBoolean(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED, keyDisplayAppearanceEnabled)
         .putBoolean(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, logoFontAppearanceEnabled)
         .putBoolean("candidate_appearance_enabled", candidateAppearanceEnabled)
         .putInt("light_color", lightBg)
@@ -15524,6 +21341,8 @@ private fun syncPersonalizationPrefs(
         .putInt("blur_radius", blurRadius)
         .putInt("corner_radius", prefs.getInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS))
         .putInt("key_corner_radius", prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS))
+        .putInt(ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT, prefs.getInt(ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT, ActionConfig.DEFAULT_UI_KEY_TEXT_SIZE_PERCENT))
+        .putInt(ActionConfig.KEY_UI_KEY_TEXT_WEIGHT, prefs.getInt(ActionConfig.KEY_UI_KEY_TEXT_WEIGHT, ActionConfig.DEFAULT_UI_KEY_TEXT_WEIGHT))
         .putBoolean("edge_highlight_enabled", edgeHighlightEnabled)
         .putInt(
             "edge_highlight_intensity",
@@ -15576,12 +21395,39 @@ private fun syncPersonalizationPrefs(
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_WHITELIST, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_WHITELIST, ActionConfig.DEFAULT_MIUI_BOTTOM_WHITELIST))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR))
+        .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR).coerceIn(0, 100))
+        .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND).coerceIn(0, 100))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_DISABLE_XIAOAI, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_DISABLE_XIAOAI, ActionConfig.DEFAULT_MIUI_BOTTOM_DISABLE_XIAOAI))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_LOAD_DEX, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_LOAD_DEX, ActionConfig.DEFAULT_MIUI_BOTTOM_LOAD_DEX))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PHONE_WINDOW, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PHONE_WINDOW, ActionConfig.DEFAULT_MIUI_BOTTOM_PHONE_WINDOW))
         .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR))
         .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED))
-        .putBoolean("key_opacity_migrated", true)
+        .putInt(
+            ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET,
+            SystemBottomBarIconPolicy.sanitizePreset(
+                prefs.getInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
+            )
+        )
+        .putString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH,
+            prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+                ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        )
+        .putString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME,
+            prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+                ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+        )
+        .putString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH,
+            prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH)
+                ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH
+        )
+        .putString(
+            ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME,
+            prefs.getString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+                ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+        )
         .putInt("appearance_color_theme_color", brandColor)
         .putInt("candidate_color_light", candidateColorLight)
         .putInt("candidate_color_dark", candidateColorDark)
@@ -15591,12 +21437,16 @@ private fun syncPersonalizationPrefs(
         .putInt("appearance_color_transparent_l0", darkKeyColor)
         .putInt("appearance_color_function_key_light", lightFunctionKeyColor)
         .putInt("appearance_color_function_key_dark", darkFunctionKeyColor)
+        .putInt("appearance_color_search_key_light", lightSearchKeyColor)
+        .putInt("appearance_color_search_key_dark", darkSearchKeyColor)
         .putInt("appearance_color_send_key_light", lightSendKeyColor)
         .putInt("appearance_color_send_key_dark", darkSendKeyColor)
         .putInt("appearance_color_key_pressed_light", lightKeyPressedColor)
         .putInt("appearance_color_key_pressed_dark", darkKeyPressedColor)
         .putInt("appearance_color_function_key_pressed_light", lightFunctionKeyPressedColor)
         .putInt("appearance_color_function_key_pressed_dark", darkFunctionKeyPressedColor)
+        .putInt("appearance_color_search_key_pressed_light", lightSearchKeyPressedColor)
+        .putInt("appearance_color_search_key_pressed_dark", darkSearchKeyPressedColor)
         .putInt("appearance_color_send_key_pressed_light", lightSendKeyPressedColor)
         .putInt("appearance_color_send_key_pressed_dark", darkSendKeyPressedColor)
         .putInt("appearance_color_key_border_light", lightKeyBorderColor)
@@ -15605,9 +21455,10 @@ private fun syncPersonalizationPrefs(
         .putInt("appearance_color_key_shadow_dark", darkKeyShadowColor)
         .putInt("appearance_color_function_key_shadow_light", lightFunctionKeyShadowColor)
         .putInt("appearance_color_function_key_shadow_dark", darkFunctionKeyShadowColor)
+        .putInt("appearance_color_search_key_shadow_light", lightSearchKeyShadowColor)
+        .putInt("appearance_color_search_key_shadow_dark", darkSearchKeyShadowColor)
         .putInt("appearance_color_send_key_shadow_light", lightSendKeyShadowColor)
         .putInt("appearance_color_send_key_shadow_dark", darkSendKeyShadowColor)
-        .remove("key_opacity")
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_BG_COLOR, "light_color", lightBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_BG_COLOR, "dark_color", darkBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_BG_COLOR_2, "light_color_2", lightBgAlpha)
@@ -15627,12 +21478,16 @@ private fun syncPersonalizationPrefs(
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_KEY_COLOR, "appearance_color_transparent_l0", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, "appearance_color_function_key_light", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, "appearance_color_function_key_dark", keyBgAlpha)
+        .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, "appearance_color_search_key_light", keyBgAlpha)
+        .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR, "appearance_color_search_key_dark", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, "appearance_color_send_key_light", keyBgAlpha)
         .copyExpressionWithAlpha(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, "appearance_color_send_key_dark", keyBgAlpha)
         .copyExpression(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, "appearance_color_key_pressed_light")
         .copyExpression(ActionConfig.KEY_UI_DARK_KEY_PRESSED_COLOR, "appearance_color_key_pressed_dark")
         .copyExpression(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR, "appearance_color_function_key_pressed_light")
         .copyExpression(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, "appearance_color_function_key_pressed_dark")
+        .copyExpression(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, "appearance_color_search_key_pressed_light")
+        .copyExpression(ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR, "appearance_color_search_key_pressed_dark")
         .copyExpression(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, "appearance_color_send_key_pressed_light")
         .copyExpression(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, "appearance_color_send_key_pressed_dark")
         .copyExpression(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, "appearance_color_key_border_light")
@@ -15641,6 +21496,8 @@ private fun syncPersonalizationPrefs(
         .copyExpression(ActionConfig.KEY_UI_DARK_KEY_SHADOW_COLOR, "appearance_color_key_shadow_dark")
         .copyExpression(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, "appearance_color_function_key_shadow_light")
         .copyExpression(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, "appearance_color_function_key_shadow_dark")
+        .copyExpression(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR, "appearance_color_search_key_shadow_light")
+        .copyExpression(ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR, "appearance_color_search_key_shadow_dark")
         .copyExpression(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, "appearance_color_send_key_shadow_light")
         .copyExpression(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, "appearance_color_send_key_shadow_dark")
         .also { editor ->
@@ -15672,6 +21529,8 @@ private fun syncPersonalizationPrefs(
             " key_bg_alpha=$keyBgAlpha" +
             " corner_radius=${prefs.getInt(ActionConfig.KEY_UI_WINDOW_CORNER_RADIUS, ActionConfig.DEFAULT_UI_WINDOW_CORNER_RADIUS)}" +
             " key_corner_radius=${prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)}" +
+            " key_text_size_percent=${prefs.getInt(ActionConfig.KEY_UI_KEY_TEXT_SIZE_PERCENT, ActionConfig.DEFAULT_UI_KEY_TEXT_SIZE_PERCENT)}" +
+            " key_text_weight=${prefs.getInt(ActionConfig.KEY_UI_KEY_TEXT_WEIGHT, ActionConfig.DEFAULT_UI_KEY_TEXT_WEIGHT)}" +
             " candidate_background_alpha_light=$candidateBgAlphaLight" +
             " candidate_background_alpha_dark=$candidateBgAlphaDark" +
             " normal_candidate_background_alpha_light=$normalCandidateBgAlphaLight" +
@@ -15687,14 +21546,16 @@ private fun syncPersonalizationPrefs(
 
 private fun exportConfigToUri(context: Context, uri: Uri, categories: Set<String>): Boolean =
     runCatching {
+        val selectionIds = normalizeConfigSelectionIds(categories)
         val json = JSONObject()
             .put("schema", 1)
             .put("app", "WeTyper")
             .put("exported_at", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
-            .put("categories", org.json.JSONArray(categories.sorted()))
-            .put(ActionConfig.PREFS_NAME, prefsToJson(ActionConfig.prefs(context), ActionConfig.PREFS_NAME, categories))
-            .put(ActionConfig.PERSONALIZATION_PREFS_NAME, prefsToJson(ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories))
-            .put("resources", exportResourceBundle(context, categories))
+            .put("categories", org.json.JSONArray(selectedConfigCategoryIds(selectionIds).sorted()))
+            .put("selections", org.json.JSONArray(selectionIds.sorted()))
+            .put(ActionConfig.PREFS_NAME, prefsToJson(ActionConfig.prefs(context), ActionConfig.PREFS_NAME, selectionIds))
+            .put(ActionConfig.PERSONALIZATION_PREFS_NAME, prefsToJson(ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, selectionIds))
+            .put("resources", exportResourceBundle(context, selectionIds))
         context.contentResolver.openOutputStream(uri)?.use { output ->
             output.write(json.toString(2).toByteArray(Charsets.UTF_8))
         } ?: return@runCatching false
@@ -15724,12 +21585,6 @@ private fun importConfigFromUri(context: Context, uri: Uri, categories: Set<Stri
                 categories
             ) || changed
         }
-        if (!changed && json.has("swipe_actions")) {
-            changed = applyJsonToPrefs(json.getJSONObject("swipe_actions"), ActionConfig.prefs(context), ActionConfig.PREFS_NAME, categories)
-        }
-        if (!changed && json.has("wetype_settings")) {
-            changed = applyJsonToPrefs(json.getJSONObject("wetype_settings"), ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories)
-        }
         if (json.has("resources")) {
             changed = restoreResourceBundle(context, json.getJSONObject("resources"), categories) || changed
         }
@@ -15739,25 +21594,37 @@ private fun importConfigFromUri(context: Context, uri: Uri, categories: Set<Stri
 private fun exportResourceBundle(context: Context, categories: Set<String>): JSONObject {
     val prefs = ActionConfig.prefs(context)
     val resources = JSONObject()
-    if (ConfigCategory.KEYBOARD_APPEARANCE.id in categories) {
+    if (shouldIncludeResourceBundleItem("custom_logo", categories)) {
         resourceFileToJson(
             prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_PATH).orEmpty(),
             prefs.getString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME)
                 ?: ActionConfig.DEFAULT_UI_CUSTOM_LOGO_NAME
         )?.let { resources.put("custom_logo", it) }
-        WallpaperTarget.values().forEach { target ->
+    }
+    WallpaperTarget.values().forEach { target ->
+        val id = "wallpaper_${target.id}"
+        if (shouldIncludeResourceBundleItem(id, categories)) {
             resourceFileToJson(
                 prefs.getString(target.pathKey, target.defaultPath).orEmpty(),
                 prefs.getString(target.nameKey, target.defaultName) ?: target.defaultName
-            )?.let { resources.put("wallpaper_${target.id}", it) }
+            )?.let { resources.put(id, it) }
         }
     }
-    if (ConfigCategory.SETTINGS_UI.id in categories) {
+    if (shouldIncludeResourceBundleItem("settings_background", categories)) {
         resourceFileToJson(
             prefs.getString("settings_page_background_path", "").orEmpty(),
             prefs.getString("settings_page_background_name", "settings_background.jpg")
                 ?: "settings_background.jpg"
         )?.let { resources.put("settings_background", it) }
+    }
+    BottomBarIconTarget.values().forEach { target ->
+        if (shouldIncludeResourceBundleItem(target.filePrefix, categories)) {
+            resourceFileToJson(
+                prefs.getString(target.pathKey, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_PATH).orEmpty(),
+                prefs.getString(target.nameKey, ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME)
+                    ?: ActionConfig.DEFAULT_BOTTOM_BAR_CUSTOM_ICON_NAME
+            )?.let { resources.put(target.filePrefix, it) }
+        }
     }
     return resources
 }
@@ -15774,7 +21641,7 @@ private fun resourceFileToJson(path: String, displayName: String): JSONObject? =
 
 private fun restoreResourceBundle(context: Context, resources: JSONObject, categories: Set<String>): Boolean {
     var changed = false
-    if (ConfigCategory.KEYBOARD_APPEARANCE.id in categories) {
+    if (shouldIncludeResourceBundleItem("custom_logo", categories)) {
         resources.optJSONObject("custom_logo")?.let { json ->
             changed = restoreBase64Resource(
                 context = context,
@@ -15787,8 +21654,11 @@ private fun restoreResourceBundle(context: Context, resources: JSONObject, categ
                 nameKey = ActionConfig.KEY_UI_CUSTOM_LOGO_NAME
             ) || changed
         }
-        WallpaperTarget.values().forEach { target ->
-            resources.optJSONObject("wallpaper_${target.id}")?.let { json ->
+    }
+    WallpaperTarget.values().forEach { target ->
+        val id = "wallpaper_${target.id}"
+        if (shouldIncludeResourceBundleItem(id, categories)) {
+            resources.optJSONObject(id)?.let { json ->
                 changed = restoreBase64Resource(
                     context = context,
                     json = json,
@@ -15802,7 +21672,7 @@ private fun restoreResourceBundle(context: Context, resources: JSONObject, categ
             }
         }
     }
-    if (ConfigCategory.SETTINGS_UI.id in categories) {
+    if (shouldIncludeResourceBundleItem("settings_background", categories)) {
         resources.optJSONObject("settings_background")?.let { json ->
             changed = restoreBase64Resource(
                 context = context,
@@ -15814,6 +21684,22 @@ private fun restoreResourceBundle(context: Context, resources: JSONObject, categ
                 pathKey = "settings_page_background_path",
                 nameKey = "settings_page_background_name"
             ) || changed
+        }
+    }
+    BottomBarIconTarget.values().forEach { target ->
+        if (shouldIncludeResourceBundleItem(target.filePrefix, categories)) {
+            resources.optJSONObject(target.filePrefix)?.let { json ->
+                changed = restoreBase64Resource(
+                    context = context,
+                    json = json,
+                    dirName = "bottom_bar_icons",
+                    filePrefix = target.filePrefix,
+                    defaultName = "${target.filePrefix}.svg",
+                    allowedXml = true,
+                    pathKey = target.pathKey,
+                    nameKey = target.nameKey
+                ) || changed
+            }
         }
     }
     return changed
@@ -15832,19 +21718,38 @@ private fun restoreBase64Resource(
     val data = json.optString("data")
     if (data.isBlank()) return@runCatching false
     val displayName = json.optString("name").ifBlank { defaultName }.substringAfterLast('/')
-    val extension = resourceExtension(displayName, allowedXml, null)
+    val settingsBackground = isSettingsBackgroundPreferencePath(pathKey)
+    val extension = if (settingsBackground) {
+        settingsBackgroundExtension(displayName, null)
+    } else {
+        resourceExtension(displayName, allowedXml, null)
+    }
         ?: json.optString("extension").takeIf { it.isNotBlank() }?.let {
             if (it.startsWith(".")) it else ".$it"
         }
-            ?.takeIf { isAllowedResourceExtension(it, allowedXml) }
+            ?.takeIf {
+                if (settingsBackground) settingsBackgroundExtension("resource$it", null) != null
+                else isAllowedResourceExtension(it, allowedXml)
+            }
         ?: return@runCatching false
     val bytes = Base64.decode(data, Base64.DEFAULT)
     if (bytes.isEmpty()) return@runCatching false
+    if (settingsBackground && bytes.size.toLong() > maxSettingsBackgroundBytesForExtension(extension)) {
+        return@runCatching false
+    }
     val dir = File(context.filesDir, dirName).apply { if (!exists()) mkdirs() }
     val output = File(dir, "${filePrefix}_${System.currentTimeMillis()}$extension")
     FileOutputStream(output, false).use { it.write(bytes) }
     if (!output.isFile || output.length() <= 0L) return@runCatching false
-    cleanupSiblingResources(dir, output, filePrefix, allowedXml)
+    if (settingsBackground && resolveSettingsBackgroundResource(output.absolutePath) == null) {
+        runCatching { output.delete() }
+        return@runCatching false
+    }
+    if (settingsBackground) {
+        cleanupSettingsBackgroundResources(dir, output)
+    } else {
+        cleanupSiblingResources(dir, output, filePrefix, allowedXml)
+    }
     makeResourceReadable(context, dir, output)
     ActionConfig.prefs(context).edit()
         .putString(pathKey, output.absolutePath)
@@ -15854,11 +21759,11 @@ private fun restoreBase64Resource(
 
 private fun prefsToJson(prefs: SharedPreferences, prefsName: String, categories: Set<String>): JSONObject {
     val json = JSONObject()
+    val selectionIds = normalizeConfigSelectionIds(categories)
     prefs.all.entries
         .filter {
             it.key != null && it.value != null &&
-                shouldShareConfigKey(prefsName, it.key) &&
-                configCategoryForKey(it.key).id in categories
+                shouldIncludeConfigKey(prefsName, it.key, selectionIds)
         }
         .sortedBy { it.key }
         .forEach { (key, value) ->
@@ -15875,12 +21780,13 @@ private fun applyJsonToPrefs(
     prefsName: String,
     categories: Set<String>
 ): Boolean {
+    val selectionIds = normalizeConfigSelectionIds(categories)
     val editor = prefs.edit()
     var changed = false
     val keys = json.keys()
     while (keys.hasNext()) {
         val key = keys.next()
-        if (!shouldShareConfigKey(prefsName, key) || configCategoryForKey(key).id !in categories) continue
+        if (!shouldIncludeConfigKey(prefsName, key, selectionIds)) continue
         val value = json.opt(key)
         if (value == null || value == JSONObject.NULL) continue
         val wrote = when (value) {
@@ -15942,11 +21848,13 @@ private fun resourceExtension(name: String, allowedXml: Boolean, mime: String?):
         lower.endsWith(".gif") -> ".gif"
         lower.endsWith(".jpeg") -> ".jpg"
         lower.endsWith(".jpg") -> ".jpg"
+        allowedXml && lower.endsWith(".svg") -> ".svg"
         allowedXml && lower.endsWith(".xml") -> ".xml"
         normalizedMime == "image/gif" -> ".gif"
         normalizedMime == "image/png" -> ".png"
         normalizedMime == "image/webp" -> ".webp"
         normalizedMime == "image/jpeg" -> ".jpg"
+        allowedXml && normalizedMime == "image/svg+xml" -> ".svg"
         allowedXml && (normalizedMime == "application/xml" || normalizedMime == "text/xml") -> ".xml"
         else -> null
     }
@@ -15977,10 +21885,287 @@ private fun videoResourceExtension(name: String, mime: String?): String? {
 private fun isVideoResourcePath(path: String): Boolean =
     videoResourceExtension(path.substringAfterLast('/'), null) != null
 
+private fun isSettingsBackgroundPreferencePath(pathKey: String): Boolean =
+    pathKey == "settings_page_background_path"
+
+private fun maxSettingsBackgroundBytesForExtension(extension: String): Long =
+    if (videoResourceExtension("resource$extension", null) != null) {
+        SETTINGS_WALLPAPER_MAX_VIDEO_BYTES
+    } else {
+        SETTINGS_WALLPAPER_MAX_IMAGE_BYTES
+    }
+
+private fun resolveSettingsBackgroundResource(path: String): SettingsBackgroundResource? =
+    runCatching {
+        if (path.isBlank()) return@runCatching null
+        val file = File(path)
+        if (!file.isFile || !file.canRead()) return@runCatching null
+        val length = file.length()
+        if (length <= 0L) return@runCatching null
+        if (isVideoResourcePath(path)) {
+            if (length > SETTINGS_WALLPAPER_MAX_VIDEO_BYTES) return@runCatching null
+            validateSettingsVideoBackground(file, length)
+        } else {
+            if (length > SETTINGS_WALLPAPER_MAX_IMAGE_BYTES) return@runCatching null
+            validateSettingsImageBackground(file, length)
+        }
+    }.getOrNull()
+
+private fun validateSettingsImageBackground(file: File, length: Long): SettingsBackgroundResource? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    val width = bounds.outWidth.takeIf { it > 0 } ?: return null
+    val height = bounds.outHeight.takeIf { it > 0 } ?: return null
+    val pixels = width.toLong() * height.toLong()
+    if (pixels <= 0L || pixels > SETTINGS_WALLPAPER_MAX_SOURCE_PIXELS) return null
+    return SettingsBackgroundResource(
+        path = file.absolutePath,
+        kind = SettingsBackgroundResourceKind.Image,
+        length = length,
+        width = width,
+        height = height
+    )
+}
+
+private fun validateSettingsVideoBackground(file: File, length: Long): SettingsBackgroundResource? =
+    runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?: 0
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?: 0
+            if (duration == null && (width <= 0 || height <= 0)) return@runCatching null
+            SettingsBackgroundResource(
+                path = file.absolutePath,
+                kind = SettingsBackgroundResourceKind.Video,
+                length = length,
+                width = width,
+                height = height
+            )
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
+private fun clearInvalidSettingsBackgroundPreference(prefs: SharedPreferences, path: String) {
+    val stored = prefs.getString("settings_page_background_path", "").orEmpty()
+    if (stored != path) return
+    clearSettingsBackgroundCaches(path)
+    prefs.edit()
+        .remove("settings_page_background_path")
+        .remove("settings_page_background_name")
+        .commit()
+    runCatching {
+        val file = File(path)
+        if (file.parentFile?.name == "settings_backgrounds" && file.name.startsWith("settings_background")) {
+            file.delete()
+        }
+    }
+    SettingsCrashDiagnostics.recordEvent("settings_background_invalid_cleared")
+}
+
+private fun clearSettingsBackgroundCaches(path: String) {
+    settingsWallpaperSampleCache.keys.filter { it == path || it.startsWith("$path:") }.forEach {
+        settingsWallpaperSampleCache.remove(it)
+    }
+    settingsVideoPreviewCache.keys.filter { it == path || it.startsWith("$path:") }.forEach {
+        settingsVideoPreviewCache.remove(it)
+    }
+}
+
 private fun isAllowedResourceExtension(extension: String, allowedXml: Boolean): Boolean {
     val lower = extension.lowercase(Locale.ROOT).let { if (it.startsWith(".")) it else ".$it" }
-    return lower in setOf(".png", ".jpg", ".jpeg", ".webp", ".gif") || (allowedXml && lower == ".xml")
+    return lower in setOf(".png", ".jpg", ".jpeg", ".webp", ".gif") || (allowedXml && lower in setOf(".xml", ".svg"))
 }
+
+private const val MAX_KEY_DISPLAY_ICON_BYTES = 128 * 1024L
+
+private fun keyDisplayIconExtension(name: String, mime: String?, bytes: ByteArray? = null): String? {
+    val extension = resourceExtension(name, allowedXml = true, mime = mime)
+        ?: bytes?.let(::sniffKeyDisplayIconExtension)
+        ?: return null
+    return extension.takeIf { it in setOf(".svg", ".xml", ".png", ".webp") }
+}
+
+private fun sniffKeyDisplayIconExtension(bytes: ByteArray): String? {
+    if (bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte()
+    ) {
+        return ".png"
+    }
+    if (bytes.size >= 12 &&
+        bytes[0] == 0x52.toByte() &&
+        bytes[1] == 0x49.toByte() &&
+        bytes[2] == 0x46.toByte() &&
+        bytes[3] == 0x46.toByte() &&
+        bytes[8] == 0x57.toByte() &&
+        bytes[9] == 0x45.toByte() &&
+        bytes[10] == 0x42.toByte() &&
+        bytes[11] == 0x50.toByte()
+    ) {
+        return ".webp"
+    }
+    val head = bytes.copyOfRange(0, minOf(bytes.size, 4096))
+        .toString(StandardCharsets.UTF_8)
+        .trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        .lowercase(Locale.ROOT)
+    return when {
+        head.startsWith("<svg") || head.contains("<svg") -> ".svg"
+        head.startsWith("<vector") ||
+            head.startsWith("<animated-vector") ||
+            head.startsWith("<selector") ||
+            head.contains("<vector") ||
+            head.contains("<animated-vector") -> ".xml"
+        else -> null
+    }
+}
+
+private data class KeyDisplayIconImport(
+    val displayName: String,
+    val path: String,
+    val data: String,
+    val extension: String
+)
+
+private fun copyBottomBarIconToInternalStorage(context: Context, uri: Uri, target: BottomBarIconTarget): Pair<String, String>? =
+    runCatching {
+        val resolver = context.contentResolver
+        var declaredSize = -1L
+        val displayName = resolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst()) {
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+                if (nameIndex >= 0) cursor.getString(nameIndex) else null
+            } else null
+        } ?: "${target.filePrefix}.svg"
+        if (declaredSize > MAX_KEY_DISPLAY_ICON_BYTES) return@runCatching null
+        val safeName = displayName.substringAfterLast('/').ifBlank { "${target.filePrefix}.svg" }
+        val iconBytes = ByteArrayOutputStream().use { bytes ->
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var copied = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    copied += read
+                    if (copied > MAX_KEY_DISPLAY_ICON_BYTES) return@runCatching null
+                    bytes.write(buffer, 0, read)
+                }
+            } ?: return@runCatching null
+            bytes.toByteArray().takeIf { it.isNotEmpty() } ?: return@runCatching null
+        }
+        val extension = keyDisplayIconExtension(safeName, resolver.getType(uri), iconBytes)
+            ?: return@runCatching null
+        val dir = File(context.filesDir, "bottom_bar_icons").apply { if (!exists()) mkdirs() }
+        val output = File(dir, "${target.filePrefix}_${System.currentTimeMillis()}$extension")
+        FileOutputStream(output, false).use { out -> out.write(iconBytes) }
+        if (!output.isFile || output.length() <= 0L || output.length() > MAX_KEY_DISPLAY_ICON_BYTES) {
+            runCatching { output.delete() }
+            return@runCatching null
+        }
+        cleanupSiblingResources(dir, output, target.filePrefix, allowedXml = true)
+        makeResourceReadable(context, dir, output)
+        safeName to output.absolutePath
+    }.getOrNull()
+
+private fun copyKeyDisplayIconToInternalStorage(context: Context, uri: Uri, keyId: String): KeyDisplayIconImport? =
+    runCatching {
+        val resolver = context.contentResolver
+        var declaredSize = -1L
+        val displayName = resolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst()) {
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+                if (nameIndex >= 0) cursor.getString(nameIndex) else null
+            } else null
+        } ?: "key_display_icon.svg"
+        if (declaredSize > MAX_KEY_DISPLAY_ICON_BYTES) return@runCatching null
+        val safeName = displayName.substringAfterLast('/').ifBlank { "key_display_icon.svg" }
+        val iconBytes = ByteArrayOutputStream().use { bytes ->
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var copied = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    copied += read
+                    if (copied > MAX_KEY_DISPLAY_ICON_BYTES) return@runCatching null
+                    bytes.write(buffer, 0, read)
+                }
+            } ?: return@runCatching null
+            bytes.toByteArray().takeIf { it.isNotEmpty() } ?: return@runCatching null
+        }
+        val extension = keyDisplayIconExtension(safeName, resolver.getType(uri), iconBytes)
+            ?: return@runCatching null
+        val normalizedKeyId = (ActionConfig.normalizeKeyIdForKeyDisplay(keyId) ?: return@runCatching null)
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9_]+"), "_")
+        val dir = File(context.filesDir, "key_display_icons").apply { if (!exists()) mkdirs() }
+        val output = File(dir, "key_display_${normalizedKeyId}_${System.currentTimeMillis()}$extension")
+        FileOutputStream(output, false).use { out -> out.write(iconBytes) }
+        if (!output.isFile || output.length() <= 0L || output.length() > MAX_KEY_DISPLAY_ICON_BYTES) {
+            runCatching { output.delete() }
+            return@runCatching null
+        }
+        dir.listFiles()?.forEach { file ->
+            if (file != output && file.name.startsWith("key_display_${normalizedKeyId}_")) {
+                runCatching { file.delete() }
+            }
+        }
+        makeResourceReadable(context, dir, output)
+        val encoded = Base64.encodeToString(iconBytes, Base64.NO_WRAP)
+        val extensionValue = extension.removePrefix(".")
+        KeyDisplayIconImport(safeName, output.absolutePath, encoded, extensionValue)
+    }.getOrNull()
+
+private fun sanitizeKeyLayoutJsonForPrefs(raw: String): String {
+    val text = raw.trim()
+    if (text.isEmpty() || text.length > KeyLayoutCustomizationPolicy.MAX_JSON_CHARS) return ""
+    return if (KeyLayoutCustomizationPolicy.parse(text) != null) text else ""
+}
+
+private fun copyKeyLayoutJsonFromUri(context: Context, uri: Uri): String? =
+    runCatching {
+        val resolver = context.contentResolver
+        var declaredSize = -1L
+        resolver.query(uri, null, null, null, null)?.use { cursor ->
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst() && sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                declaredSize = cursor.getLong(sizeIndex)
+            }
+        }
+        if (declaredSize > KeyLayoutCustomizationPolicy.MAX_JSON_CHARS) return@runCatching null
+        val jsonBytes = ByteArrayOutputStream().use { bytes ->
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var copied = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    copied += read
+                    if (copied > KeyLayoutCustomizationPolicy.MAX_JSON_CHARS) return@runCatching null
+                    bytes.write(buffer, 0, read)
+                }
+            } ?: return@runCatching null
+            bytes.toByteArray()
+        }
+        val sanitized = sanitizeKeyLayoutJsonForPrefs(jsonBytes.toString(StandardCharsets.UTF_8))
+        sanitized.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
 private fun cleanupSiblingResources(dir: File, output: File, filePrefix: String, allowedXml: Boolean) {
     dir.listFiles()?.forEach { file ->
@@ -16032,21 +22217,32 @@ private fun shouldShareConfigKey(prefsName: String, key: String): Boolean {
 private fun copySettingsBackgroundToInternalStorage(context: Context, uri: Uri): Pair<String, String>? =
     runCatching {
         val resolver = context.contentResolver
+        var declaredSize = -1L
         val displayName = resolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
+            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst()) {
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+                if (nameIndex >= 0) cursor.getString(nameIndex) else null
+            } else null
         } ?: "settings_background.jpg"
         val safeName = displayName.substringAfterLast('/').ifBlank { "settings_background.jpg" }
         val mime = resolver.getType(uri)
         val extension = settingsBackgroundExtension(safeName, mime)
             ?: return@runCatching null
+        val maxBytes = maxSettingsBackgroundBytesForExtension(extension)
+        if (declaredSize > maxBytes) return@runCatching null
         val dir = File(context.filesDir, "settings_backgrounds").apply { if (!exists()) mkdirs() }
         val output = File(dir, "settings_background_${System.currentTimeMillis()}$extension")
         resolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(output, false).use { out -> input.copyTo(out) }
+            FileOutputStream(output, false).use { out ->
+                if (!copySettingsBackgroundStream(input, out, maxBytes)) {
+                    runCatching { output.delete() }
+                    return@runCatching null
+                }
+            }
         } ?: return@runCatching null
-        val video = videoResourceExtension(output.name, mime) != null
-        if (!output.isFile || output.length() <= 0L || (!video && BitmapFactory.decodeFile(output.absolutePath) == null)) {
+        if (resolveSettingsBackgroundResource(output.absolutePath) == null) {
             runCatching { output.delete() }
             return@runCatching null
         }
@@ -16054,6 +22250,24 @@ private fun copySettingsBackgroundToInternalStorage(context: Context, uri: Uri):
         makeResourceReadable(context, dir, output)
         Pair(safeName, output.absolutePath)
     }.getOrNull()
+
+private fun copySettingsBackgroundStream(input: InputStream, output: FileOutputStream, maxBytes: Long): Boolean {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var copied = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) return copied > 0L
+        copied += read
+        if (copied > maxBytes) return false
+        output.write(buffer, 0, read)
+    }
+}
+
+private fun isDecodableBitmapFile(path: String): Boolean = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    bounds.outWidth > 0 && bounds.outHeight > 0
+}.getOrDefault(false)
 
 private fun copyCustomFontToInternalStorage(context: Context, uri: Uri): Pair<String, String>? =
     runCatching {
@@ -16334,7 +22548,7 @@ private fun GroupLabel(text: String, colors: M3Palette) {
         color = colors.primary,
         sizeSp = 13,
         weight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 5.dp)
     )
 }
 

@@ -69,6 +69,7 @@ import java.util.HashMap
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -434,8 +435,7 @@ private class WeTypeWallpaperDrawable(
 internal object WeTypeAppearanceHooks {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wallpaperBitmapCache = mutableMapOf<String, Bitmap>()
-    @Volatile
-    private var wallpaperProviderRetryAfterUptimeMs: Long = 0L
+    private val wallpaperProviderRetryAfterByIdentity = ConcurrentHashMap<String, Long>()
     @Volatile
     private var runtimeHostPackageName: String? = null
 
@@ -621,10 +621,12 @@ internal object WeTypeAppearanceHooks {
         override fun initialValue(): Boolean = false
     }
 
-    private fun shouldRunWindowBackgroundRuntime(): Boolean =
-        WeTypeSettings.isAppearanceEnabledXposed() &&
-            (ModernActionSettings.isWindowAppearanceEnabled() ||
-                ModernActionSettings.isBackgroundAppearanceEnabled())
+    private fun shouldRunWindowBackgroundRuntime(): Boolean {
+        if (!ModernActionSettings.isAppearanceEnabled()) return false
+        if (!WeTypeSettings.isAppearanceEnabledXposed()) return false
+        return ModernActionSettings.isWindowAppearanceEnabled() ||
+            ModernActionSettings.isBackgroundAppearanceEnabled()
+    }
 
     private fun shouldRunPanelUnderlayRuntime(): Boolean =
         panelWindowVisible &&
@@ -1771,6 +1773,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun applyWindowCorner(inputMethodService: Any) {
+        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
         if (!ModernActionSettings.isWindowAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) return
         if (!isCompatibleWeTypeImeService(inputMethodService)) return
         if (!isMainThread()) {
@@ -1942,6 +1945,10 @@ internal object WeTypeAppearanceHooks {
         contentView: View,
         state: WeTypeWindowState
     ) {
+        if (!ModernActionSettings.isAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
+            removeFloatKeyboardCarrier(state)
+            return
+        }
         if (!ModernActionSettings.isWindowAppearanceEnabled() || !WeTypeSettings.isAppearanceEnabledXposed()) {
             removeFloatKeyboardCarrier(state)
             return
@@ -3095,7 +3102,8 @@ internal object WeTypeAppearanceHooks {
             return decodeWallpaperProviderCache(context, target, path, cacheFile)
         }
         val now = SystemClock.uptimeMillis()
-        if (!NpResourceLifecyclePolicy.shouldAttemptProvider(now, wallpaperProviderRetryAfterUptimeMs, false)) return null
+        val retryAfter = wallpaperProviderRetryAfterByIdentity[baseIdentity] ?: 0L
+        if (!NpResourceLifecyclePolicy.shouldAttemptProvider(now, retryAfter, false)) return null
         val refreshed = runCatching {
             val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -3105,14 +3113,14 @@ internal object WeTypeAppearanceHooks {
             if (cacheFile.exists()) cacheFile.delete()
             tempFile.renameTo(cacheFile)
         }.onFailure {
-            wallpaperProviderRetryAfterUptimeMs = NpResourceLifecyclePolicy.nextProviderRetryAfterUptime(
+            wallpaperProviderRetryAfterByIdentity[baseIdentity] = NpResourceLifecyclePolicy.nextProviderRetryAfterUptime(
                 SystemClock.uptimeMillis(),
                 NpResourceLifecyclePolicy.isUsableDurableCopy(cacheFile.isFile, cacheFile.length())
             )
             Log.i("Failed: Refresh keyboard wallpaper from provider; using host cache")
             Log.i(it)
         }.getOrDefault(false)
-        if (refreshed) wallpaperProviderRetryAfterUptimeMs = 0L
+        if (refreshed) wallpaperProviderRetryAfterByIdentity.remove(baseIdentity)
         if (!refreshed && (!cacheFile.isFile || cacheFile.length() <= 0L)) return null
         return decodeWallpaperProviderCache(context, target, path, cacheFile)
     }

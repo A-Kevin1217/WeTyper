@@ -45,7 +45,7 @@ class WebDavBackupPolicyTest {
         assertEquals("地址必须以 http:// 或 https:// 开头", WebDavConfig("dav.example.com", "", "a.json").validate())
     }
     @Test fun policyReportsRestoreCategoriesWithoutSecrets() {
-        val raw = """{"schema":1,"app":"WeTyper","swipe_actions":{},"personalization":{},"resources":{},"webdav_password":"x"}"""
+        val raw = """{"schema":1,"app":"WeTyper","swipe_actions":{},"wetype_settings":{},"resources":{},"webdav_password":"x"}"""
         val safe = WebDavBackupPolicy.sanitize(raw)
         assertTrue(WebDavBackupPolicy.categories(safe).contains("快捷与模块"))
         assertTrue(WebDavBackupPolicy.summary(safe).contains("键盘外观"))
@@ -64,7 +64,8 @@ class WebDavSettingsUiContractTest {
         assertTrue(settings.contains("恢复备份"))
         assertTrue(settings.contains("private fun WebDavSettingsDialog("))
         assertTrue(settings.contains("AlertDialog("))
-        assertTrue(settings.contains("val fieldShape = continuousShape(if (LocalSettingsUiEngine.current == 1)"))
+        assertTrue(settings.contains("private fun continuousShape(): Shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)"))
+        assertTrue(settings.contains("val fieldShape = continuousShape()"))
     }
     @Test fun requiredFieldsAndConnectionConfigurationActionsExist() {
         listOf("WebDAV 地址", "用户名", "密码", "远端路径", "测试连接", "保存配置").forEach {
@@ -89,6 +90,7 @@ class WebDavSettingsUiContractTest {
     }
     @Test fun networkBoundaryUsesIoTimeoutsAndReadableErrorsWithoutDefaultExternalCalls() {
         assertTrue(webdav.contains("class StandardWebDavClient"))
+        assertFalse(webdav.contains("class MockWebDavClient"))
         assertTrue(webdav.contains("withContext(Dispatchers.IO)"))
         assertTrue(webdav.contains("connectTimeoutMs"))
         assertTrue(webdav.contains("readTimeoutMs"))

@@ -5,10 +5,10 @@ package com.kevcore.wetyper
  *
  * Provider reads are only a bootstrap path. Once a font/wallpaper/logo has been copied into the
  * hook process, the module app process may die without making that resource unusable. Provider
- * failures should therefore retry quickly and never impose the old fixed 30s blackout.
+ * failures should therefore back off enough to keep keyboard input paths free of repeated IO.
  */
 internal object NpResourceLifecyclePolicy {
-    const val TRANSIENT_PROVIDER_RETRY_MS: Long = 1_000L
+    const val TRANSIENT_PROVIDER_RETRY_MS: Long = 30_000L
 
     fun isUsableDurableCopy(exists: Boolean, length: Long): Boolean = exists && length > 0L
 

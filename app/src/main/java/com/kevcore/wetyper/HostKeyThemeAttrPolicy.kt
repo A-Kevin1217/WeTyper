@@ -7,13 +7,18 @@ object HostKeyThemeAttrPolicy {
     enum class Role {
         NormalFill,
         FunctionFill,
+        SearchFill,
         SendFill,
         ActionFill,
         NormalPressed,
         FunctionPressed,
+        SearchPressed,
+        SendPressed,
         ActionPressed,
         NormalShadow,
         FunctionShadow,
+        SearchShadow,
+        SendShadow,
         ActionShadow,
         Border,
         Divider
@@ -29,8 +34,10 @@ object HostKeyThemeAttrPolicy {
             return when {
                 name.contains("_white_") -> Role.NormalShadow
                 name.contains("_grey_") -> Role.FunctionShadow
+                name.contains("_search_") -> Role.SearchShadow
+                name.contains("_send_") -> Role.SendShadow
                 name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-                    name.contains("_send_") || name.contains("_enter_") -> Role.ActionShadow
+                    name.contains("_enter_") -> Role.ActionShadow
                 else -> null
             }
         }
@@ -39,8 +46,9 @@ object HostKeyThemeAttrPolicy {
             return when {
                 name.contains("_white_") -> Role.NormalFill
                 name.contains("_grey_") -> Role.FunctionFill
-                name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
+                name.contains("_search_") -> Role.SearchFill
                 name.contains("_send_") -> Role.SendFill
+                name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") -> Role.ActionFill
                 name.contains("_enter_") -> Role.ActionFill
                 else -> null
             }
@@ -50,8 +58,10 @@ object HostKeyThemeAttrPolicy {
         return when {
             name.contains("_white_") -> Role.NormalPressed
             name.contains("_grey_") -> Role.FunctionPressed
+            name.contains("_search_") -> Role.SearchPressed
+            name.contains("_send_") -> Role.SendPressed
             name.contains("_green_") || name.contains("_brand_") || name.contains("_theme_") ||
-            name.contains("_send_") || name.contains("_enter_") -> Role.ActionPressed
+            name.contains("_enter_") -> Role.ActionPressed
             else -> null
         }
     }

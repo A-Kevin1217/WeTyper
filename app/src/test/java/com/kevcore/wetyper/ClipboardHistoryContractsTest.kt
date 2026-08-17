@@ -18,10 +18,10 @@ class WeTypeClipboardHistoryBridgeContractTest {
     private val mainHook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     @Test fun bridgeUsesExplicitAuthenticatedCorrelatedCapabilityTransport() {
         assertTrue(bridge.contains("private fun clipboardHostPackages(context: Context): List<String>"))
-        assertTrue(bridge.contains("ModuleActivationTracker.readStatus(context).sourcePackage"))
+        assertTrue(bridge.contains("ReloadTargetPackages.resolve(context)"))
         assertTrue(bridge.contains("clipboardHostPackages(appContext).forEach { hostPackage ->"))
         assertTrue(bridge.contains("appContext.sendBroadcast(Intent(request).setPackage(hostPackage))"))
-        assertTrue(bridge.contains("packages += WeTypeClipboardHistoryProtocol.HOST_PACKAGE"))
+        assertTrue(bridge.contains("WeTypeRuntimeIdentity.isRuntimeContext(context, classLoader)"))
         assertTrue(bridge.contains("PERMISSION_REQUEST"))
         assertTrue(bridge.contains("PendingIntent.FLAG_ONE_SHOT"))
         assertTrue(bridge.contains("PendingIntent.FLAG_MUTABLE"))

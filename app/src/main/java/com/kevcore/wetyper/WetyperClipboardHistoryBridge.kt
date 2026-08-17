@@ -11,7 +11,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import com.xposed.wetypehook.ModuleActivationTracker
 import com.xposed.wetypehook.xposed.Log
 import dalvik.system.DexFile
 import java.lang.reflect.Field
@@ -38,7 +37,7 @@ internal object WeTypeClipboardHistoryProtocol {
     const val EXTRA_CHUNK_COUNT = "chunk_count"
     const val EXTRA_PAYLOAD = "payload"
     const val EXTRA_ERROR = "error"
-    const val HOST_PACKAGE = "com.tencent.wetype"
+    const val HOST_PACKAGE = WeTypeRuntimeIdentity.CANONICAL_PACKAGE
     const val SOURCE = WeTyperExperimentalFeatures.CLIPBOARD_HISTORY_SOURCE
     const val PROTOCOL_VERSION = 1
     const val CAPABILITY_HISTORY_EXPORT = "clipboard_history_export_v1"
@@ -101,14 +100,7 @@ internal object WeTypeClipboardHistoryClient {
     }
 
     private fun clipboardHostPackages(context: Context): List<String> {
-        val packages = linkedSetOf<String>()
-        runCatching {
-            ModuleActivationTracker.readStatus(context).sourcePackage
-                ?.takeIf { it.isNotBlank() }
-                ?.let(packages::add)
-        }
-        packages += WeTypeClipboardHistoryProtocol.HOST_PACKAGE
-        return packages.toList()
+        return ReloadTargetPackages.resolve(context)
     }
 
     fun receive(intent: Intent) {
@@ -167,7 +159,7 @@ internal object WeTypeClipboardHistoryHostBridge {
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun install(context: Context, classLoader: ClassLoader) {
-        if (installed || context.packageName != WeTypeClipboardHistoryProtocol.HOST_PACKAGE) return
+        if (installed || !WeTypeRuntimeIdentity.isRuntimeContext(context, classLoader)) return
         synchronized(this) {
             if (installed) return
             val receiver = object : BroadcastReceiver() {

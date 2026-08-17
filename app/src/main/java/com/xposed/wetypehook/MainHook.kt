@@ -9,10 +9,13 @@ import android.content.pm.Signature
 import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -55,6 +58,7 @@ import com.kevcore.wetyper.OppoBottomBarPolicy
 import com.kevcore.wetyper.R
 import com.kevcore.wetyper.SettingsSurfaceMaterialPolicy
 import com.kevcore.wetyper.ModernSwipeHooks
+import com.kevcore.wetyper.SystemBottomBarIconPolicy
 import com.kevcore.wetyper.WeTypeClipboardHistoryHostBridge
 import com.kevcore.wetyper.WeTypeClipboardLimitHooks
 import com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks
@@ -90,9 +94,9 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import kotlin.math.abs
+import kotlin.math.max
 
 private const val TAG = "miuiime"
-private const val WETYPE_PACKAGE = "com.tencent.wetype"
 private const val MIUI_PHRASE_PACKAGE = "com.miui.phrase"
 private const val MIUI_INPUT_PROVIDER = "com.miui.provider.InputProvider"
 private const val INPUT_METHOD_BOTTOM_MANAGER = "com.miui.inputmethod.InputMethodBottomManager"
@@ -110,8 +114,8 @@ private const val WETYPE_HOME_MODULE_ENTRY_STYLE_VERSION = 31
 private const val WETYPE_HOME_MODULE_ENTRY_RIGHT_INSET_DP = 16f
 private const val WETYPE_HOME_MODULE_ENTRY_MAX_CONTENT_WIDTH_DP = 720f
 private const val WETYPE_HOME_MODULE_ENTRY_TABLET_CONTENT_WIDTH_DP = 560f
-private const val OPPO_BOTTOM_BAR_ICON_TAG_KEY = 0x4F505049
-private const val OPPO_BOTTOM_BAR_SCAN_DELAY_MS = 100L
+private const val SYSTEM_BOTTOM_BAR_ICON_TAG_KEY = 0x4F505049
+private const val SYSTEM_BOTTOM_BAR_SCAN_DELAY_MS = 100L
 private const val WETYPE_FONT_ASSET = "fonts/WE-Regular.ttf"
 private const val MODULE_WETYPE_FONT_ASSET = WETYPE_FONT_ASSET
 private const val TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT = 0xFFF5F5F5.toInt()
@@ -156,6 +160,12 @@ class MainHook {
     private var hostTypefaceIdentity: String? = null
     private var hostApkPath: String? = null
     @Volatile
+    private var localSignatureComparatorCacheStamp: String? = null
+    @Volatile
+    private var localSignatureComparatorCacheMethod: Method? = null
+    @Volatile
+    private var localSignatureComparatorCacheResolved = false
+    @Volatile
     private var hostContext: Context? = null
     private var homeModuleActivityReference: WeakReference<Activity>? = null
     private val homeModuleScrollOffsetDpByActivity = WeakHashMap<Activity, Int>()
@@ -175,6 +185,7 @@ class MainHook {
         KeyLabel,
         Font,
         ResourceFallback,
+        KeyboardJsonResource,
         KeyboardPreloadFastFail,
         BackgroundResources,
         KeyColors,
@@ -184,7 +195,8 @@ class MainHook {
         WindowLifecycle,
         WindowCorner,
         Logo,
-        ToolbarIcon
+        ToolbarIcon,
+        KeyDisplayCustomization
     }
 
     private data class HomeModuleEntryTracker(
@@ -242,6 +254,9 @@ class MainHook {
         ignoredRuntimeTargets.clear()
         RuntimeTargetClassifier.clearCache()
         activatedWeTypeFeatureHooksInstalled = false
+        localSignatureComparatorCacheStamp = null
+        localSignatureComparatorCacheMethod = null
+        localSignatureComparatorCacheResolved = false
         ModernConfigReloadHooks.setFeatureHooksInstalled(false)
         invalidateModuleResources()
         clearTransientRuntimeState()
@@ -252,6 +267,7 @@ class MainHook {
     }
 
     private fun clearTransientRuntimeState() {
+        WeTypeResourceHooks.clearLightweightRuntimeCaches()
         monitoredImeInputFrames.clear()
         originalImeContentBottomPaddings.clear()
         originalFullscreenAreaHeights.clear()
@@ -391,10 +407,13 @@ class MainHook {
         WeTypeSettings.configureStorage(sourcePackage)
         WeTypeSettings.initXposed()
         hookActivationHeartbeat(sourcePackage, processName)
-        hookWeTypeDisableHotUpdate()
-        hookWeTypeOfflineVoiceDownloadGate()
-        hookWeTypeLocalSignatureCompatibility()
-        hookWeTypeMigrationDiagnostics()
+        if (ModernActionSettings.isModuleActivated()) {
+            hookWeTypeDisableHotUpdate()
+            hookWeTypeLocalSignatureCompatibility()
+        }
+        if (ModernActionSettings.isDebugLogEnabled()) {
+            hookWeTypeMigrationDiagnostics()
+        }
 
         val isImeProcess = processName.endsWith(":hld")
         if (!isImeProcess) {
@@ -408,6 +427,9 @@ class MainHook {
         }
 
         ModernConfigReloadHooks.setFeatureHooksInstalled(false)
+        ModernConfigReloadHooks.setFeatureHookInstaller { reloadReason ->
+            installActivatedWeTypeFeatureHooks(sourcePackage, processName, reloadReason)
+        }
         installActivatedWeTypeFeatureHooks(sourcePackage, processName, "package-ready")
     }
 
@@ -422,9 +444,18 @@ class MainHook {
             Log.i("Skip: WeTyper feature hooks disabled because module is not activated reason=$reason")
             return
         }
+        if (!ModernActionSettings.hasAnyInstallableHookWork()) {
+            activatedWeTypeFeatureHooksInstalled = true
+            ModernConfigReloadHooks.setFeatureHooksInstalled(true)
+            Log.i(
+                "Skip: WeTyper feature hooks have no active override work " +
+                    "package=$sourcePackage process=$processName reason=$reason"
+            )
+            return
+        }
 
-        installOppoTransparentNavigationBarHookIfEnabled()
-        installOppoFunctionalBottomBarIconHookIfEnabled()
+        installUniversalTransparentNavigationBarHookIfEnabled()
+        installUniversalFunctionalBottomBarIconHookIfEnabled()
 
         // MIUI's InputMethodBottomManager paints an opaque navigation color after the
         // keyboard window is attached. Keep that host-owned layer transparent so the
@@ -438,13 +469,17 @@ class MainHook {
         }
 
         val classLoader = HookEnvironment.resolveClassLoader(null) ?: return
-        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ClipboardLimit) {
-            WeTypeClipboardLimitHooks.install(classLoader)
+        if (ModernActionSettings.shouldInstallClipboardLimitHooks()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ClipboardLimit) {
+                WeTypeClipboardLimitHooks.install(classLoader)
+            }
         }
-        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Swipe) {
-            ModernSwipeHooks.install(classLoader)
+        if (ModernActionSettings.shouldInstallSwipeTouchHooks()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Swipe) {
+                ModernSwipeHooks.install(classLoader)
+            }
         }
-        if (ModernActionSettings.isHapticFeedbackEnabled()) {
+        if (ModernActionSettings.shouldInstallClickFeedbackHook()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.FeedbackClick) {
                 ModernSwipeHooks.installClickFeedbackHook()
             }
@@ -459,19 +494,23 @@ class MainHook {
                 ModernVoiceUiHooks.install(classLoader)
             }
         }
-        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ResourceFallback) {
-            WeTypeResourceHooks.hookZeroResourceIdColorFallback()
+        if (ModernActionSettings.shouldInstallResourceFallbackHooks()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ResourceFallback) {
+                WeTypeResourceHooks.hookZeroResourceIdColorFallback()
+            }
         }
-        installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyboardPreloadFastFail) {
-            WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
+        if (ModernActionSettings.shouldInstallKeyboardPreloadFastFailHooks()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyboardPreloadFastFail) {
+                WeTypeResourceHooks.hookFailedAsyncKeyboardPreloadFastFail()
+            }
         }
 
-        if (ModernActionSettings.isExpandedCandidateAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallExpandedCandidateHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ExpandedCandidate) {
                 ModernExpandedCandidateHooks.install(classLoader)
             }
         }
-        if (ModernActionSettings.isLogoFontAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallLogoFontHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Font) {
                 hookWeTypeFont()
             }
@@ -479,58 +518,65 @@ class MainHook {
                 WeTypeResourceHooks.hookKeyboardLogo()
             }
         }
-        if (ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
-            ModernActionSettings.isColorBorderAppearanceEnabled()
-        ) {
+        if (ModernActionSettings.shouldInstallKeyColorHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyColors) {
                 hookWeTypeSelfDrawKeyColors()
+                installImeActionKeyColorLifecycleHooks(sourcePackage)
             }
+        }
+        if (ModernActionSettings.shouldInstallKeyCornerHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyCorners) {
                 hookWeTypeKeyboardKeyCorner()
             }
         }
-        if (ModernActionSettings.isPopupAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallPopupHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.Popup) {
                 hookWeTypeFloatingKeyPopupCorner()
             }
         }
-        if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallCandidateHooks()) {
             installDeferredCandidateHooks(
                 sourcePackage = sourcePackage,
                 processName = processName,
                 classLoader = classLoader
             )
         }
-        if (ModernActionSettings.isWindowAppearanceEnabled() ||
-            ModernActionSettings.isBackgroundAppearanceEnabled()
+        if (ModernActionSettings.shouldInstallWindowHooks() ||
+            ModernActionSettings.shouldInstallBackgroundHooks()
         ) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.BackgroundResources) {
                 hookWeTypeTransparentColors()
                 hookWeTypeXmlDrawables()
             }
         }
-        if (ModernActionSettings.isWindowAppearanceEnabled() ||
-            ModernActionSettings.isBackgroundAppearanceEnabled()
+        if (ModernActionSettings.shouldInstallWindowHooks() ||
+            ModernActionSettings.shouldInstallBackgroundHooks()
         ) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.WindowLifecycle) {
                 hookWeTypeWindowBlur()
             }
         }
-        if (ModernActionSettings.isWindowAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallWindowHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.WindowCorner) {
                 hookWeTypeWindowCorner()
             }
         }
-        if (ModernActionSettings.isToolbarIconAppearanceEnabled()) {
+        if (ModernActionSettings.shouldInstallToolbarIconHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.ToolbarIcon) {
                 WeTypeResourceHooks.hookToolbarIconBackground()
             }
         }
-        if (ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
-            ModernActionSettings.isPopupAppearanceEnabled() ||
-            ModernActionSettings.isLogoFontAppearanceEnabled() ||
-            ModernActionSettings.isSwipeLabelEnabled()
-        ) {
+        if (ModernActionSettings.shouldInstallKeyboardJsonResourceHooks()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyboardJsonResource) {
+                WeTypeResourceHooks.hookNumberSwitchKeyJsonResource()
+            }
+        }
+        if (ModernActionSettings.isKeyDisplayCustomizationActive()) {
+            installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyDisplayCustomization) {
+                WeTypeResourceHooks.hookKeyDisplayCustomizationResources()
+            }
+        }
+        if (ModernActionSettings.shouldInstallKeyLabelHooks()) {
             installWeTypeFeatureHookGroup(WeTypeFeatureHookGroup.KeyLabel) {
                 ModernKeyLabelHooks.install()
             }
@@ -555,57 +601,52 @@ class MainHook {
         }
     }
 
-    private fun installOppoTransparentNavigationBarHookIfEnabled() {
-        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
-        if (!OppoBottomBarPolicy.shouldInstall(
-                moduleActivated = ModernActionSettings.isModuleActivated(),
-                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
-                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
-                oppoFamily = oppoFamily
-            )
-        ) return
+    private fun installUniversalTransparentNavigationBarHookIfEnabled() {
+        if (!shouldInstallUniversalSystemBottomBar()) return
 
-        val token = "oppoBottom:PhoneWindow#setNavigationBarColor"
+        val token = "universalBottom:PhoneWindow#setNavigationBarColor"
         if (!installedHookTokens.add(token)) return
         runCatching {
             findMethod("com.android.internal.policy.PhoneWindow") {
                 name == "setNavigationBarColor" && parameterTypes.sameAs(Int::class.java)
             }.apply {
-                hookBefore { param -> param.args[0] = Color.TRANSPARENT }
+                hookBefore { param ->
+                    val requestedColor = param.args[0] as? Int
+                    bottomViewSourceColor = requestedColor
+                    if (isVisibleColor(requestedColor)) navBarColor = requestedColor
+                    param.args[0] = Color.TRANSPARENT
+                }
                 hookAfter { param ->
                     val window = param.thisObject as? Window ?: return@hookAfter
-                    val darkMode = isHostDarkMode(window.context)
-                    val appearance = if (darkMode) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    val contentColor = resolveSystemBottomBarContentColor(window.decorView)
+                    val appearance = if (contentColor == OppoBottomBarPolicy.LIGHT_MODE_ICON_TINT) {
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    } else {
+                        0
+                    }
                     window.insetsController?.setSystemBarsAppearance(
                         appearance,
                         WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                     )
                 }
             }
-            Log.i("Success: Hook independent OPPO/OnePlus transparent navigation bar")
+            Log.i("Success: Hook universal system bottom transparent navigation bar")
         }.onFailure {
             installedHookTokens.remove(token)
-            Log.i("Failed: Hook independent OPPO/OnePlus transparent navigation bar")
+            Log.i("Failed: Hook universal system bottom transparent navigation bar")
             Log.i(it)
         }
     }
 
-    private fun installOppoFunctionalBottomBarIconHookIfEnabled() {
-        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
-        if (!OppoBottomBarPolicy.shouldInstall(
-                moduleActivated = ModernActionSettings.isModuleActivated(),
-                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
-                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
-                oppoFamily = oppoFamily
-            )
-        ) return
+    private fun installUniversalFunctionalBottomBarIconHookIfEnabled() {
+        if (!shouldApplySystemBottomBarIconReplacement()) return
 
-        val token = "oppoBottom:functionIcons"
+        val token = "universalBottom:functionIcons"
         if (!installedHookTokens.add(token)) return
-        val failureLogger = throttledOppoBottomIconLogger()
+        val failureLogger = throttledSystemBottomIconLogger()
         runCatching {
             val classLoader = HookEnvironment.resolveClassLoader(null) ?: error("ClassLoader unavailable")
-            val iconProvider = OppoBottomBarIconProvider(failureLogger)
+            val iconProvider = SystemBottomBarIconProvider(failureLogger)
             findMethod(
                 "android.view.ViewGroup",
                 classLoader
@@ -617,8 +658,9 @@ class MainHook {
                 )
             }.hookAfter { param ->
                 val added = param.args.getOrNull(0) as? View ?: return@hookAfter
-                HookEnvironment.postTracked(added, OPPO_BOTTOM_BAR_SCAN_DELAY_MS) {
-                    scanOppoBottomBarIcons(added, iconProvider, failureLogger)
+                if (!shouldApplySystemBottomBarIconReplacement()) return@hookAfter
+                HookEnvironment.postTracked(added, SYSTEM_BOTTOM_BAR_SCAN_DELAY_MS) {
+                    scanSystemBottomBarIcons(added, iconProvider, failureLogger)
                 }
             }
             findMethod("android.view.View", classLoader) {
@@ -626,8 +668,9 @@ class MainHook {
             }.hookAfter { param ->
                 val view = param.thisObject as? View ?: return@hookAfter
                 if (view.visibility == View.VISIBLE) {
+                    if (!shouldApplySystemBottomBarIconReplacement()) return@hookAfter
                     HookEnvironment.postTracked(view) {
-                        scanOppoBottomBarIcons(view, iconProvider, failureLogger)
+                        scanSystemBottomBarIcons(view, iconProvider, failureLogger)
                     }
                 }
             }
@@ -639,8 +682,9 @@ class MainHook {
             }.hookAfter { param ->
                 val service = param.thisObject as? InputMethodService ?: return@hookAfter
                 val root = service.window?.window?.decorView ?: return@hookAfter
-                HookEnvironment.postTracked(root, OPPO_BOTTOM_BAR_SCAN_DELAY_MS) {
-                    scanOppoBottomBarIcons(root, iconProvider, failureLogger)
+                if (!shouldApplySystemBottomBarIconReplacement()) return@hookAfter
+                HookEnvironment.postTracked(root, SYSTEM_BOTTOM_BAR_SCAN_DELAY_MS) {
+                    scanSystemBottomBarIcons(root, iconProvider, failureLogger)
                 }
             }
             listOf("onWindowHidden", "hideWindow", "onDestroy").forEach { methodName ->
@@ -651,113 +695,392 @@ class MainHook {
                     ) { name == methodName && parameterTypes.isEmpty() }.hookAfter { param ->
                         val service = param.thisObject as? InputMethodService ?: return@hookAfter
                         val root = service.window?.window?.decorView ?: return@hookAfter
+                        if (!shouldApplySystemBottomBarIconReplacement()) return@hookAfter
                         HookEnvironment.postTracked(root) {
-                            scanOppoBottomBarIcons(root, iconProvider, failureLogger)
+                            scanSystemBottomBarIcons(root, iconProvider, failureLogger)
                         }
                     }
                 }.onFailure { failureLogger("optional lifecycle hook $methodName unavailable", it) }
             }
-            Log.i("Success: Hook independent OPPO/OnePlus functional bottom bar icons")
+            Log.i("Success: Hook universal system bottom functional icons")
         }.onFailure {
             installedHookTokens.remove(token)
-            Log.i("Failed: Hook independent OPPO/OnePlus functional bottom bar icons")
+            Log.i("Failed: Hook universal system bottom functional icons")
             Log.i(it)
         }
     }
 
-    private fun scanOppoBottomBarIcons(
+    private fun shouldInstallUniversalSystemBottomBar(): Boolean {
+        val universalFamily = OppoBottomBarPolicy.isUniversalFamily(OppoBottomBarPolicy.currentDeviceSignals())
+        return OppoBottomBarPolicy.shouldInstall(
+            moduleActivated = ModernActionSettings.isModuleActivated(),
+            oppoEnabled = ModernActionSettings.isSystemBottomEnabled(),
+            miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
+            oppoFamily = universalFamily
+        )
+    }
+
+    private fun shouldApplySystemBottomBarIconReplacement(): Boolean =
+        shouldInstallUniversalSystemBottomBar() && isSystemBottomBarIconReplacementEnabled()
+
+    private fun scanSystemBottomBarIcons(
         root: View,
-        iconProvider: OppoBottomBarIconProvider,
+        iconProvider: SystemBottomBarIconProvider,
         failureLogger: (String, Throwable?) -> Unit
     ) {
-        val oppoFamily = OppoBottomBarPolicy.isOppoFamily(OppoBottomBarPolicy.currentDeviceSignals())
-        if (!OppoBottomBarPolicy.shouldInstall(
-                moduleActivated = ModernActionSettings.isModuleActivated(),
-                oppoEnabled = ModernActionSettings.isOppoBottomEnabled(),
-                miuiEnabled = ModernActionSettings.isMiuiBottomEnabled(),
-                oppoFamily = oppoFamily
-            )
-        ) return
-        runCatching { replaceOppoBottomBarIconIfTarget(root, iconProvider) }
+        val renderContext = SystemBottomBarRenderContext.fromSettings()
+        scanSystemBottomBarIcons(root, iconProvider, failureLogger, renderContext)
+    }
+
+    private fun scanSystemBottomBarIcons(
+        root: View,
+        iconProvider: SystemBottomBarIconProvider,
+        failureLogger: (String, Throwable?) -> Unit,
+        renderContext: SystemBottomBarRenderContext
+    ) {
+        runCatching { replaceSystemBottomBarIconIfTarget(root, iconProvider, renderContext) }
             .onFailure { failureLogger("scan root failed class=${root.javaClass.name}", it) }
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
-                scanOppoBottomBarIcons(root.getChildAt(index), iconProvider, failureLogger)
+                scanSystemBottomBarIcons(root.getChildAt(index), iconProvider, failureLogger, renderContext)
             }
         }
     }
 
-    private fun replaceOppoBottomBarIconIfTarget(
+    private fun isSystemBottomBarIconReplacementEnabled(): Boolean {
+        val preset = ModernActionSettings.bottomBarIconPreset()
+        if (!SystemBottomBarIconPolicy.isReplacementActive(preset)) return false
+        if (preset != SystemBottomBarIconPolicy.PRESET_CUSTOM) return true
+        return SystemBottomBarIconPolicy.isCustomAvailable(
+            ModernActionSettings.bottomBarCustomBackIconPath(),
+            ModernActionSettings.bottomBarCustomRecentIconPath()
+        )
+    }
+
+    private fun replaceSystemBottomBarIconIfTarget(
         view: View,
-        iconProvider: OppoBottomBarIconProvider
+        iconProvider: SystemBottomBarIconProvider,
+        renderContext: SystemBottomBarRenderContext
     ) {
         val role = OppoBottomBarPolicy.iconRoleForViewId(view.id) ?: return
-        val uiMode = view.resources.configuration.uiMode
-        val tint = OppoBottomBarPolicy.iconTintForUiMode(uiMode)
+        val tint = resolveSystemBottomBarIconTint(view, renderContext)
         val icon = iconProvider.newDrawable(view, role) ?: return
         val appliedTag = "${role.name}:$tint:${iconProvider.identityFor(role)}"
-        if (view.getTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY) == appliedTag) return
+        if (view.getTag(SYSTEM_BOTTOM_BAR_ICON_TAG_KEY) == appliedTag) return
         icon.mutate().setColorFilter(tint, PorterDuff.Mode.SRC_IN)
         runCatching { view.foreground = icon }
             .onSuccess {
                 view.background?.alpha = 0
                 (view as? android.widget.ImageView)?.drawable?.alpha = 0
-                view.setTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY, appliedTag)
+                view.setTag(SYSTEM_BOTTOM_BAR_ICON_TAG_KEY, appliedTag)
             }
-            .onFailure { view.setTag(OPPO_BOTTOM_BAR_ICON_TAG_KEY, null) }
+            .onFailure { view.setTag(SYSTEM_BOTTOM_BAR_ICON_TAG_KEY, null) }
             .getOrThrow()
     }
 
-    private inner class OppoBottomBarIconProvider(
-        private val failureLogger: (String, Throwable?) -> Unit
+    private fun resolveSystemBottomBarIconTint(view: View, renderContext: SystemBottomBarRenderContext): Int {
+        val sampledColor = resolveSystemBottomBarBackgroundColor(view, renderContext)
+        if (sampledColor != null) return contentColorForBackground(sampledColor)
+        return OppoBottomBarPolicy.iconTintForUiMode(view.resources.configuration.uiMode)
+    }
+
+    private fun resolveSystemBottomBarBackgroundColor(
+        view: View? = null,
+        renderContext: SystemBottomBarRenderContext = SystemBottomBarRenderContext.fromSettings()
+    ): Int? {
+        if (!ModernActionSettings.isSystemBottomColorEnabled()) return null
+        if (!ModernActionSettings.isSystemBottomAutoColorEnabled()) {
+            return ModernActionSettings.systemBottomCustomColor()
+        }
+        val dynamicColor = view?.let { sampledViewBackgroundColor(it, renderContext) }
+            ?: bottomViewSourceColor.takeIf(::isVisibleColor)
+            ?: navBarColor.takeIf(::isVisibleColor)
+        val fallbackColor = ModernActionSettings.systemBottomCustomColor()
+        return dynamicColor?.let { blendColors(fallbackColor, it, renderContext.colorBlendPercent / 100f) }
+            ?: fallbackColor.takeIf(::isVisibleColor)
+    }
+
+    private fun sampledViewBackgroundColor(view: View, renderContext: SystemBottomBarRenderContext): Int? {
+        renderContext.viewColorCache[view]?.let { return it }
+        val colors = ArrayList<Int>(4)
+        renderContext.colorForViewContent(view.rootView ?: view)?.takeIf(::isVisibleColor)?.let(colors::add)
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 6) {
+            current.background?.let { drawable ->
+                renderContext.colorForDrawable(drawable)?.takeIf(::isVisibleColor)?.let(colors::add)
+            }
+            current = current.parent as? View
+            depth++
+        }
+        view.rootView?.background?.let { drawable ->
+            renderContext.colorForDrawable(drawable)?.takeIf(::isVisibleColor)?.let(colors::add)
+        }
+        val color = mergeSampledColors(colors, renderContext.sampleBlurPercent)
+        if (color != null && isVisibleColor(color)) {
+            renderContext.viewColorCache[view] = color
+        }
+        return color
+    }
+
+    private fun isVisibleColor(color: Int?): Boolean =
+        color != null && Color.alpha(color) > 0
+
+    private fun contentColorForBackground(backgroundColor: Int): Int =
+        if (relativeLuminance(backgroundColor) > 0.52) {
+            OppoBottomBarPolicy.LIGHT_MODE_ICON_TINT
+        } else {
+            OppoBottomBarPolicy.DARK_MODE_ICON_TINT
+        }
+
+    private fun resolveSystemBottomBarContentColor(view: View? = null): Int {
+        val sampledColor = resolveSystemBottomBarBackgroundColor(view)
+        if (sampledColor != null) return contentColorForBackground(sampledColor)
+        val isDarkMode = isHostDarkMode()
+        return if (isDarkMode) TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT else TRANSPARENT_BOTTOM_VIEW_LIGHT_CONTENT
+    }
+
+    private fun relativeLuminance(color: Int): Double {
+        fun channel(value: Int): Double {
+            val normalized = value / 255.0
+            return if (normalized <= 0.03928) normalized / 12.92 else Math.pow((normalized + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(Color.red(color)) +
+            0.7152 * channel(Color.green(color)) +
+            0.0722 * channel(Color.blue(color))
+    }
+
+    private fun mergeSampledColors(colors: List<Int>, blurPercent: Int): Int? {
+        if (colors.isEmpty()) return null
+        if (colors.size == 1 || blurPercent <= 0) return colors.first()
+        val blur = blurPercent.coerceIn(0, 100) / 100f
+        var totalWeight = 0f
+        var a = 0f
+        var r = 0f
+        var g = 0f
+        var b = 0f
+        colors.take(6).forEachIndexed { index, color ->
+            val nearWeight = if (index == 0) 1f else blur / (index + 1)
+            val weight = max(0.08f, nearWeight)
+            totalWeight += weight
+            a += Color.alpha(color) * weight
+            r += Color.red(color) * weight
+            g += Color.green(color) * weight
+            b += Color.blue(color) * weight
+        }
+        if (totalWeight <= 0f) return colors.first()
+        return Color.argb(
+            (a / totalWeight).toInt().coerceIn(0, 255),
+            (r / totalWeight).toInt().coerceIn(0, 255),
+            (g / totalWeight).toInt().coerceIn(0, 255),
+            (b / totalWeight).toInt().coerceIn(0, 255)
+        )
+    }
+
+    private fun blendColors(base: Int, overlay: Int, fraction: Float): Int {
+        val amount = fraction.coerceIn(0f, 1f)
+        fun channel(baseValue: Int, overlayValue: Int): Int =
+            (baseValue + (overlayValue - baseValue) * amount).toInt().coerceIn(0, 255)
+        return Color.argb(
+            channel(Color.alpha(base), Color.alpha(overlay)),
+            channel(Color.red(base), Color.red(overlay)),
+            channel(Color.green(base), Color.green(overlay)),
+            channel(Color.blue(base), Color.blue(overlay))
+        )
+    }
+
+    private data class SystemBottomBarRenderContext(
+        val sampleBlurPercent: Int,
+        val colorBlendPercent: Int,
+        val drawableColorCache: MutableMap<Drawable, Int?>,
+        val viewColorCache: MutableMap<View, Int>,
+        val viewContentColorCache: MutableMap<View, Int?>
     ) {
-        private var backConstantState: Drawable.ConstantState? = null
-        private var recentAppsConstantState: Drawable.ConstantState? = null
+        fun colorForDrawable(drawable: Drawable): Int? =
+            drawableColorCache.getOrPut(drawable) { sampleDrawableColor(drawable) }
 
-        fun identityFor(role: OppoBottomBarPolicy.IconRole): String = when (role) {
-            OppoBottomBarPolicy.IconRole.BACK -> "back:${backConstantState.hashCode()}"
-            OppoBottomBarPolicy.IconRole.RECENT_APPS -> "recent_apps:${recentAppsConstantState.hashCode()}"
+        fun colorForViewContent(view: View): Int? =
+            viewContentColorCache.getOrPut(view) { sampleBottomContentColor(view) }
+
+        private fun sampleBottomContentColor(view: View): Int? {
+            val width = view.width
+            val height = view.height
+            if (width <= 0 || height <= 0) return null
+            val bitmap = runCatching {
+                val size = 12
+                Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    val canvas = Canvas(bitmap)
+                    val sampleTop = height * 0.72f
+                    val sampleHeight = (height - sampleTop).coerceAtLeast(1f)
+                    canvas.scale(size / width.toFloat(), size / sampleHeight)
+                    canvas.translate(0f, -sampleTop)
+                    view.draw(canvas)
+                }
+            }.getOrNull() ?: return null
+            val color = averageBitmapColor(bitmap)
+            bitmap.recycle()
+            return color
         }
 
-        fun newDrawable(view: View, role: OppoBottomBarPolicy.IconRole): Drawable? {
-            val constantState = constantStateFor(view, role) ?: return null
-            return constantState.newDrawable(view.resources).mutate()
+        private fun sampleDrawableColor(drawable: Drawable): Int? {
+            val color = (drawable as? ColorDrawable)?.color
+            if (isVisibleStaticColor(color)) return color
+            val bitmap = runCatching {
+                val size = 12
+                Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    val canvas = Canvas(bitmap)
+                    val oldBounds = Rect(drawable.bounds)
+                    try {
+                        drawable.setBounds(0, 0, size, size)
+                        drawable.draw(canvas)
+                    } finally {
+                        drawable.setBounds(oldBounds)
+                    }
+                }
+            }.getOrNull() ?: return null
+            val sampledColor = averageBitmapColor(bitmap)
+            bitmap.recycle()
+            return sampledColor
         }
 
-        private fun constantStateFor(view: View, role: OppoBottomBarPolicy.IconRole): Drawable.ConstantState? {
-            val cached = when (role) {
-                OppoBottomBarPolicy.IconRole.BACK -> backConstantState
-                OppoBottomBarPolicy.IconRole.RECENT_APPS -> recentAppsConstantState
+        private fun averageBitmapColor(bitmap: Bitmap): Int? {
+            var a = 0
+            var r = 0
+            var g = 0
+            var b = 0
+            var count = 0
+            for (y in 0 until bitmap.height step 2) {
+                for (x in 0 until bitmap.width step 2) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val alpha = Color.alpha(pixel)
+                    if (alpha <= 8) continue
+                    a += alpha
+                    r += Color.red(pixel)
+                    g += Color.green(pixel)
+                    b += Color.blue(pixel)
+                    count++
+                }
             }
-            if (cached != null) return cached
-            val resId = when (role) {
-                OppoBottomBarPolicy.IconRole.BACK -> R.drawable.back
-                OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.recent_apps
-            }
-            val state = runCatching {
-                getModuleResources(view.resources).getDrawable(resId, view.context.theme).constantState
-            }.onFailure {
-                failureLogger("module drawable load failed role=$role resId=$resId", it)
-            }.getOrNull()
-            if (state == null) {
-                failureLogger("module drawable constantState missing role=$role resId=$resId", null)
-                return null
-            }
-            when (role) {
-                OppoBottomBarPolicy.IconRole.BACK -> backConstantState = state
-                OppoBottomBarPolicy.IconRole.RECENT_APPS -> recentAppsConstantState = state
-            }
-            return state
+            if (count <= 0) return null
+            return Color.argb(a / count, r / count, g / count, b / count)
+        }
+
+        companion object {
+            fun fromSettings(): SystemBottomBarRenderContext =
+                SystemBottomBarRenderContext(
+                    sampleBlurPercent = ModernActionSettings.systemBottomSampleBlurPercent(),
+                    colorBlendPercent = ModernActionSettings.systemBottomColorBlendPercent(),
+                    drawableColorCache = WeakHashMap(),
+                    viewColorCache = WeakHashMap(),
+                    viewContentColorCache = WeakHashMap()
+                )
+
+            private fun isVisibleStaticColor(color: Int?): Boolean =
+                color != null && Color.alpha(color) > 0
         }
     }
 
-    private fun throttledOppoBottomIconLogger(): (String, Throwable?) -> Unit {
+    private inner class SystemBottomBarIconProvider(
+        private val failureLogger: (String, Throwable?) -> Unit
+    ) {
+        private var backCachedIdentity: String? = null
+        private var recentAppsCachedIdentity: String? = null
+        private var backConstantState: Drawable.ConstantState? = null
+        private var recentAppsConstantState: Drawable.ConstantState? = null
+
+        fun identityFor(role: OppoBottomBarPolicy.IconRole): String =
+            iconConfigFor(role).identity
+
+        fun newDrawable(view: View, role: OppoBottomBarPolicy.IconRole): Drawable? {
+            val constantState = constantStateFor(view, role)
+            if (constantState != null) return constantState.newDrawable(view.resources).mutate()
+            val config = iconConfigFor(role)
+            if (config.path.isBlank()) return null
+            return Drawable.createFromPath(config.path)?.mutate()
+        }
+
+        private fun constantStateFor(view: View, role: OppoBottomBarPolicy.IconRole): Drawable.ConstantState? {
+            val config = iconConfigFor(role)
+            val cached = when (role) {
+                OppoBottomBarPolicy.IconRole.BACK -> backConstantState.takeIf { backCachedIdentity == config.identity }
+                OppoBottomBarPolicy.IconRole.RECENT_APPS -> recentAppsConstantState.takeIf { recentAppsCachedIdentity == config.identity }
+            }
+            if (cached != null) return cached
+            val state = if (config.resId != 0) {
+                runCatching {
+                    getModuleResources(view.resources).getDrawable(config.resId, view.context.theme).constantState
+                }.onFailure {
+                    failureLogger("module drawable load failed role=$role resId=${config.resId}", it)
+                }.getOrNull()
+            } else {
+                runCatching { Drawable.createFromPath(config.path)?.constantState }
+                    .onFailure { failureLogger("custom drawable load failed role=$role path=${config.path}", it) }
+                    .getOrNull()
+            }
+            if (state == null) {
+                if (config.resId != 0 || config.path.isNotBlank()) {
+                    failureLogger("bottom bar drawable constantState missing role=$role identity=${config.identity}", null)
+                }
+                return null
+            }
+            when (role) {
+                OppoBottomBarPolicy.IconRole.BACK -> {
+                    backCachedIdentity = config.identity
+                    backConstantState = state
+                }
+                OppoBottomBarPolicy.IconRole.RECENT_APPS -> {
+                    recentAppsCachedIdentity = config.identity
+                    recentAppsConstantState = state
+                }
+            }
+            return state
+        }
+
+        private fun iconConfigFor(role: OppoBottomBarPolicy.IconRole): IconConfig {
+            val preset = ModernActionSettings.bottomBarIconPreset()
+            return when (preset) {
+                SystemBottomBarIconPolicy.PRESET_VIVO -> {
+                    val resId = when (role) {
+                        OppoBottomBarPolicy.IconRole.BACK -> R.drawable.back
+                        OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.recent_apps
+                    }
+                    IconConfig(resId = resId, path = "", identity = "preset:$preset:${role.name}:$resId")
+                }
+                SystemBottomBarIconPolicy.PRESET_IOS -> {
+                    val resId = when (role) {
+                        OppoBottomBarPolicy.IconRole.BACK -> R.drawable.ic_bottom_bar_ios_back
+                        OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.ic_bottom_bar_ios_recent_apps
+                    }
+                    IconConfig(resId = resId, path = "", identity = "preset:$preset:${role.name}:$resId")
+                }
+                SystemBottomBarIconPolicy.PRESET_CUSTOM -> {
+                    val path = when (role) {
+                        OppoBottomBarPolicy.IconRole.BACK -> ModernActionSettings.bottomBarCustomBackIconPath()
+                        OppoBottomBarPolicy.IconRole.RECENT_APPS -> ModernActionSettings.bottomBarCustomRecentIconPath()
+                    }
+                    val file = path.takeIf { it.isNotBlank() }?.let(::File)
+                    val stamp = if (file?.isFile == true) "${file.length()}:${file.lastModified()}" else "missing"
+                    IconConfig(resId = 0, path = path, identity = "preset:$preset:${role.name}:$path:$stamp")
+                }
+                else -> IconConfig(resId = 0, path = "", identity = "preset:off:${role.name}")
+            }
+        }
+
+    }
+
+    private data class IconConfig(
+        val resId: Int,
+        val path: String,
+        val identity: String
+    )
+
+    private fun throttledSystemBottomIconLogger(): (String, Throwable?) -> Unit {
         var lastLogMs = 0L
         return { message, throwable ->
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastLogMs > 30_000L) {
                 lastLogMs = now
-                Log.i("Fail-closed: OPPO bottom bar icon hook $message")
+                Log.i("Fail-closed: universal system bottom bar icon hook $message")
                 throwable?.let { Log.i(it) }
             }
         }
@@ -936,9 +1259,7 @@ class MainHook {
         val originalPadding = originalImeContentBottomPaddings[contentView]
         val alreadyAdjusted = adjustedImeContentViews[inputFrame]?.get() === contentView &&
             originalPadding == navigationInset && contentView.paddingBottom == 0
-        val fillsInputFrame = inputFrame.paddingBottom == 0 &&
-            contentView.top == inputFrame.paddingTop && contentView.bottom == inputFrame.height
-        if (!fillsInputFrame || (contentView.paddingBottom != navigationInset && !alreadyAdjusted)) {
+        if (!canAdjustMiuiContentInset(inputFrame, contentView, navigationInset, alreadyAdjusted)) {
             if (adjustedImeContentViews[inputFrame]?.get() === contentView) {
                 restoreMiuiBottomFrame(inputFrame, fullscreenArea)
             }
@@ -957,6 +1278,22 @@ class MainHook {
         if (!expandFullscreenArea(fullscreenArea, navigationInset)) {
             restoreMiuiBottomFrame(inputFrame, fullscreenArea)
         }
+    }
+
+    private fun canAdjustMiuiContentInset(
+        inputFrame: ViewGroup,
+        contentView: View,
+        navigationInset: Int,
+        alreadyAdjusted: Boolean
+    ): Boolean {
+        if (!contentView.isShown || inputFrame.paddingBottom != 0) return false
+        if (alreadyAdjusted) return true
+        if (contentView.paddingBottom != navigationInset) return false
+        val tolerance = (navigationInset / 3).coerceIn(2, 16)
+        val topAligned = abs(contentView.top - inputFrame.paddingTop) <= tolerance
+        val bottomAligned = abs(contentView.bottom - inputFrame.height) <= tolerance
+        val measuredBottomAligned = abs((contentView.top + contentView.measuredHeight) - inputFrame.height) <= tolerance
+        return topAligned && (bottomAligned || measuredBottomAligned)
     }
 
     private fun expandFullscreenArea(fullscreenArea: ViewGroup, navigationInset: Int): Boolean {
@@ -1075,24 +1412,9 @@ class MainHook {
             notifyActivationHeartbeat(context, sourcePackage)
         }
 
-        fun updateImeActionKeyColors(param: com.xposed.wetypehook.xposed.HookParam) {
-            val service = param.thisObject as? InputMethodService ?: return
-            if (service.packageName != sourcePackage) return
-            val editorInfo = param.args.firstOrNull { it is EditorInfo } as? EditorInfo
-            val changed = ImeActionKeyColorRuntime.update(editorInfo)
-            if (changed || editorInfo != null) {
-                WeTypeResourceHooks.refreshImeActionKeyColors(service.window?.window?.decorView)
-            }
-        }
-
-        findMethod("android.inputmethodservice.InputMethodService") {
-            name == "onStartInput" && parameterTypes.size == 2
-        }.hookAfter { param -> updateImeActionKeyColors(param) }
-
         findMethod("android.inputmethodservice.InputMethodService") {
             name == "onStartInputView" && parameterTypes.size == 2
         }.hookAfter { param ->
-            updateImeActionKeyColors(param)
             val service = param.thisObject as? InputMethodService ?: return@hookAfter
             if (service.packageName != sourcePackage) return@hookAfter
             rememberHostContext(service)
@@ -1102,21 +1424,70 @@ class MainHook {
                 runCatching { modulePath }.getOrNull(),
                 processName
             )
-            ModernSwipeHooks.bindImeService(service)
+            if (ModernActionSettings.shouldInstallSwipeTouchHooks() ||
+                ModernActionSettings.shouldInstallClickFeedbackHook()
+            ) {
+                ModernSwipeHooks.bindImeService(service)
+            } else if (ModernActionSettings.isPanelBehaviorEnabled()) {
+                ModernPanelHooks.bindImeService(service)
+            }
             ModernConfigReloadHooks.bindImeService(service)
             ModernConfigReloadHooks.markImeReady("onStartInputView")
             ModernActivationRevalidator.bind(service)
             if (ModernActionSettings.isModuleActivated()) {
-                installActivatedWeTypeFeatureHooks(sourcePackage, processName, "onStartInputView")
                 WeTypeSettings.configureHostOriginalDefaults(service)
                 WeTypeSettings.ensureHostSnapshot(service)
-                installDeferredCandidateHooks(
-                    sourcePackage = sourcePackage,
-                    processName = processName,
-                    classLoader = HookEnvironment.resolveClassLoader(null)
-                )
+                if (ModernActionSettings.shouldInstallCandidateHooks()) {
+                    installDeferredCandidateHooks(
+                        sourcePackage = sourcePackage,
+                        processName = processName,
+                        classLoader = HookEnvironment.resolveClassLoader(null)
+                    )
+                }
             }
             notifyActivationHeartbeat(service, sourcePackage)
+        }
+    }
+
+    private fun installImeActionKeyColorLifecycleHooks(sourcePackage: String) {
+        val startInputToken = "wetypeImeActionKeyColors:onStartInput"
+        if (installedHookTokens.add(startInputToken)) {
+            runCatching {
+                findMethod("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInput" && parameterTypes.size == 2
+                }.hookAfter { param -> updateImeActionKeyColorsIfEnabled(param, sourcePackage) }
+            }.onFailure {
+                installedHookTokens.remove(startInputToken)
+                Log.i("Failed: Hook WeType action-key color onStartInput lifecycle")
+                Log.i(it)
+            }
+        }
+
+        val startInputViewToken = "wetypeImeActionKeyColors:onStartInputView"
+        if (installedHookTokens.add(startInputViewToken)) {
+            runCatching {
+                findMethod("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInputView" && parameterTypes.size == 2
+                }.hookAfter { param -> updateImeActionKeyColorsIfEnabled(param, sourcePackage) }
+            }.onFailure {
+                installedHookTokens.remove(startInputViewToken)
+                Log.i("Failed: Hook WeType action-key color onStartInputView lifecycle")
+                Log.i(it)
+            }
+        }
+    }
+
+    private fun updateImeActionKeyColorsIfEnabled(
+        param: com.xposed.wetypehook.xposed.HookParam,
+        sourcePackage: String
+    ) {
+        if (!ModernActionSettings.shouldTrackImeActionKeyColors()) return
+        val service = param.thisObject as? InputMethodService ?: return
+        if (service.packageName != sourcePackage) return
+        val editorInfo = param.args.firstOrNull { it is EditorInfo } as? EditorInfo
+        val changed = ImeActionKeyColorRuntime.update(editorInfo)
+        if (changed || editorInfo != null) {
+            WeTypeResourceHooks.refreshImeActionKeyColors(service.window?.window?.decorView)
         }
     }
 
@@ -1126,12 +1497,17 @@ class MainHook {
         classLoader: ClassLoader?
     ) {
         if (!ModernActionSettings.isModuleActivated() ||
-            !ModernActionSettings.isCandidateAppearanceEnabled()
+            !ModernActionSettings.shouldInstallCandidateHooks()
         ) return
+        if (WeTypeResourceHooks.areCandidateAppearanceHooksInstalled()) return
         val candidateReady =
-            loadClassOrNull("com.tencent.wetype.plugin.hld.candidate.ImeCandidateView") != null ||
+            loadClassOrNull(
+                "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                classLoader
+            ) != null ||
                 loadClassOrNull(
-                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView"
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                    classLoader
                 ) != null
         if (!candidateReady) {
             Log.i("Deferred: candidate classes are not ready; retry on next input view")
@@ -1181,6 +1557,9 @@ class MainHook {
         hostApkPath = path
         hostTypeface = null
         hostTypefaceIdentity = null
+        localSignatureComparatorCacheStamp = null
+        localSignatureComparatorCacheMethod = null
+        localSignatureComparatorCacheResolved = false
     }
 
     private fun notifyActivationHeartbeat(context: Context, sourcePackage: String) {
@@ -1300,63 +1679,27 @@ class MainHook {
     }
 
     private fun hookWeTypeDisableHotUpdate() {
+        if (!ModernActionSettings.isModuleActivated()) {
+            Log.i("Skip: WeType hot update blocking disabled because module is not activated")
+            return
+        }
         if (!WeTypeSettings.isDisableHotUpdateXposed()) {
             Log.i("Skip: WeType hot update blocking disabled by settings")
             return
         }
         WeTypeUpdateHooks.hookDisableHotUpdate()
-    }
-
-    private fun hookWeTypeOfflineVoiceDownloadGate() {
         WeTypeUpdateHooks.hookOfflineVoiceDownloadGate()
     }
 
     private fun hookWeTypeLocalSignatureCompatibility() {
+        if (!ModernActionSettings.isModuleActivated()) return
         runCatching {
             val preferredClassLoader = loadClassOrNull(
                 "com.tencent.wetype.plugin.hld.rescenter.offlineVoice.b"
             )?.classLoader ?: HookEnvironment.resolveClassLoader(null)
-            val candidates = linkedSetOf<java.lang.reflect.Method>()
-
-            fun collect(clazz: Class<*>) {
-                clazz.declaredMethods.filterTo(candidates) { method ->
-                    method.parameterTypes.size == 2 &&
-                        method.parameterTypes.all { type ->
-                            type.isArray && type.componentType == Signature::class.java
-                        } &&
-                        method.returnType == Boolean::class.javaPrimitiveType
-                }
-            }
-
-            loadClassOrNull(
-                "com.tencent.wetype.plugin.hld.utils.r1",
-                preferredClassLoader
-            )?.let(::collect)
-
-            if (candidates.isEmpty()) {
-                val apkPath = hostApkPath
-                    ?: error("Host APK path unavailable for signature comparator scan")
-                val dex = DexFile(apkPath)
-                try {
-                    val entries = dex.entries()
-                    while (entries.hasMoreElements()) {
-                        val className = entries.nextElement()
-                        if (!className.startsWith("com.tencent.wetype.plugin.hld.utils.")) continue
-                        loadClassOrNull(className, preferredClassLoader)?.let(::collect)
-                    }
-                } finally {
-                    runCatching { dex.close() }
-                }
-            }
-
-            val target = candidates.singleOrNull()
+            val target = resolveLocalSignatureComparator(preferredClassLoader)
             if (target == null) {
-                Log.i(
-                    "Diagnostic: Skip local WeType signature compatibility comparator candidates=" +
-                        candidates.size + " methods=" + candidates.joinToString { method ->
-                            "${method.declaringClass.name}.${method.name}"
-                        }
-                )
+                Log.i("Diagnostic: Skip local WeType signature compatibility comparator; method unresolved")
                 return@runCatching
             }
             val token = classHookToken("localSignatureComparator:${target.name}", target.declaringClass)
@@ -1372,7 +1715,77 @@ class MainHook {
         }
     }
 
+    private fun resolveLocalSignatureComparator(classLoader: ClassLoader?): Method? {
+        val stamp = localSignatureComparatorStamp(classLoader)
+        if (localSignatureComparatorCacheResolved && localSignatureComparatorCacheStamp == stamp) {
+            return localSignatureComparatorCacheMethod
+        }
+
+        val candidates = linkedSetOf<Method>()
+
+        fun collect(clazz: Class<*>) {
+            clazz.declaredMethods.filterTo(candidates) { method ->
+                method.parameterTypes.size == 2 &&
+                    method.parameterTypes.all { type ->
+                        type.isArray && type.componentType == Signature::class.java
+                    } &&
+                    method.returnType == Boolean::class.javaPrimitiveType
+            }
+        }
+
+        loadClassOrNull(
+            "com.tencent.wetype.plugin.hld.utils.r1",
+            classLoader
+        )?.let(::collect)
+
+        if (candidates.isEmpty()) {
+            val apkPath = hostApkPath
+            if (!apkPath.isNullOrBlank()) {
+                val dex = DexFile(apkPath)
+                try {
+                    val entries = dex.entries()
+                    while (entries.hasMoreElements()) {
+                        val className = entries.nextElement()
+                        if (!className.startsWith("com.tencent.wetype.plugin.hld.utils.")) continue
+                        loadClassOrNull(className, classLoader)?.let(::collect)
+                    }
+                } finally {
+                    runCatching { dex.close() }
+                }
+            }
+        }
+
+        val target = candidates.singleOrNull()
+        if (target == null) {
+            Log.i(
+                "Diagnostic: Cache local WeType signature compatibility miss candidates=" +
+                    candidates.size + " methods=" + candidates.joinToString { method ->
+                        "${method.declaringClass.name}.${method.name}"
+                    }
+            )
+        }
+        localSignatureComparatorCacheStamp = stamp
+        localSignatureComparatorCacheMethod = target
+        localSignatureComparatorCacheResolved = true
+        return target
+    }
+
+    private fun localSignatureComparatorStamp(classLoader: ClassLoader?): String {
+        val apkPath = hostApkPath.orEmpty()
+        val apk = apkPath.takeIf { it.isNotBlank() }?.let(::File)
+        return buildString {
+            append(apkPath)
+            append('|')
+            append(apk?.length() ?: -1L)
+            append('|')
+            append(apk?.lastModified() ?: -1L)
+            append('|')
+            append(System.identityHashCode(classLoader))
+        }
+    }
+
     private fun hookWeTypeMigrationDiagnostics() {
+        if (!ModernActionSettings.isDebugLogEnabled()) return
         runCatching {
             val clazz = loadClassOrNull("com.tencent.wetype.plugin.hld.engine.b")
                 ?: error("Migration engine bridge class not found")
@@ -3210,7 +3623,7 @@ class MainHook {
 
     private fun extractHostFontFile(apkPath: String): File? = runCatching {
         val context = hostContext ?: currentApplicationContext() ?: return@runCatching null
-        val outputDir = File(context.cacheDir, "wetyper_host_fonts")
+        val outputDir = File(File(context.filesDir, "fonts"), "host")
         if (!outputDir.exists()) outputDir.mkdirs()
         val output = File(outputDir, "host_WE-Regular.ttf")
         ZipFile(apkPath).use { zip ->
@@ -3229,6 +3642,7 @@ class MainHook {
                 }
             }
         }
+        output.setReadable(true, false)
         output.takeIf { it.isFile && it.length() > 0L }
     }.onFailure {
         Log.i("Failed: Extract original WeType font from current host package")
@@ -3305,7 +3719,7 @@ class MainHook {
     private fun extractModuleFontFile(): File {
         val context = currentApplicationContext()
             ?: error("Application context is unavailable for font extraction")
-        val outputDir = File(context.cacheDir, "wetyper_fonts")
+        val outputDir = File(File(context.filesDir, "fonts"), "module")
         if (!outputDir.exists()) outputDir.mkdirs()
         val moduleApkPath = currentModulePathOrNull()
             ?: error("Module apk path is unavailable for font extraction")
@@ -3325,6 +3739,7 @@ class MainHook {
                 }
             }
         }
+        output.setReadable(true, false)
         return output
     }
 
@@ -3384,13 +3799,14 @@ class MainHook {
             }
             setNavigationBarColorMethod.hookBefore { param ->
                 if (forceTransparent) {
-                    bottomViewSourceColor = param.args[0] as? Int
+                    val requestedColor = param.args[0] as? Int
+                    bottomViewSourceColor = requestedColor
+                    if (isVisibleColor(requestedColor)) navBarColor = requestedColor
                     param.args[0] = Color.TRANSPARENT
                 }
             }
             setNavigationBarColorMethod.hookAfter { param ->
                 if (forceTransparent) {
-                    navBarColor = Color.TRANSPARENT
                     customizeBottomViewColor(clazz, true)
                     return@hookAfter
                 }
@@ -3443,8 +3859,17 @@ class MainHook {
     }
 
     private fun resolveTransparentBottomViewContentColor(): Int {
-        val isDarkMode = isHostDarkMode()
-        return if (isDarkMode) TRANSPARENT_BOTTOM_VIEW_DARK_CONTENT else TRANSPARENT_BOTTOM_VIEW_LIGHT_CONTENT
+        return resolveSystemBottomBarContentColor(currentMiuiBottomSampleRoot())
+    }
+
+    private fun currentMiuiBottomSampleRoot(): View? {
+        for (frameViews in miuiBottomFrameViews.values) {
+            val rootView = frameViews.second.get()
+            if (rootView?.isShown == true) return rootView
+            val bottomArea = frameViews.third.get()
+            if (bottomArea?.isShown == true) return bottomArea
+        }
+        return null
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int = Color.argb(

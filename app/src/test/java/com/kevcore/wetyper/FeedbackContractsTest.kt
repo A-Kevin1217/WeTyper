@@ -14,6 +14,8 @@ class FeedbackModelsTest {
         assertEquals(KeyFeedbackSlot.SEND, KeyFeedbackSlot.classify("send_enter"))
         assertEquals(KeyFeedbackSlot.DELETE, KeyFeedbackSlot.classify("backspace_delete"))
         assertEquals(5, KeyFeedbackSlot.values().map { it.enabledKey() }.distinct().size)
+        assertTrue(KeyFeedbackSlot.NORMAL.defaultEnabled)
+        assertTrue(KeyFeedbackSlot.values().filterNot { it == KeyFeedbackSlot.NORMAL }.none { it.defaultEnabled })
     }
     @Test fun hapticSlotKeysAndClassificationAreStable() {
         assertEquals(HapticFeedbackSlot.NORMAL, HapticFeedbackSlot.classify("S2_key_a"))
@@ -29,7 +31,7 @@ class FeedbackModelsTest {
         assertEquals(HapticFeedbackType.WAVEFORM, HapticFeedbackType.normalize("waveform"))
         assertEquals(HapticFeedbackType.OFF, HapticFeedbackType.normalize("unknown"))
     }
-    @Test fun hapticSlotsAreReachableMutuallyExclusiveAndMigrationKeepsLegacySources() {
+    @Test fun hapticSlotsAreReachableAndMutuallyExclusive() {
         val examples = mapOf(
             HapticFeedbackSlot.NORMAL to "S2_key_a",
             HapticFeedbackSlot.SPACE to "space",
@@ -39,19 +41,14 @@ class FeedbackModelsTest {
             HapticFeedbackSlot.PUNCTUATION to "period"
         )
         assertEquals(examples.keys, examples.values.map(HapticFeedbackSlot::classify).toSet())
-        assertEquals("normal", HapticSlotMigrationPolicy.legacySourceId(HapticFeedbackSlot.SPACE))
-        assertEquals("function", HapticSlotMigrationPolicy.legacySourceId(HapticFeedbackSlot.DELETE))
-        assertEquals("toolbar", HapticSlotMigrationPolicy.legacySourceId(HapticFeedbackSlot.CANDIDATE))
     }
-    @Test fun settingsMigrationCopiesOldValuesWithoutRemovingLegacyKeys() {
+    @Test fun removedLegacyHapticMigrationsStayOutOfTheMainSourceSet() {
         val source = java.io.File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-        val migration = source.substring(
-            source.indexOf("private fun migrateLegacyHapticSlots("),
-            source.indexOf("private fun migrateActionDefaults(")
-        )
-        assertTrue(migration.contains("HapticSlotMigrationPolicy.legacySourceId(slot)"))
-        assertTrue(migration.contains("prefs.contains(newKey) || !prefs.contains(oldKey)"))
-        assertFalse(migration.contains("remove(oldKey)"))
+        val models = java.io.File("src/main/java/com/kevcore/wetyper/FeedbackModels.kt").readText()
+        assertFalse(source.contains("migrateLegacyHapticSlots"))
+        assertFalse(source.contains("migrateActionDefaults"))
+        assertFalse(source.contains("legacyHapticType"))
+        assertFalse(models.contains("HapticSlotMigrationPolicy"))
     }
     @Test fun hapticCurveIsSanitizedAndConvertedToWaveform() {
         assertEquals("0:0,18:190,42:96", FeedbackCurvePolicy.sanitize("42:96,0:0,18:190"))
@@ -102,5 +99,19 @@ class FeedbackSafetyPolicyTest {
     }
     @Test fun soundPoolConcurrencyStaysSmall() {
         assertTrue(FeedbackSafetyPolicy.MAX_SOUND_STREAMS in 1..4)
+    }
+    @Test fun feedbackClickHookInstallsOnlyForCandidateClickHapticRuntime() {
+        val mainHook = java.io.File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+        assertTrue(mainHook.contains("if (ModernActionSettings.shouldInstallClickFeedbackHook())"))
+        assertFalse(mainHook.contains("if (ModernActionSettings.isFeedbackEnabled())"))
+    }
+    @Test fun remoteSoundBridgeUsesDurablePrivateStorage() {
+        val runtime = java.io.File("src/main/java/com/kevcore/wetyper/ModernFeedbackRuntime.kt").readText()
+        val remote = runtime.substringAfter("private fun remoteSoundFile")
+            .substringBefore("private fun performHaptic")
+        assertTrue(remote.contains("File(context.filesDir, \"key_sounds\")"))
+        assertTrue(remote.contains("durableRemoteSoundFileName(slot, identity, extension)"))
+        assertTrue(remote.contains("cleanupStaleRemoteSoundFiles(cacheDir, cacheFile, slot)"))
+        assertFalse(remote.contains("context.cacheDir"))
     }
 }

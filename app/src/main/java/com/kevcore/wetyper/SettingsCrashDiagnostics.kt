@@ -159,6 +159,10 @@ internal object SettingsCrashDiagnostics {
         val paletteStyle = p?.getInt("settings_palette_style", 0)?.coerceIn(0, 8) ?: 0
         val colorSpec = p?.getInt("settings_color_spec", 1)?.coerceIn(0, 1) ?: 1
         val dynamicPalette = paletteStyle == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val bottomBarEffect = p?.getInt(
+            "settings_bottom_bar_effect",
+            SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID
+        ) ?: SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID
         return SettingsCrashDiagnosticsPolicy.MaterialState(
             lifecycleStage = lifecycleStage,
             page = currentPage,
@@ -169,9 +173,9 @@ internal object SettingsCrashDiagnostics {
             recoveredReason = p?.getString(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON, null),
             paletteKind = if (dynamicPalette) "dynamic spec=$colorSpec" else "static style=$paletteStyle spec=$colorSpec",
             backgroundPresent = p?.getString("settings_page_background_path", "").orEmpty().isNotBlank(),
-            cardGlassEnabled = p?.getBoolean("settings_card_glass_enabled", false) ?: false,
+            cardGlassEnabled = SettingsSurfaceMaterialPolicy.cardGlassEnabledFor(bottomBarEffect),
             cardSolidOpacity = p?.getInt("settings_card_solid_opacity", 255)?.coerceIn(0, 255) ?: 255,
-            bottomBarEffect = p?.getInt("settings_bottom_bar_effect", SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID) ?: SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID,
+            bottomBarEffect = bottomBarEffect,
             renderQuality = p?.getInt("settings_render_quality", 1)?.coerceIn(0, 2) ?: 1,
             recentEvents = eventRing.snapshot(),
             performance = SettingsCrashDiagnosticsPolicy.PerformanceState(

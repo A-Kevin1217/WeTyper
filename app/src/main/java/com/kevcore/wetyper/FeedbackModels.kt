@@ -16,6 +16,7 @@ internal enum class KeyFeedbackSlot(val id: String, val title: String) {
     fun pathKey() = "sound_slot_${id}_path"
     fun nameKey() = "sound_slot_${id}_name"
     fun volumeKey() = "sound_slot_${id}_volume"
+    val defaultEnabled: Boolean get() = this == NORMAL
 
     companion object {
         fun classify(keyId: String?): KeyFeedbackSlot {
@@ -85,16 +86,6 @@ internal enum class HapticFeedbackSlot(val id: String, val title: String, val de
             HapticFeedbackPolicy.KeyArea.Toolbar -> CANDIDATE
             HapticFeedbackPolicy.KeyArea.Unknown -> NORMAL
         }
-    }
-}
-
-/** Source slot used when copying the old normal/function/toolbar preferences into new slots. */
-internal object HapticSlotMigrationPolicy {
-    fun legacySourceId(slot: HapticFeedbackSlot): String = when (slot) {
-        HapticFeedbackSlot.NORMAL, HapticFeedbackSlot.SPACE -> "normal"
-        HapticFeedbackSlot.DELETE, HapticFeedbackSlot.CONFIRM,
-        HapticFeedbackSlot.MODE_SWITCH, HapticFeedbackSlot.PUNCTUATION -> "function"
-        HapticFeedbackSlot.CANDIDATE -> "toolbar"
     }
 }
 

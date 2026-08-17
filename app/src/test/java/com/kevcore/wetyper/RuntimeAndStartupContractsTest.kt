@@ -255,19 +255,13 @@ class MaterialStartupRecoveryPolicyTest {
     private fun snap(
         marker: Boolean = false,
         requested: Int? = null,
-        legacyGlass: Boolean? = null,
-        migrated: Boolean = false,
         lkg: Int? = null,
-        lkgGlass: Boolean? = null,
         recovered: Int? = null,
         explicit: Boolean = false
     ) = MaterialStartupRecoveryPolicy.Snapshot(
         hasAttemptMarker = marker,
         requestedEffect = requested,
-        legacyCardGlassEnabled = legacyGlass,
-        migrated = migrated,
         lastKnownGoodEffect = lkg,
-        lastKnownGoodCardGlassEnabled = lkgGlass,
         recoveredRequestedEffect = recovered,
         explicitUserAttempt = explicit
     )
@@ -276,57 +270,45 @@ class MaterialStartupRecoveryPolicyTest {
         assertFalse(decision.shouldRecover)
         assertTrue(decision.shouldSetAttemptMarker)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
-        assertEquals(MaterialStartupRecoveryPolicy.REASON_MIGRATION, decision.attemptReason)
+        assertEquals(MaterialStartupRecoveryPolicy.REASON_FIRST_START, decision.attemptReason)
     }
     @Test fun crashAfterSwitchRecoversToIndependentSafeSurfaceAndKeepsRequestedForDiagnostics() {
         val decision = MaterialStartupRecoveryPolicy.decide(
-            snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, legacyGlass = true, migrated = true)
+            snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         )
         assertTrue(decision.shouldRecover)
         assertFalse(decision.shouldSetAttemptMarker)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
-        assertFalse(decision.cardGlassEnabled)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
         assertEquals(MaterialStartupRecoveryPolicy.REASON_UNCLEARED_ATTEMPT, decision.attemptReason)
     }
     @Test fun consecutiveStartupAfterRecoveryDoesNotRetryRecoveredMaterial() {
         val decision = MaterialStartupRecoveryPolicy.decide(
-            snap(requested = SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, legacyGlass = false, migrated = true, recovered = SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS)
+            snap(requested = SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, recovered = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         )
-        assertTrue(decision.shouldRecover)
-        assertFalse(decision.shouldSetAttemptMarker)
+        assertFalse(decision.shouldRecover)
+        assertTrue(decision.shouldSetAttemptMarker)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
-        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.recoveredRequestedEffect)
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
     }
     @Test fun unclearAttemptRestoresLastKnownGoodWhenAvailable() {
         val decision = MaterialStartupRecoveryPolicy.decide(
-            snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_DYNAMIC_GLOW, migrated = true, lkg = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, lkgGlass = true)
+            snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, lkg = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         )
         assertTrue(decision.shouldRecover)
         assertTrue(decision.restoreLastKnownGood)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.effectiveEffect)
-        assertTrue(decision.cardGlassEnabled)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
-    }
-    @Test fun v267ToV271UnifiedMaterialMigratesToSafeIndependentSurfaceOnce() {
-        val decision = MaterialStartupRecoveryPolicy.decide(
-            snap(requested = SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, legacyGlass = true, migrated = true)
-        )
-        assertTrue(decision.shouldRecover)
-        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
-        assertFalse(decision.cardGlassEnabled)
-        assertEquals(MaterialStartupRecoveryPolicy.REASON_UNIFIED_MATERIAL_MIGRATION, decision.attemptReason)
     }
     @Test fun successfulStableFrameClearsMarkerAndStoresLastKnownGood() {
         val update = MaterialStartupRecoveryPolicy.success(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         assertTrue(update.clearAttemptMarker)
         assertTrue(update.clearRecoveredRequest)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, update.lastKnownGoodEffect)
-        assertTrue(update.lastKnownGoodCardGlassEnabled)
     }
     @Test fun explicitUserAttemptAllowsRetryingRecoveredMaterialAndSetsFreshMarker() {
         val decision = MaterialStartupRecoveryPolicy.decide(
-            snap(requested = SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, legacyGlass = true, migrated = true, recovered = SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, explicit = true)
+            snap(requested = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, recovered = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, explicit = true)
         )
         assertFalse(decision.shouldRecover)
         assertTrue(decision.shouldSetAttemptMarker)
@@ -335,8 +317,8 @@ class MaterialStartupRecoveryPolicyTest {
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
     }
     @Test fun invalidPersistedEffectFailsClosedThroughSanitization() {
-        val decision = MaterialStartupRecoveryPolicy.decide(snap(requested = 99, migrated = false))
-        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.effectiveEffect)
+        val decision = MaterialStartupRecoveryPolicy.decide(snap(requested = 99))
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
         assertNull(decision.recoveredRequestedEffect)
     }
 }

@@ -1,7 +1,7 @@
 package com.kevcore.wetyper
 
 internal object ShizukuImeRestartPolicy {
-    const val WETYPE_PACKAGE = "com.tencent.wetype"
+    const val WETYPE_PACKAGE = WeTypeRuntimeIdentity.CANONICAL_PACKAGE
 
     data class Plan(val allowed: Boolean, val command: List<String>, val reason: String)
     enum class Backend { ROOT, SHIZUKU, NONE }

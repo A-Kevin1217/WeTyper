@@ -100,7 +100,13 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(resourceHooks.contains("position == 0"))
         assertTrue(resourceHooks.contains("candidateBackgroundStyles.containsKey(candidate)"))
         assertTrue(resourceHooks.contains("candidateTextStyles.containsKey(candidate)"))
-        assertTrue(resourceHooks.contains("return registered"))
+        assertTrue(resourceHooks.contains("private fun ensureCandidateStyleOwner("))
+        assertTrue(resourceHooks.contains("isBoundCandidateStyleOwner(candidate, expectedId, descriptor)"))
+        assertTrue(resourceHooks.contains("private fun isCandidateFallbackSelfDrawOwner("))
+        assertTrue(resourceHooks.contains("private fun inferFirstCandidateFromTree("))
+        assertTrue(resourceHooks.contains("descriptor.positionMethod?.invoke(owner) as? Int"))
+        assertTrue(resourceHooks.contains("descriptor.scrollViewClass.isInstance(it)"))
+        assertTrue(resourceHooks.contains("parent.indexOfChild(owner)"))
         assertTrue(resourceHooks.contains("resolveCandidateTextStyle(param.thisObject)?.color"))
         assertTrue(resourceHooks.contains("WeTypeSettings.getCandidateTextColorXposed(resources, firstCandidate)"))
         assertTrue(resourceHooks.contains("resolveKotlinPropertyGetter(owner, \"textColor\")"))
@@ -197,6 +203,9 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(deferred.contains("append(sourcePackage)"))
         assertTrue(deferred.contains("append(processName)"))
         assertTrue(deferred.contains("System.identityHashCode(classLoader)"))
+        assertTrue(deferred.contains("WeTypeResourceHooks.areCandidateAppearanceHooksInstalled()"))
+        assertTrue(deferred.contains("\"com.tencent.wetype.plugin.hld.candidate.ImeCandidateView\",\n                classLoader"))
+        assertTrue(deferred.contains("\"com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView\",\n                    classLoader"))
         assertTrue(deferred.contains("hookWeTypeCandidateSpecialTextColor()"))
         assertTrue(deferred.contains("hookWeTypeCandidateBackgroundAlpha()"))
         assertTrue(deferred.contains("hookWeTypeCandidateBackgroundLeftMargin()"))
@@ -214,10 +223,14 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(resourceHooks.contains("candidates.size == 1"))
         assertTrue(resourceHooks.contains("private fun candidateBackgroundDarkMode("))
         assertTrue(resourceHooks.contains("observedHostColor: Int?"))
-        assertTrue(resourceHooks.contains("Configuration.UI_MODE_NIGHT_YES"))
-        assertTrue(resourceHooks.contains("Configuration.UI_MODE_NIGHT_NO"))
-        assertTrue(resourceHooks.contains("luminance >= 0.68f -> false"))
-        assertTrue(resourceHooks.contains("luminance <= 0.32f -> true"))
+        assertTrue(resourceHooks.contains("val observedHostColor: Int?"))
+        assertTrue(resourceHooks.contains("val effectiveHostColor = observedHostColor ?: current.observedHostColor"))
+        assertTrue(resourceHooks.contains("(observedHostColor == null || current.observedHostColor == observedHostColor)"))
+        val darkModeResolver = resourceHooks.substringAfter("private fun candidateBackgroundDarkMode(")
+            .substringBefore("private fun applyColorToTypedValue")
+        assertTrue(darkModeResolver.contains("): Boolean = isDarkMode(resources)"))
+        assertFalse(darkModeResolver.contains("luminance"))
+        assertFalse(darkModeResolver.contains("Configuration.UI_MODE_NIGHT_NO"))
         assertTrue(resourceHooks.contains("val hostColor = param.result as? Int"))
         assertTrue(resourceHooks.contains("resolveCandidateBackgroundStyle(param.thisObject, hostColor)"))
         assertTrue(resourceHooks.contains("!Modifier.isStatic(method.modifiers)"))
@@ -266,6 +279,24 @@ class HomeEntryAndCandidateContractsTest {
             CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
                 idMatches = true,
                 resourceEntryName = null,
+                isTextView = false,
+                isSelfDrawCandidateView = true,
+                verifiedCandidateTree = true
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
+                idMatches = true,
+                resourceEntryName = "candidate_item_text",
+                isTextView = false,
+                isSelfDrawCandidateView = true,
+                verifiedCandidateTree = true
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
+                idMatches = true,
+                resourceEntryName = "symbol_top_row",
                 isTextView = false,
                 isSelfDrawCandidateView = true,
                 verifiedCandidateTree = true
@@ -359,13 +390,37 @@ class HomeEntryAndCandidateContractsTest {
                 candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
             )
         )
-        assertFalse(
+        assertTrue(
             CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
                 classNamesFromSelfToRoot = sequenceOf(
                     "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.CandidateItem",
                     "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView"
                 ),
                 resourceEntryNamesFromSelfToRoot = sequenceOf("candidate_item_container_rl", null),
+                candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
+            )
+        )
+        assertTrue(
+            CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
+                classNamesFromSelfToRoot = sequenceOf(
+                    "com.tencent.wetype.plugin.hld.candidate.selfdraw.selfview.CandidateItem",
+                    "android.widget.FrameLayout"
+                ),
+                resourceEntryNamesFromSelfToRoot = sequenceOf("candidate_item_container_rl", null),
+                candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
+                candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
+                candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
+            )
+        )
+        assertFalse(
+            CandidateAppearanceScopePolicy.acceptsBoundCandidateItemTree(
+                classNamesFromSelfToRoot = sequenceOf(
+                    "com.tencent.wetype.plugin.hld.keyboard.symbol.SymbolTopRow",
+                    "android.widget.FrameLayout"
+                ),
+                resourceEntryNamesFromSelfToRoot = sequenceOf("symbol_top_row", null),
                 candidateViewClass = "com.tencent.wetype.plugin.hld.candidate.ImeCandidateView",
                 candidateScrollViewClass = "com.tencent.wetype.plugin.hld.candidate.selfdraw.scrollview.SelfDrawScrollView",
                 candidateSelfViewPackage = "com.tencent.wetype.plugin.hld.candidate.selfdraw."
@@ -457,7 +512,11 @@ class HomeEntryAndCandidateContractsTest {
             "ActionConfig.KEY_UI_CANDIDATE_PINYIN_TOP_PADDING",
             "ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING",
             "ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_LIGHT",
-            "ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK"
+            "ActionConfig.KEY_UI_NORMAL_CANDIDATE_COLOR_DARK",
+            "ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR",
+            "ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR",
+            "ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR",
+            "ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR"
         ).forEach { key ->
             assertTrue("missing runtime defaults bridge key: $key", defaults.contains(key))
         }

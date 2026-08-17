@@ -44,7 +44,7 @@ object LicenseValidator {
     suspend fun restoreActivationByDeviceId(context: Context): ValidationResult {
         return withContext(Dispatchers.IO) {
             try {
-                val response = BackendApiClient.postJson("/api/restore", buildDevicePayload(context))
+                val response = BackendApiClient.postJsonQuick("/api/restore", buildDevicePayload(context))
                 return@withContext handleActivationResponse(context, response)
             } catch (e: BackendApiClient.ApiException) {
                 Log.e(TAG, "自动恢复激活接口异常: code=${e.apiCode}, status=${e.statusCode}", e)
@@ -74,7 +74,7 @@ object LicenseValidator {
                 if (stableCandidates.isEmpty()) {
                     return@withContext ValidationResult.Error("没有可用于恢复的稳定设备 ID")
                 }
-                val response = BackendApiClient.postJson(
+                val response = BackendApiClient.postJsonQuick(
                     "/api/restore",
                     buildDevicePayload(stableCandidates.first(), stableCandidates)
                 )

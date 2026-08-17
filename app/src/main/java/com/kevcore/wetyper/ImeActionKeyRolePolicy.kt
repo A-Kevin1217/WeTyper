@@ -5,7 +5,7 @@ import android.view.inputmethod.EditorInfo
 
 /** Android-API authoritative semantic role for WeType's shared enter/action key. */
 object ImeActionKeyRolePolicy {
-    enum class Role { FUNCTION, SEND }
+    enum class Role { FUNCTION, SEARCH, SEND }
 
     fun classifyImeOptions(imeOptions: Int?): Role = classify(imeOptions, inputType = null)
 
@@ -18,7 +18,7 @@ object ImeActionKeyRolePolicy {
         return when (action) {
             EditorInfo.IME_ACTION_NONE -> Role.FUNCTION
             EditorInfo.IME_ACTION_UNSPECIFIED -> if (isMultiLine(inputType)) Role.FUNCTION else Role.SEND
-            EditorInfo.IME_ACTION_SEARCH,
+            EditorInfo.IME_ACTION_SEARCH -> Role.SEARCH
             EditorInfo.IME_ACTION_GO,
             EditorInfo.IME_ACTION_SEND,
             EditorInfo.IME_ACTION_DONE,

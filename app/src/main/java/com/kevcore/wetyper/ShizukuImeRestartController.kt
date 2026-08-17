@@ -194,7 +194,8 @@ class ShizukuImeRestartController(
                     updateFallbackNoticeAcknowledgement(rootAvailable = false, shizukuAuthorized = true)
                     android.util.Log.i(
                         "WeTyperReload",
-                        "restart transport id=$diagnosticId channel=shizuku-preferred target=$targetPackage authorized=true"
+                        "restart transport id=$diagnosticId channel=shizuku-preferred target=$targetPackage " +
+                            "authorized=true channel=shizuku-preferred authorized=true"
                     )
                     bindAndRun(currentImeId, targetPackage, diagnosticId)
                     return@post

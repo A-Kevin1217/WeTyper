@@ -14,10 +14,10 @@ internal object OptionalImeRestartPrivilegePolicy {
 
     fun confirmationText(
         backend: Backend,
-        targetPackage: String = ShizukuImeRestartPolicy.WETYPE_PACKAGE
+        targetPackage: String = ""
     ): String = when (backend) {
-        Backend.Root -> "用途：重启当前输入法宿主进程\n目标包：$targetPackage\n方式：已授权 Root\n风险：未保存的输入状态可能丢失。只执行一次，不改变默认输入法。"
-        Backend.Shizuku -> "用途：重启当前输入法宿主进程\n目标包：$targetPackage\n方式：已授权 Shizuku UserService\n风险：未保存的输入状态可能丢失。只执行一次，不改变默认输入法。"
+        Backend.Root -> "用途：重启当前输入法宿主进程\n目标包：${targetPackage.ifBlank { "当前输入法宿主" }}\n方式：已授权 Root\n风险：未保存的输入状态可能丢失。只执行一次，不改变默认输入法。"
+        Backend.Shizuku -> "用途：重启当前输入法宿主进程\n目标包：${targetPackage.ifBlank { "当前输入法宿主" }}\n方式：已授权 Shizuku UserService\n风险：未保存的输入状态可能丢失。只执行一次，不改变默认输入法。"
         Backend.Unavailable -> "Root 与 Shizuku 均未授权。授权是可选的；拒绝不会影响模块其他功能。"
     }
 

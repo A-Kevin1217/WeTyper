@@ -19,13 +19,6 @@ internal object SettingsBlurPreferencePolicy {
         else -> 30
     }
 
-    /** One-time compatibility mapping from the former three-level card blur preset. */
-    fun cardPercentFromLegacyPreset(preset: Int): Int = when (preset.coerceIn(0, 2)) {
-        0 -> 25
-        2 -> 85
-        else -> DEFAULT_CARD_BLUR_PERCENT
-    }
-
     fun cardBlurDp(baseBlurDp: Int, percent: Int, qualityScale: Float = 1f): Int {
         if (percent <= 0) return 0
         val normalized = sanitizePercent(percent) / 50f

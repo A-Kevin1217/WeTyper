@@ -25,7 +25,10 @@ object ModernPanelHooks {
     }
 
     @Volatile
-    private var installed = false
+    private var clipboardInstalled = false
+
+    @Volatile
+    private var emojiInstalled = false
 
     @Volatile
     private var imeService: InputMethodService? = null
@@ -34,22 +37,42 @@ object ModernPanelHooks {
     private var lastAutoReturnMs = 0L
 
     fun install(classLoader: ClassLoader) {
-        if (installed) return
         if (!ModernActionSettings.isPanelBehaviorEnabled()) return
-        hookClipboard(classLoader)
-        hookEmojiClicks(classLoader)
-        installed = true
-        Log.i("Success: Hook Modern clipboard/emoji panel behavior")
+        val needsClipboard = isClipboardBehaviorEnabled()
+        val needsEmoji = isEmojiBehaviorEnabled()
+        if ((!needsClipboard || clipboardInstalled) && (!needsEmoji || emojiInstalled)) return
+        val hookCount = (if (needsClipboard && !clipboardInstalled) hookClipboard(classLoader) else 0) +
+            (if (needsEmoji && !emojiInstalled) hookEmojiClicks(classLoader) else 0)
+        if ((!needsClipboard || clipboardInstalled) && (!needsEmoji || emojiInstalled)) {
+            Log.i("Success: Hook Modern clipboard/emoji panel behavior count=$hookCount")
+        } else {
+            Log.i("Diagnostic: Modern clipboard/emoji panel behavior classes not ready; will retry")
+        }
     }
 
     fun bindImeService(service: InputMethodService?) {
         imeService = service
     }
 
-    private fun hookClipboard(classLoader: ClassLoader) {
+    private fun isClipboardBehaviorEnabled(): Boolean =
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
+            ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED
+        ) || ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
+            ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED
+        )
+
+    private fun isEmojiBehaviorEnabled(): Boolean =
+        ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
+            ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED
+        )
+
+    private fun hookClipboard(classLoader: ClassLoader): Int {
         val clazz = loadClassOrNull(CLIPBOARD_SCROLL_VIEW, classLoader) ?: run {
             Log.i("Diagnostic: WeType 3.5.2 panel descriptor lookup fail-closed missing=$CLIPBOARD_SCROLL_VIEW")
-            return
+            return 0
         }
         var count = 0
         clazz.declaredMethods.forEach { method ->
@@ -82,12 +105,14 @@ object ModernPanelHooks {
             Log.i("Diagnostic: WeType 3.5.2 clipboard paste success descriptor fail-closed class=$CLIPBOARD_SCROLL_VIEW expected=m($CLIPBOARD_RECORD_CLASS,int)")
         }
         Log.i("Success: Hook Modern clipboard callbacks count=$count")
+        if (count > 0) clipboardInstalled = true
+        return count
     }
 
-    private fun hookEmojiClicks(classLoader: ClassLoader) {
+    private fun hookEmojiClicks(classLoader: ClassLoader): Int {
         val clazz = loadClassOrNull(EMOJI_CONTENT_VIEW, classLoader) ?: run {
             Log.i("Diagnostic: WeType 3.5.2 emoji commit descriptor fail-closed missing=$EMOJI_CONTENT_VIEW")
-            return
+            return 0
         }
         var count = 0
         clazz.declaredMethods.forEach { method ->
@@ -113,6 +138,8 @@ object ModernPanelHooks {
             Log.i("Diagnostic: WeType 3.5.2 emoji commit descriptor fail-closed class=$EMOJI_CONTENT_VIEW expected=a($EMOJI_RECORD_CLASS,boolean)")
         }
         Log.i("Success: Hook Modern emoji callbacks count=$count")
+        if (count > 0) emojiInstalled = true
+        return count
     }
 
     private fun scheduleAutoReturn(reason: String) {

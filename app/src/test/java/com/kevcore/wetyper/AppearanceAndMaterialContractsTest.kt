@@ -142,6 +142,29 @@ class BrandAppearanceColorGroupContractTest {
     }
 }
 
+class KeyboardBackgroundAppearanceGateContractTest {
+    private val hooks = File("src/main/java/com/xposed/wetypehook/wetyper/hook/WetyperResourceHooks.kt").readText()
+
+    @Test fun keyboardBackgroundStaticAndDrawableReplacementsRespectBackgroundSwitchAtRuntime() {
+        val transparentDrawables = hooks.substringAfter("fun hookTransparentDrawables")
+            .substringBefore("fun hookXmlDrawables")
+        val staticColorReplace = hooks.substringAfter("private fun replaceColor(")
+            .substringBefore("private fun replaceTypedValue(")
+        val typedValueReplace = hooks.substringAfter("private fun replaceTypedValue(")
+            .substringBefore("private fun replaceDrawable(")
+        val drawableReplace = hooks.substringAfter("private fun replaceDrawable(")
+            .substringBefore("private fun createFallbackGradientDrawable")
+
+        assertTrue(transparentDrawables.contains("if (!shouldReplaceKeyboardBackgroundDrawable()) return"))
+        assertTrue(staticColorReplace.contains("if (shouldReplaceKeyboardBackgroundDrawable()) it else color"))
+        assertTrue(typedValueReplace.contains("shouldReplaceKeyboardBackgroundDrawable()"))
+        assertTrue(drawableReplace.contains("if (!shouldReplaceKeyboardBackgroundDrawable()) return null"))
+        assertTrue(hooks.contains("private fun shouldReplaceKeyboardBackgroundDrawable(): Boolean"))
+        assertTrue(hooks.contains("ModernActionSettings.isWindowBlurEnabled() ||"))
+        assertTrue(hooks.contains("WeTypeSettings.isBackgroundWallpaperEnabledXposed()"))
+    }
+}
+
 // Source: ExperimentalFeatureMetadataTest.kt
 class ExperimentalFeatureMetadataTest {
     @Test fun onlyFullClipboardHistoryAndRootDictionaryToolsAreExperimental() {
@@ -239,7 +262,20 @@ class NarrowImeArtifactMigrationContractTest {
         val block = resource.substring(start, end)
         assertTrue(block.contains("hookScopedT9SymbolDividerPaint()"))
         assertTrue(block.contains("declaredMethods.singleOrNull"))
-        assertTrue(resource.contains("if (id != \"symbol\") return null"))
+        assertTrue(resource.contains("resolveImeButtonMainTextPreferred(button)"))
+        assertTrue(resource.contains("resolveImeButtonSemanticKeyIdPreferred(button)"))
+        assertTrue(resource.contains("resolveImeButtonObfuscatedKeyIdFallback(button)"))
+        assertTrue(resource.contains("private fun isT9SymbolRailMainText(value: String?): Boolean"))
+        assertTrue(resource.contains("private fun isT9SymbolRailSemanticId(value: String?): Boolean"))
+        assertTrue(resource.contains("private fun isT9SymbolRailFallbackId(value: String?, owner: View): Boolean"))
+        assertTrue(resource.contains("private fun isOrdinaryT9SevenKeyId(value: String?): Boolean"))
+        assertTrue(resource.contains("configuredKeyIdForMainText(main.orEmpty()) == \"S1_key_7\""))
+        assertTrue(resource.contains("if (isOrdinaryT9SevenKeyId(semantic)) return false"))
+        assertTrue(resource.contains("normalized == \"s1_recycleview\""))
+        assertTrue(resource.contains("if (!isOrdinaryT9SevenKeyId(value)) return false"))
+        assertTrue(resource.contains("value.equals(\"S1_recycleview\", ignoreCase = true) -> \"S1_recycleview\""))
+        assertTrue(resource.contains("owner.javaClass.name.contains(\"StrokeT9Keyboard\")"))
+        assertTrue(resource.contains("normalized == \"s7_key_symbol\""))
         assertTrue(block.contains("KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardHostClass"))
         assertTrue(block.contains("resolveKeyBorderColor(owner.resources)"))
     }
@@ -248,16 +284,31 @@ class NarrowImeArtifactMigrationContractTest {
         val end = resource.indexOf("private enum class KeyAttrRole", start)
         val block = resource.substring(start, end)
         assertTrue(block.contains("scopedT9SymbolDividerDrawerClassNames(drawMethodPackage, classLoader)"))
+        assertTrue(block.contains("t9SymbolDividerCandidateClassNames("))
+        assertTrue(block.contains("includeStructuralFallback = semanticClassNames.isEmpty()"))
+        assertTrue(block.contains("generatedShortDrawMethodClassNames(drawMethodPackage)"))
         assertTrue(block.contains("DexKitBridge.create(sourcePath).use { bridge ->"))
         assertTrue(block.contains("findSemanticHostAttrField"))
         assertTrue(block.contains("KeyBorderSeparatorPolicy.T9_SYMBOL_DIVIDER_ATTR"))
         assertTrue(block.contains("attrField.readers"))
         assertTrue(block.contains("isPotentialSemanticDividerDrawerClass"))
         assertTrue(block.contains("paintFields !in 1..8"))
-        assertTrue(block.contains("KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType(selfDrawDrawerType(drawer))"))
+        assertTrue(block.contains("!Modifier.isAbstract(method.modifiers)"))
+        assertTrue(block.contains("!Modifier.isStatic(method.modifiers)"))
+        assertTrue(block.contains(".sortedByDescending(::isSelfDrawDrawerButtonDrawMethod)"))
+        assertTrue(block.contains("private fun isSelfDrawDrawerButtonDrawMethod(method: Method): Boolean"))
+        assertTrue(block.contains("method.parameterTypes.firstOrNull() == Canvas::class.java"))
+        assertTrue(block.contains("type.name == KEY_DATA_CLASS"))
+        assertTrue(block.contains("resolveT9SymbolDividerKeyboardHint(param.args)"))
+        assertTrue(block.contains("mapNotNull(::findT9SymbolRailOwner)"))
+        assertTrue(block.contains("val verifiedDrawerType = KeyBorderSeparatorPolicy.isScopedT9SymbolDividerDrawerType("))
+        assertTrue(block.contains("selfDrawDrawerType(drawer)"))
         assertTrue(block.contains("Paint.Style.STROKE"))
         assertTrue(block.contains("resolveKeyBorderColor(keyboard.resources)"))
         assertTrue(block.contains("ModernActionSettings.isColorBorderAppearanceEnabled()"))
+        assertTrue(block.contains("val hookCount = constructorHooks + drawHooks"))
+        assertTrue(block.contains("if (hookCount > 0)"))
+        assertTrue(block.contains("t9SymbolDividerPaintHookInstalled = true"))
         assertFalse(block.contains("\"gv\""))
         assertFalse(block.contains("\"ku\""))
     }

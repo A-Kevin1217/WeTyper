@@ -292,14 +292,18 @@ class V221BottomBarAndSearchPolishContractTest {
         assertFalse(bar.contains("SETTINGS_BOTTOM_BAR_LIQUID_GLASS"))
         assertFalse(bar.contains("SETTINGS_BOTTOM_BAR_DYNAMIC_GLOW"))
         assertTrue(bar.contains("LocalSettingsRenderQuality.current.coerceIn(0, 2)"))
-        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop("))
-        assertTrue(bar.contains("backdrop = backdrop"))
-        assertFalse(bar.contains("rememberCombinedBackdrop"))
+        assertTrue(bar.contains("val useHaze = useFrostedGlassSurface && backgroundEnabled && hazeState != null && renderQuality > 0"))
+        assertTrue(bar.contains("Modifier.hazeEffect(state = hazeState, style = hazeStyle)"))
+        assertFalse(bar.contains("rememberCombinedBackdrop("))
+        assertTrue(bar.contains("val indicatorGeometry = SettingsBottomBarIndicatorPolicy.geometry("))
+        assertTrue(bar.contains("val capsuleTopInset = bottomBarGeometry.capsuleTopInsetDp.dp"))
+        assertTrue(bar.contains(".height(bottomBarGeometry.capsuleHeightDp.dp)"))
+        assertTrue(bar.contains("SettingsBottomTab("))
         assertFalse(bar.contains("SettingsBottomTabGhost("))
-        assertEquals(1, Regex("\\.drawBackdrop\\(").findAll(bar).count())
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(bar).count())
         assertEquals(0, Regex("lens\\(").findAll(bar).count())
         assertFalse(bar.contains("interactionLiftProgress"))
-        assertTrue(bar.contains("val useGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
+        assertTrue(bar.contains("val useFrostedGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
         assertFalse(bar.contains("symmetricLift"))
         assertFalse(bar.contains("translationY = -liquidVisual.verticalLiftDp.dp.toPx()"))
         assertFalse(bar.contains("scaleY = liquidVisual.verticalScale"))
@@ -321,21 +325,26 @@ class V221BottomBarAndSearchPolishContractTest {
             settings.indexOf("private fun RowScope.SettingsBottomTab(")
         )
         assertFalse(bar.contains("tween(settingsMotionDuration(120, motionSpeed), easing = EaseOut)"))
-        assertTrue(settings.contains("settingsMotionDuration(90, motionSpeed)"))
+        assertTrue(bar.contains("settingsMotionSpringStiffness(560f, motionSpeed)"))
         assertTrue(bar.contains("val displayedPosition = animatedSelectedPosition.coerceIn"))
         assertFalse(bar.contains("bottomRebound"))
-        assertFalse(bar.contains("spring("))
+        assertFalse(bar.contains("settings-bottom-bar-liquid-interaction"))
         assertFalse(settings.contains("val pageContentModifier = Modifier"))
         assertFalse(settings.contains("selectedSettingsPage"))
-        assertTrue(settings.contains("settingsPage = page"))
-        assertTrue(settings.contains("yield()\n                        listState.scrollToItem(0)"))
+        assertTrue(settings.contains("var bottomBarTargetPage by rememberSaveable"))
+        assertTrue(settings.contains("targetValue = bottomBarTargetPage.coerceIn"))
+        assertTrue(settings.contains("bottomBarTargetPage = page"))
+        assertTrue(settings.contains("settingsPage = target"))
+        assertFalse(settings.contains("settingsPage = page"))
+        assertTrue(settings.contains("listState.scrollToItem(0)"))
+        assertFalse(settings.contains("yield()\n                        listState.scrollToItem(0)"))
     }
     @Test fun pageSwitchKeepsContentMountedAndMovesIndicatorOnRenderThread() {
         assertTrue(settings.contains("LocalSettingsPageKey provides settingsPage"))
         assertTrue(settings.contains("val settingsPageLabels = remember { listOf("))
         assertTrue(settings.contains("val settingsPageSubtitles = remember { listOf("))
-        assertTrue(settings.contains("SettingsBottomBarIndicatorPolicy.leftPx("))
-        assertTrue(settings.contains("translationX = SettingsBottomBarIndicatorPolicy.leftPx("))
+        assertTrue(settings.contains("SettingsBottomBarIndicatorPolicy.geometry("))
+        assertTrue(settings.contains(".offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), capsuleTopInset.roundToPx()) }"))
         assertFalse(settings.contains("AnimatedVisibility(\n                        visible = pageContentVisible"))
     }
     @Test fun renderQualityAndMotionSpeedSettingsAreRestoredAndWired() {
@@ -349,8 +358,8 @@ class V221BottomBarAndSearchPolishContractTest {
         assertTrue(settings.contains("title = \"动画速率\""))
         assertTrue(settings.contains("labels = listOf(\"效率\", \"均衡\", \"精致\")"))
         assertTrue(settings.contains("labels = listOf(\"快速\", \"均衡\", \"优雅\")"))
-        assertTrue(settings.contains("val blurRadius = when (effectiveQuality)"))
-        assertTrue(settings.contains("else -> 30.dp"))
+        assertTrue(settings.contains("blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(18, renderQuality).dp"))
+        assertTrue(settings.contains("val frostedOptics = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics("))
         assertFalse(settings.contains("tween(settingsMotionDuration(pageMotionTokens.pageEnterDurationMs, motionSpeed)"))
         assertFalse(settings.contains("remember(pageKey, layer) { Animatable(0f) }"))
         assertTrue(settings.contains("settingsMotionDuration(if (bottomBarVisible) 180 else 140, motionSpeed)"))
@@ -421,29 +430,35 @@ class V221KeyShadowColorsContractTest {
         assertEquals(0x12336699, AppearanceColorInputPolicy.parse("#12336699", 0x66))
         assertEquals(null, AppearanceColorInputPolicy.parse("336699", 0x66))
     }
-    @Test fun actionConfigDeclaresSixShadowColorPrefsAndDefaults() {
+    @Test fun actionConfigDeclaresRoleShadowColorPrefsAndDefaults() {
         listOf(
             "KEY_UI_LIGHT_KEY_SHADOW_COLOR",
             "KEY_UI_DARK_KEY_SHADOW_COLOR",
             "KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR",
             "KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR",
+            "KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR",
+            "KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR",
             "KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR",
             "KEY_UI_DARK_SEND_KEY_SHADOW_COLOR",
             "DEFAULT_UI_LIGHT_KEY_SHADOW_COLOR",
             "DEFAULT_UI_DARK_KEY_SHADOW_COLOR",
             "DEFAULT_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR",
             "DEFAULT_UI_DARK_FUNCTION_KEY_SHADOW_COLOR",
+            "DEFAULT_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR",
+            "DEFAULT_UI_DARK_SEARCH_KEY_SHADOW_COLOR",
             "DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR",
             "DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR"
         ).forEach { assertTrue("missing $it", actionConfig.contains(it)) }
     }
-    @Test fun migrationCopiesLegacyNormalShadowOnlyWhenSpecificRolesAreAbsent() {
-        assertTrue(settings.contains("val legacyLightKeyShadowColor = prefs.getInt("))
-        assertTrue(settings.contains("val legacyDarkKeyShadowColor = prefs.getInt("))
-        assertTrue(settings.contains("migrateInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)"))
-        assertTrue(settings.contains("migrateInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)"))
-        assertTrue(settings.contains("migrateInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, legacyLightKeyShadowColor)"))
-        assertTrue(settings.contains("migrateInt(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, legacyDarkKeyShadowColor)"))
+    @Test fun roleShadowDefaultsAreFilledWithoutLegacyMigrationAliases() {
+        assertFalse(settings.contains("val legacyLightKeyShadowColor = prefs.getInt("))
+        assertFalse(settings.contains("val legacyDarkKeyShadowColor = prefs.getInt("))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR"))
         assertTrue(settings.contains("if (!prefs.contains(key))"))
     }
     @Test fun legacyShadowPreferencesRemainMigratableButHaveNoSecondUiOwner() {
@@ -475,29 +490,36 @@ class V221KeyShadowColorsContractTest {
             "appearance_color_key_pressed_dark",
             "appearance_color_function_key_pressed_light",
             "appearance_color_function_key_pressed_dark",
+            "appearance_color_search_key_pressed_light",
+            "appearance_color_search_key_pressed_dark",
             "appearance_color_send_key_pressed_light",
             "appearance_color_send_key_pressed_dark",
             "appearance_color_key_shadow_light",
             "appearance_color_key_shadow_dark",
             "appearance_color_function_key_shadow_light",
             "appearance_color_function_key_shadow_dark",
+            "appearance_color_search_key_shadow_light",
+            "appearance_color_search_key_shadow_dark",
             "appearance_color_send_key_shadow_light",
             "appearance_color_send_key_shadow_dark"
         ).forEach { assertTrue("missing sync key $it", settings.contains(".putInt(\"$it\"")) }
         assertTrue(settings.contains("prefsToJson(ActionConfig.prefs(context), ActionConfig.PREFS_NAME, categories)"))
         assertTrue(settings.contains("prefsToJson(ActionConfig.personalizationPrefs(context), ActionConfig.PERSONALIZATION_PREFS_NAME, categories)"))
-        assertTrue(settings.contains("configCategoryForKey(it.key).id in categories"))
+        assertTrue(settings.contains("private object ConfigSelection"))
+        assertTrue(settings.contains("shouldIncludeConfigKey(prefsName, it.key, selectionIds)"))
+        assertTrue(settings.contains("put(\"selections\", org.json.JSONArray(selectionIds.sorted()))"))
     }
     @Test fun runtimeRoleMappingSeparatesNormalFunctionAndSendShadows() {
         assertTrue(resourceHooks.contains("KeyAttrRole.NormalShadow"))
         assertTrue(resourceHooks.contains("KeyAttrRole.FunctionShadow"))
-        assertTrue(resourceHooks.contains("KeyAttrRole.SendShadow"))
+        assertTrue(resourceHooks.contains("KeyAttrRole.ActionShadow"))
+        assertTrue(resourceHooks.contains("HostKeyThemeAttrPolicy.Role.SearchShadow"))
+        assertTrue(resourceHooks.contains("HostKeyThemeAttrPolicy.Role.SendShadow -> KeyAttrRole.ActionShadow"))
         assertTrue(resourceHooks.contains("\"ime_color_btn_white_shadow\" to KeyAttrRole.NormalShadow"))
         assertTrue(resourceHooks.contains("\"ime_color_btn_grey_shadow\" to KeyAttrRole.FunctionShadow"))
         assertTrue(resourceHooks.contains("\"ime_color_btn_enter_shadow\" to KeyAttrRole.ActionShadow"))
         assertTrue(resourceHooks.contains("LIGHT_KEY_SHADOW_COLOR_GROUP_ID"))
         assertTrue(resourceHooks.contains("LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID"))
-        assertTrue(resourceHooks.contains("LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID"))
         assertFalse(resourceHooks.contains("KeyAttrRole.Shadow -> Color.TRANSPARENT"))
     }
     @Test fun appearanceColorGroupsAndSettingsSnapshotKnowShadowGroups() {
@@ -506,6 +528,8 @@ class V221KeyShadowColorsContractTest {
             "DARK_KEY_SHADOW_COLOR_GROUP_ID",
             "LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID",
             "DARK_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID",
+            "LIGHT_SEARCH_KEY_SHADOW_COLOR_GROUP_ID",
+            "DARK_SEARCH_KEY_SHADOW_COLOR_GROUP_ID",
             "LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID",
             "DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID"
         ).forEach { id ->
@@ -909,10 +933,9 @@ class V221QwertyIdentityAndThresholdContractTest {
         assertTrue(locator.contains("S3EnglishQwertyKeyboard"))
         assertFalse(swipeHooks.contains("replaceFirst(\"S3_\", \"S2_\")"))
     }
-    @Test fun s2ToS3MigrationIsAbsentOnlyAndVersioned() {
-        assertTrue(settings.contains("migrateS2ToS3QwertyBindings"))
-        assertTrue(settings.contains("if (prefs.contains(destKey)) return false"))
-        assertTrue(settings.contains("s2_s3_qwerty_bindings_migration_version"))
+    @Test fun s2ToS3MigrationStaysRemovedFromMainSource() {
+        assertFalse(settings.contains("migrateS2ToS3QwertyBindings"))
+        assertFalse(settings.contains("s2_s3_qwerty_bindings_migration_version"))
     }
     @Test fun eachKeyboardFamilyOwnsAnIndependentDownSwipeThreshold() {
         assertTrue(actionConfig.contains("KEY_SWIPE_THRESHOLD_DP_QWERTY"))
@@ -949,6 +972,7 @@ class V221SettingsIaAndThemeContractTest {
             "title = \"背景与壁纸\"",
             "title = \"键帽形状\"",
             "title = \"键帽色彩与边框\"",
+            "title = \"单键显示\"",
             "title = \"候选栏\"",
             "title = \"候选展开面板\"",
             "title = \"工具栏图标\"",
@@ -960,6 +984,7 @@ class V221SettingsIaAndThemeContractTest {
             settings.indexOf("title = \"背景与壁纸\""),
             settings.indexOf("title = \"键帽形状\""),
             settings.indexOf("title = \"键帽色彩与边框\""),
+            settings.indexOf("title = \"单键显示\""),
             settings.indexOf("title = \"候选栏\""),
             settings.indexOf("title = \"候选展开面板\""),
             settings.indexOf("title = \"工具栏图标\""),
@@ -988,17 +1013,22 @@ class V221SettingsIaAndThemeContractTest {
         assertFalse(settings.contains("firstTitle = \"选择${'$'}{target.title}壁纸\""))
         assertFalse(settings.contains("secondTitle = \"从 URL 导入${'$'}{target.title}壁纸\""))
     }
-    @Test fun allFoldableGroupsDefaultOpenButRespectPersistedValues() {
+    @Test fun allFoldableGroupsDefaultClosedButRespectPersistedValues() {
         listOf(
             "KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED",
+            "KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED",
+            "KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED",
+            "KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED",
+            "KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED",
             "KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED",
             "KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED"
         ).forEach { key -> assertTrue(settings.contains("prefs.settingsExpandedOrDefault($key)")) }
+        assertTrue(settings.contains("settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, false) else false"))
         assertTrue(settings.contains("val tappingCurrentTab = index == clampedSelectedIndex"))
         assertTrue(settings.contains("if (tappingCurrentTab || doubleTap) {\n                            onCollapseExpandedGroups(index)"))
         assertTrue(settings.contains("1 -> {\n                soundFeedbackExpanded = false\n                hapticFeedbackExpanded = false"))
@@ -1126,13 +1156,14 @@ class V221SettingsRendererThemeContractTest {
             "SettingsSceneShapeTokens.SecondaryOverlay",
             "SettingsSceneShapeTokens.EmphasisCard",
         ).forEach { legacy -> assertFalse("legacy fixed shape remains $legacy", settings.contains(legacy)) }
-        // Destination content is switched immediately without constructing per-card animations.
+        // Destination target moves the bottom-bar capsule first; content commits after the indicator settles.
         assertFalse(settings.contains("val pageContentModifier = Modifier"))
         assertFalse(settings.contains("settingsPageCardFlyIn"))
         assertFalse(settings.contains("selectedSettingsPage"))
-        assertTrue(settings.contains("settingsPage = page"))
+        assertTrue(settings.contains("bottomBarTargetPage = page"))
+        assertTrue(settings.contains("settingsPage = target"))
     }
-    @Test fun legacyBottomReboundTokensRemainPolicyOnlyWhileLiquidUsesBoundedFeedback() {
+    @Test fun legacyBottomReboundTokensRemainPolicyOnlyWhileFrostedUsesBoundedFeedback() {
         val materialFast = SettingsThemeRendererPolicy.bottomReboundStiffness(
             SettingsThemeRendererPolicy.ENGINE_MATERIAL3,
             fastRelease = true
@@ -1154,7 +1185,7 @@ class V221SettingsRendererThemeContractTest {
             settings.indexOf("private fun RowScope.SettingsBottomTab(")
         )
         assertFalse(bar.contains("bottomRebound"))
-        assertFalse(bar.contains("spring("))
+        assertTrue(bar.contains("glassTouchProgress"))
         assertFalse(bar.contains("translationY = -liquidVisual.verticalLiftDp.dp.toPx()"))
         assertFalse(bar.contains("scaleY = liquidVisual.verticalScale"))
     }
@@ -1194,7 +1225,7 @@ class V221SilentBackgroundAndReloadContractTest {
         assertFalse(reloadHooks.contains("appearanceBefore != appearanceAfter ||"))
     }
     @Test fun explicitRestartAvoidsOldCombinedDelay() {
-        assertTrue(reloadHooks.contains("EXPLICIT_RESTART_COALESCE_MS = 40L"))
+        assertTrue(reloadHooks.contains("EXPLICIT_RESTART_COALESCE_MS = 16L"))
         assertTrue(reloadHooks.contains("PROCESS_RESTART_DELAY_MS = 80L"))
         assertTrue(reloadHooks.contains("if (action == ACTION_RESTART_IME) EXPLICIT_RESTART_COALESCE_MS"))
     }
@@ -1354,14 +1385,19 @@ class V221SwipeLabelEditorContractTest {
         assertTrue(settings.contains("swipeOffsetStrokeDownY = 0"))
     }
     @Test fun settingsActivityRefreshLoadsLayoutScopedOffsets() {
-        assertTrue(settings.contains("ActionConfig.getSwipeLabelOffset(true, true, ActionConfig.LABEL_LAYOUT_QWERTY)"))
-        assertTrue(settings.contains("ActionConfig.getSwipeLabelOffset(false, false, ActionConfig.LABEL_LAYOUT_STROKE)"))
+        assertTrue(settings.contains("private fun readSwipeLabelOffsetPref("))
+        assertTrue(settings.contains("): Int = ActionConfig.getSwipeLabelOffset(up, xAxis, layout)"))
+        assertTrue(settings.contains("readSwipeLabelOffsetPref(prefs, true, true, ActionConfig.LABEL_LAYOUT_QWERTY)"))
+        assertTrue(settings.contains("readSwipeLabelOffsetPref(prefs, false, false, ActionConfig.LABEL_LAYOUT_STROKE)"))
     }
-    @Test fun layoutScopedOffsetsMigrateFromLegacyGlobals() {
-        assertTrue(settings.contains("private fun migrateSwipeLabelOffsets("))
-        assertTrue(settings.contains("ActionConfig.swipeLabelOffsetKey(up, xAxis, layout)"))
-        assertTrue(settings.contains("ActionConfig.KEY_SWIPE_LABEL_OFFSET_X"))
-        assertTrue(settings.contains("ActionConfig.KEY_UP_SWIPE_LABEL_OFFSET_X"))
+    @Test fun layoutScopedOffsetsAvoidLegacyGlobalFallbacks() {
+        assertFalse(settings.contains("private fun migrateSwipeLabelOffsets("))
+        assertTrue(config.contains("swipeLabelOffsetKey(up, xAxis, layout)"))
+        assertFalse(config.contains("KEY_SWIPE_LABEL_OFFSET_X"))
+        assertFalse(config.contains("KEY_SWIPE_LABEL_OFFSET_Y"))
+        assertFalse(settings.contains("ActionConfig.KEY_SWIPE_LABEL_OFFSET_X"))
+        assertFalse(settings.contains("ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y"))
+        assertTrue(config.contains("KEY_UP_SWIPE_LABEL_OFFSET_X"))
         assertTrue(config.contains("static int getSwipeLabelOffset(boolean up, boolean xAxis, String layout)"))
         assertTrue(config.contains("runtime != null && runtime.contains(scopedKey)"))
     }
@@ -1392,10 +1428,10 @@ class V221SwipeLabelEditorContractTest {
     @Test fun legacyGlobalOffsetKeysAreNoLongerWrittenDuringNormalSave() {
         val saveBlock = settings.substringAfter("fun performSettingsSave(restartIme: Boolean = false)")
             .substringBefore("broadcast(ActionConfig.ACTION_RELOAD)")
-        assertFalse(saveBlock.contains(".putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X"))
-        assertFalse(saveBlock.contains(".putInt(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y"))
-        assertTrue(settings.contains(".remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_X)"))
-        assertTrue(settings.contains(".remove(ActionConfig.KEY_SWIPE_LABEL_OFFSET_Y)"))
+        assertFalse(saveBlock.contains("KEY_SWIPE_LABEL_OFFSET_X"))
+        assertFalse(saveBlock.contains("KEY_SWIPE_LABEL_OFFSET_Y"))
+        assertFalse(settings.contains("KEY_SWIPE_LABEL_OFFSET_X"))
+        assertFalse(settings.contains("KEY_SWIPE_LABEL_OFFSET_Y"))
     }
 }
 
@@ -1404,7 +1440,7 @@ class V221ThresholdIdleAutosaveContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun thresholdChangesUseLightweightWritesInsteadOfFullSave() {
         val start = settings.indexOf("Section(\"手势阈值\"")
-        val end = settings.indexOf("Section(\"快捷下滑标签外观\"", start)
+        val end = settings.indexOf("Section(\"上下滑文本\"", start)
         assertTrue(start >= 0 && end > start)
         val block = settings.substring(start, end)
         assertTrue(block.contains("KEY_SWIPE_THRESHOLD_DP_QWERTY"))
@@ -1436,13 +1472,16 @@ class DynamicWeTypeRuntimeContractsTest {
     private val activationTracker = File("src/main/java/com/xposed/wetypehook/ModuleActivationTracker.kt").readText()
     private val embeddedSettings = File("src/main/java/com/xposed/wetypehook/WetyperEmbeddedSettings.kt").readText()
     private val activationRevalidator = File("src/main/java/com/kevcore/wetyper/ModernActivationRevalidator.kt").readText()
+    private val reloadTargets = File("src/main/java/com/kevcore/wetyper/ReloadTargetPackages.kt").readText()
+    private val activationBridge = File("src/main/java/com/kevcore/wetyper/ActivationBridgeProvider.kt").readText()
 
     @Test fun reloadBroadcastTargetsIncludeDynamicHookHostWithoutGlobalImplicitConfig() {
         assertTrue(settings.contains("private fun Context.wetypeReloadTargetPackages(): List<String>"))
-        assertTrue(settings.contains("val targets = linkedSetOf<String>()"))
-        assertTrue(settings.contains("ModuleActivationTracker.readStatus(this).sourcePackage"))
-        assertTrue(settings.contains("ActionConfig.statusPrefs(this).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE"))
-        assertTrue(settings.indexOf("ModuleActivationTracker.readStatus(this).sourcePackage") < settings.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
+        assertTrue(settings.contains("return ReloadTargetPackages.resolve(this)"))
+        assertTrue(reloadTargets.contains("val targets = linkedSetOf<String>()"))
+        assertTrue(reloadTargets.contains("ModuleActivationTracker.readStatus(appContext).sourcePackage"))
+        assertTrue(reloadTargets.contains("ActionConfig.statusPrefs(appContext)"))
+        assertTrue(reloadTargets.indexOf("ModuleActivationTracker.readStatus(appContext).sourcePackage") < reloadTargets.indexOf("ActionConfig.TARGET_PACKAGE"))
         assertTrue(settings.contains("wetypeReloadTargetPackages().forEach { targetPackage ->"))
         assertTrue(settings.contains("context.wetypeReloadTargetPackages().forEach { targetPackage ->"))
         assertFalse(settings.contains("sendBroadcast(Intent(intent).setPackage(ActionConfig.TARGET_PACKAGE))"))
@@ -1450,18 +1489,19 @@ class DynamicWeTypeRuntimeContractsTest {
     }
 
     @Test fun embeddedAndActivationRevalidationReloadsUseDynamicTargetsBeforeCanonicalFallback() {
+        val reloadTargets = File("src/main/java/com/kevcore/wetyper/ReloadTargetPackages.kt").readText()
         assertTrue(embeddedSettings.contains("private fun embeddedReloadTargetPackages(context: Context): List<String>"))
-        assertTrue(embeddedSettings.contains("ModuleActivationTracker.readStatus(context).sourcePackage"))
-        assertTrue(embeddedSettings.contains("ActionConfig.statusPrefs(context).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE"))
+        assertTrue(embeddedSettings.contains("return ReloadTargetPackages.resolve(context)"))
         assertTrue(embeddedSettings.contains("embeddedReloadTargetPackages(context).forEach { targetPackage ->"))
         assertTrue(embeddedSettings.contains("context.sendBroadcast(Intent(intent).setPackage(targetPackage))"))
-        assertTrue(embeddedSettings.indexOf("ModuleActivationTracker.readStatus(context).sourcePackage") < embeddedSettings.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
 
         assertTrue(activationRevalidator.contains("private fun restartTargetPackages(context: Context): List<String>"))
-        assertTrue(activationRevalidator.contains("ModuleActivationTracker.readStatus(context).sourcePackage"))
+        assertTrue(activationRevalidator.contains("return ReloadTargetPackages.resolve(context)"))
         assertTrue(activationRevalidator.contains("restartTargetPackages(context).forEach { targetPackage ->"))
         assertTrue(activationRevalidator.contains("context.sendBroadcast(Intent(intent).setPackage(targetPackage))"))
-        assertTrue(activationRevalidator.indexOf("ModuleActivationTracker.readStatus(context).sourcePackage") < activationRevalidator.indexOf("targets += ActionConfig.TARGET_PACKAGE"))
+        assertTrue(reloadTargets.contains("ModuleActivationTracker.readStatus(appContext).sourcePackage"))
+        assertTrue(reloadTargets.contains("ActionConfig.statusPrefs(appContext)"))
+        assertTrue(reloadTargets.indexOf("ModuleActivationTracker.readStatus(appContext).sourcePackage") < reloadTargets.indexOf("ActionConfig.TARGET_PACKAGE"))
     }
 
     @Test fun hookContextBindsByRuntimeMarkersForRenamedWeTypeHosts() {
@@ -1471,7 +1511,7 @@ class DynamicWeTypeRuntimeContractsTest {
         )
         assertTrue(actionConfig.contains("private static final String[] WETYPE_RUNTIME_MARKERS"))
         assertTrue(bind.contains("!isWeTypeRuntimeContext(context)"))
-        assertTrue(actionConfig.contains("TARGET_PACKAGE.equals(context.getPackageName())"))
+        assertFalse(bind.contains("TARGET_PACKAGE.equals(context.getPackageName())"))
         assertTrue(actionConfig.contains("Class.forName(marker, false, loader)"))
         assertTrue(actionConfig.contains("com.tencent.wetype.plugin.hld.WxHldService"))
         assertTrue(actionConfig.contains("com.tencent.wetype.plugin.hld.clipboard.ImeClipboardScrollView"))
@@ -1484,6 +1524,15 @@ class DynamicWeTypeRuntimeContractsTest {
         assertTrue(activationTracker.contains("val statusIsNewer = lastHookActiveAt > lastActivatedAt"))
         assertTrue(activationTracker.contains("statusPrefs.getString(KEY_LAST_ACTIVE_PACKAGE, null)"))
         assertTrue(activationTracker.contains("maxOf(lastActivatedAt, lastHookActiveAt)"))
+    }
+
+    @Test fun activationBridgeAcceptsRuntimeObservedRenamedWeTypeHosts() {
+        assertTrue(activationBridge.contains("runtimeTrustedCallerPackages(ctx)"))
+        assertTrue(activationBridge.contains("ModuleActivationTracker.readStatus(ctx).sourcePackage"))
+        assertTrue(activationBridge.contains("ActionConfig.KEY_LAST_ACTIVE_PACKAGE"))
+        assertTrue(activationBridge.contains("callerLooksLikeWeType(pm, callerPackage)"))
+        assertTrue(activationBridge.contains("PackageManager.GET_SERVICES"))
+        assertFalse(activationBridge.contains("callerPackages.any { it in TRUSTED_PACKAGES }"))
     }
 }
 
@@ -1635,7 +1684,7 @@ class V221TopbarCapsuleContractTest {
         assertTrue(searchStart >= 0 && searchEnd > searchStart)
         val searchBlock = settings.substring(searchStart, searchEnd)
         assertFalse(searchBlock.contains("shape = RoundedCornerShape(999.dp)"))
-        assertTrue(searchBlock.contains(".animateContentSize(animationSpec = spring"))
+        assertFalse(searchBlock.contains(".animateContentSize("))
         assertTrue(settings.contains("val shape = SettingsSceneShapeTokens.control(miuix)"))
         assertTrue(settings.contains("val buttonShape = SettingsSceneShapeTokens.Capsule"))
         assertTrue(settings.contains("kind = TopbarLineIconKind.Tune"))
@@ -1681,15 +1730,16 @@ class V222FinalSettingsRequirementsContractTest {
         }
         assertTrue(bar.contains("LocalSettingsRenderQuality.current.coerceIn(0, 2)"))
         assertTrue(bar.contains("val effectiveQuality = renderQuality"))
-        assertTrue(bar.contains("effects = { blur(blurRadius.toPx()) }"))
-        assertFalse(bar.contains("rememberCombinedBackdrop"))
+        assertTrue(bar.contains("blur(blurRadius.toPx() * 0.72f)"))
+        assertFalse(bar.contains("rememberCombinedBackdrop("))
+        assertTrue(bar.contains("SettingsBottomTabVisual("))
         assertFalse(bar.contains("SettingsBottomTabGhost("))
         assertEquals(1, Regex("\\.drawBackdrop\\(").findAll(bar).count())
         assertEquals(0, Regex("lens\\(").findAll(bar).count())
         assertFalse(bar.contains("interactionLiftProgress"))
         assertFalse(bar.contains("bottomGlowModel"))
         assertFalse(bar.contains("drawSpecularEdge"))
-        assertTrue(bar.contains("val useGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
+        assertTrue(bar.contains("val useFrostedGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
         assertFalse(bar.contains("symmetricLift"))
         assertFalse(bar.contains("translationY = -liquidVisual.verticalLiftDp.dp.toPx()"))
         assertFalse(bar.contains("scaleY = liquidVisual.verticalScale"))
@@ -1766,7 +1816,7 @@ class V223SettingsUxContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun thresholdEditorShowsOnlySelectedKeyboardWhileKeepingScopedValues() {
         val start = settings.indexOf("Section(\"手势阈值\"")
-        val end = settings.indexOf("Section(\"快捷下滑标签外观\"", start)
+        val end = settings.indexOf("Section(\"上下滑文本\"", start)
         assertTrue(start >= 0 && end > start)
         val block = settings.substring(start, end)
         assertTrue(block.contains("when (actionKeyboardTab.coerceIn(0, 2))"))
@@ -1922,7 +1972,8 @@ class V226SettingsPolishContractTest {
         assertFalse(settings.contains("AnimatedVisibility(\n                        visible = pageContentVisible"))
     }
     @Test fun bottomBarSwitchAvoidsAnimatedScrollAndIndicatorHotPathAllocation() {
-        assertTrue(settings.contains("yield()\n                        listState.scrollToItem(0)"))
+        assertTrue(settings.contains("scope.launch(start = CoroutineStart.UNDISPATCHED) {\n                        listState.scrollToItem(0)"))
+        assertFalse(settings.contains("yield()\n                        listState.scrollToItem(0)"))
         assertFalse(settings.contains("pageSwitchJob = scope.launch {\n                        if (listState.firstVisibleItemIndex"))
         assertTrue(indicator.contains("Allocation-free hot-path"))
         assertTrue(indicator.contains("val itemWidth = (containerWidthPx - 2f * padding)"))
@@ -1968,7 +2019,7 @@ class V226SettingsPolishContractTest {
     @Test fun swipeThresholdIsTwentyToSixtyAcrossUiAndRuntimeCoercion() {
         assertTrue(actionConfig.contains("MIN_SWIPE_THRESHOLD_DP = 20"))
         assertTrue(actionConfig.contains("MAX_SWIPE_THRESHOLD_DP = 60"))
-        val threshold = settings.substring(settings.indexOf("Section(\"手势阈值\""), settings.indexOf("Section(\"快捷下滑标签外观\""))
+        val threshold = settings.substring(settings.indexOf("Section(\"手势阈值\""), settings.indexOf("Section(\"上下滑文本\""))
         assertTrue(threshold.contains("min = 20"))
         assertTrue(threshold.contains("max = 60"))
         assertTrue(actionConfig.contains("static int coerceSwipeThresholdDp(int value)"))
@@ -2019,11 +2070,12 @@ class V226SettingsPolishContractTest {
         assertTrue(settings.contains("SettingsInterfaceEffectCard("))
         assertTrue(settings.contains("private fun BottomBarEffectDialog("))
         assertTrue(settings.contains("M3Text(\"界面效果\""))
-        assertTrue(settings.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, settingsBottomBarEffect)"))
+        assertTrue(settings.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, requestedEffect)"))
+        assertTrue(settings.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, safeRecoveredEffect)"))
         assertTrue(settings.contains("effectType = settingsBottomBarEffect"))
         assertTrue(settings.contains("SettingsSurfaceMaterialPolicy.plan(\n            settingsBottomBarEffect"))
         assertTrue(settings.contains("SettingsBottomBarMaterialPolicy.plan("))
-        assertTrue(settings.contains("跟随 UI / 实色 tonal"))
+        assertTrue(settings.contains("\"实色\""))
         assertTrue(settings.contains("\"毛玻璃\""))
         assertFalse(settings.contains("\"液态玻璃\""))
         assertFalse(settings.contains("\"动态浮光\""))
@@ -2044,8 +2096,8 @@ class V226TabletLandscapeContractTest {
         assertFalse(SettingsTabletLayoutPolicy.usesTwoPane(599, 400))
         assertTrue(SettingsTabletLayoutPolicy.usesTwoPane(600, 400))
         assertTrue(SettingsTabletLayoutPolicy.usesTwoPane(720, 1000))
-        assertEquals(1344, SettingsTabletLayoutPolicy.contentWidthDp(1400))
-        assertEquals(1344, SettingsTabletLayoutPolicy.headerWidthDp(1400))
+        assertEquals(1384, SettingsTabletLayoutPolicy.contentWidthDp(1400))
+        assertEquals(1384, SettingsTabletLayoutPolicy.headerWidthDp(1400))
         assertEquals(560, SettingsTabletLayoutPolicy.bottomBarWidthDp(1400))
         assertEquals(411, SettingsTabletLayoutPolicy.bottomBarWidthDp(443))
     }
@@ -2054,8 +2106,8 @@ class V226TabletLandscapeContractTest {
         assertTrue(SettingsTabletLayoutPolicy.usesAppearanceLandscapePair(599, 400))
         assertFalse(SettingsTabletLayoutPolicy.usesAppearanceLandscapePair(479, 360))
         assertFalse(SettingsTabletLayoutPolicy.usesAppearanceLandscapePair(600, 800))
-        assertEquals(12, SettingsTabletLayoutPolicy.appearancePaneGapDp(600))
-        assertEquals(18, SettingsTabletLayoutPolicy.appearancePaneGapDp(720))
+        assertEquals(10, SettingsTabletLayoutPolicy.appearancePaneGapDp(600))
+        assertEquals(14, SettingsTabletLayoutPolicy.appearancePaneGapDp(720))
         assertTrue(SettingsTabletLayoutPolicy.appearanceActionsStacked(339))
         assertFalse(SettingsTabletLayoutPolicy.appearanceActionsStacked(340))
         assertTrue(settings.contains("val appearanceTwoPane = responsiveTwoPane ||"))
@@ -2065,7 +2117,7 @@ class V226TabletLandscapeContractTest {
         assertTrue(settings.contains("ResponsiveSettingsTwoColumnLayout(enabled = responsiveTwoPane, left = {"))
         assertTrue(settings.contains("Section(\"快捷手势键位图\""))
         assertTrue(settings.contains("Section(\"手势阈值\""))
-        assertTrue(settings.contains("}, right = {\n                Section(\"快捷下滑标签外观\""))
+        assertTrue(settings.contains("}, right = {\n                Section(\"上下滑文本\""))
         assertTrue(settings.contains("if (!enabled) {\n        Column(Modifier.fillMaxWidth())"))
     }
     @Test fun wideShellUsesBoundedContentHeaderAndFloatingBar() {
@@ -2254,8 +2306,10 @@ class V230ResponsiveSettingsLayoutContractTest {
         assertFalse(settings.contains("isTabletLandscape"))
     }
     @Test fun wideShellGrowsPastOld1180LimitWhileTextHeavyPagesStayReadable() {
-        assertEquals(1344, SettingsTabletLayoutPolicy.contentWidthDp(1400))
-        assertEquals(1544, SettingsTabletLayoutPolicy.contentWidthDp(1600))
+        assertEquals(1384, SettingsTabletLayoutPolicy.contentWidthDp(1400))
+        assertEquals(1584, SettingsTabletLayoutPolicy.contentWidthDp(1600))
+        assertEquals(2184, SettingsTabletLayoutPolicy.contentWidthDp(2200))
+        assertEquals(2184, SettingsTabletLayoutPolicy.headerWidthDp(2200))
         assertEquals(1120, SettingsTabletLayoutPolicy.readingContentWidthDp(1400))
         assertEquals(411, SettingsTabletLayoutPolicy.bottomBarWidthDp(443))
         assertEquals(560, SettingsTabletLayoutPolicy.bottomBarWidthDp(900))
@@ -2269,7 +2323,7 @@ class V230ResponsiveSettingsLayoutContractTest {
         )
         assertTrue(layout.contains("if (!enabled)"))
         assertTrue(layout.contains("Column(Modifier.fillMaxWidth())"))
-        assertTrue(layout.contains("Arrangement.spacedBy(SettingsTabletLayoutPolicy.TABLET_PANE_GAP_DP.dp)"))
+        assertTrue(layout.contains("Arrangement.spacedBy(SettingsTabletLayoutPolicy.twoPaneGapDp(widthDp).dp)"))
         assertTrue(layout.contains("widthIn(min = 0.dp)"))
     }
     @Test fun responsiveTextAvoidsFixedCardHeightsAndSingleLineSectionLabels() {
@@ -2304,7 +2358,31 @@ class V231AppearanceAboutResponsiveLayoutContractTest {
         assertTrue(appearance.contains("ResponsiveAppearanceSettingsGrid("))
         assertTrue(appearance.contains("enabled = responsiveTwoPane"))
         assertTrue(appearance.contains("contentEdgeToEdge = true"))
-        assertEquals(10, Regex("ExpandableSettingsGroup\\(").findAll(appearance).count())
+        assertEquals(11, Regex("ExpandableSettingsGroup\\(").findAll(appearance).count())
+        listOf(
+            "title = \"窗口与边缘\"",
+            "title = \"背景与壁纸\"",
+            "title = \"键帽形状\"",
+            "title = \"键帽色彩与边框\"",
+            "title = \"单键显示\"",
+            "title = \"候选栏\"",
+            "title = \"候选展开面板\"",
+            "title = \"按键气泡\"",
+            "title = \"工具栏图标\"",
+            "title = \"系统底栏\"",
+            "title = \"Logo 与字体\"",
+            "AppearanceWindowEffectsCard(",
+            "WallpaperTaskCard(",
+            "GradientSettingsCard(",
+            "KeyDisplayColorEditorCard(",
+            "KeyDisplayVisualEditorCard(",
+            "PunctuationOffsetCard(",
+            "ExpandedCandidateAppearanceSettings(",
+            "BackgroundColorPrefRow(",
+            "SliderPrefRow(",
+            "FontModeChoiceCard(",
+            "InlineSegmentedTabs("
+        ).forEach { assertTrue("missing appearance block: $it", appearance.contains(it)) }
         val grid = settings.substring(
             settings.indexOf("private fun ResponsiveAppearanceSettingsGrid("),
             settings.indexOf("private fun TopbarStatusCapsule(")
@@ -2420,19 +2498,21 @@ class V249PerformanceAndOpaqueSurfaceContractTest {
     }
     @Test fun cardAndPreviewMaterialsUseHazeWhenAvailableAndVisibleFallbackOtherwise() {
         assertTrue(settings.contains("val glassPrimary = materialTokens.allowBlur"))
-        assertTrue(settings.contains("val hazeActive = glassPrimary && backgroundEnabled && hazeState != null"))
+        assertTrue(settings.contains("val hazeActive = materialTokens.allowBlur && backgroundEnabled && hazeState != null"))
+        assertFalse(settings.contains("val hazeActive = glassPrimary && backgroundEnabled && hazeState != null"))
         assertFalse(settings.contains("if (liquidPrimary && sharedBackdrop != null)"))
         assertFalse(settings.contains("dynamicPrimary -> Color.Transparent"))
         assertTrue(settings.contains("glassPrimary -> colors.surface.copy(alpha = materialTokens.fallbackSurfaceAlpha)"))
         val toolbox = settings.substringAfter("private fun ToolboxItemSurface(").substringBefore("private fun DebugField(")
         assertFalse(toolbox.contains("lens("))
+        assertTrue(toolbox.contains("Modifier.settingsSceneMaterial("))
         assertTrue(settings.contains("val previewShape = SettingsSceneShapeTokens.card(miuix, soft = true)"))
         assertTrue(settings.contains("ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth())"))
         assertTrue(settings.contains(".clip(previewShape)"))
         assertTrue(settings.contains("val glassChrome = LocalSettingsBackgroundEnabled.current &&"))
         assertTrue(settings.contains("Modifier.background(containerColor)"))
         assertTrue(settings.contains("containerColor = Color.Transparent"))
-        assertTrue(settings.contains("bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop("))
+        assertTrue(settings.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
         assertTrue(settings.contains("backdrop = backdrop"))
         assertTrue(settings.contains("if (glassChrome) {"))
         assertTrue(settings.contains("settingsSecondarySurfaceMaterial(containerColor, unifiedShape)"))
@@ -2556,22 +2636,20 @@ class V254RemainingSettingsUiContractTest {
         assertFalse(grid.contains("forcedLeftIndex"))
         assertFalse(grid.contains("forcedRightIndex"))
     }
-    @Test fun liquidGlassUsesRestrainedLayeringWhileKeepingQualityStrategy() {
+    @Test fun frostedGlassUsesRestrainedLayeringWhileKeepingQualityStrategy() {
         val bar = settings.substring(
             settings.indexOf("private fun FloatingSettingsBottomBar("),
             settings.indexOf("private fun RowScope.SettingsBottomTab(", settings.indexOf("private fun FloatingSettingsBottomBar("))
         )
-        assertFalse(bar.contains("liquidVisual.edgeAlpha"))
-        assertFalse(bar.contains("liquidVisual.innerHighlightAlpha"))
-        assertFalse(bar.contains("liquidVisual.chromaticAberration"))
+        assertFalse(bar.contains("liquidVisualModel"))
         assertTrue(bar.contains("val effectiveQuality = renderQuality"))
-        assertFalse(bar.contains("bottomBarMaterialPlan.drawLiquidSurface"))
+        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface"))
         assertFalse(bar.contains("interactionProgress = if (draggedSelection != null) 1f else 0f"))
-        assertFalse(bar.contains("chromaticAberration = liquidVisual.chromaticAberration"))
+        assertFalse(bar.contains("chromaticAberration"))
         assertFalse(bar.contains("interactionLifted"))
         assertFalse(bar.contains("translationY = -liquidVisual.verticalLiftDp.dp.toPx()"))
         assertFalse(bar.contains("scaleY = liquidVisual.verticalScale"))
-        assertFalse(bar.contains("rememberCombinedBackdrop"))
+        assertFalse(bar.contains("rememberCombinedBackdrop("))
         assertFalse(bar.contains("SettingsBottomTabGhost("))
         assertFalse(bar.contains("selectedPosition.snapTo(previewPosition.coerceIn(0f, labels.lastIndex.toFloat()))"))
         assertFalse(bar.contains("velocity * 0.75f"))
@@ -2620,11 +2698,9 @@ class V258SettingsStructureAndAlignmentContractTest {
         val start = settings.indexOf("private fun FloatingSettingsBottomBar(")
         val end = settings.indexOf("private fun RowScope.SettingsBottomTab(", start)
         val bar = settings.substring(start, end)
-        assertFalse(bar.contains("liquidVisual.edgeAlpha"))
-        assertFalse(bar.contains("liquidVisual.innerHighlightAlpha"))
-        assertFalse(bar.contains("liquidVisual.chromaticAberration"))
-        assertFalse(bar.contains("bottomBarMaterialPlan.drawLiquidSurface"))
-        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop("))
+        assertFalse(bar.contains("liquidVisualModel"))
+        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface"))
+        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
         assertFalse(bar.contains("colors.primaryContainer.copy(alpha = if (effectiveQuality == 0) 0.90f else 0.78f)"))
         assertFalse(bar.contains("colors.primaryContainer.copy(alpha = 0.82f)"))
         assertFalse(bar.contains("v181LiquidHighlightAlpha"))
@@ -2687,7 +2763,9 @@ class V260RuntimeDefaultsClipboardAndCapsuleContractTest {
         assertTrue(block.contains("HostRuntimeDefaultsResult.Failure"))
         assertFalse(block.contains("applyFactoryDefaults(prefs)"))
         assertTrue(settings.contains("现场读取当前被 Hook 的微信输入法资源"))
-        assertTrue(defaultsBridge.contains("setPackage(HostRuntimeDefaultsProtocol.HOST_PACKAGE)"))
+        assertTrue(defaultsBridge.contains("ReloadTargetPackages.resolve(appContext).forEach { hostPackage ->"))
+        assertTrue(defaultsBridge.contains("appContext.sendBroadcast(Intent(request).setPackage(hostPackage))"))
+        assertTrue(defaultsBridge.contains("WeTypeRuntimeIdentity.isRuntimeContext(context)"))
         assertTrue(defaultsBridge.contains("WeTypeSettings.readHostRuntimeDefaults"))
         assertTrue(mainHook.contains("HostRuntimeDefaultsHostBridge.install(context)"))
     }
@@ -2846,7 +2924,16 @@ class V262ModernPanelBehaviorContractTest {
         assertTrue(actionConfig.contains("DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED = false"))
         assertTrue(actionConfig.contains("DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED = false"))
         assertTrue(actionConfig.contains("DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED = false"))
-        assertTrue(panel.contains("if (!ModernActionSettings.isModuleActivated()) return@hookAfter"))
+        assertTrue(panel.contains("if (!ModernActionSettings.isPanelBehaviorEnabled()) return@hookAfter"))
+        assertTrue(panel.contains("private fun isClipboardBehaviorEnabled(): Boolean"))
+        assertTrue(panel.contains("private fun isEmojiBehaviorEnabled(): Boolean"))
+        assertTrue(panel.contains("val needsClipboard = isClipboardBehaviorEnabled()"))
+        assertTrue(panel.contains("val hookCount = (if (needsClipboard && !clipboardInstalled) hookClipboard(classLoader) else 0) +"))
+        assertTrue(panel.contains("private var clipboardInstalled = false"))
+        assertTrue(panel.contains("private var emojiInstalled = false"))
+        assertTrue(panel.contains("if ((!needsClipboard || clipboardInstalled) && (!needsEmoji || emojiInstalled)) return"))
+        assertFalse(panel.contains("private var installed = false"))
+        assertTrue(panel.contains("will retry"))
     }
 }
 
@@ -3002,12 +3089,18 @@ class V264OppoBottomPersistenceContractTest {
     private val runtime = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
     @Test fun initializationUsesPersistentMarkerAndTreatsExistingBooleanAsAuthoritative() {
         assertTrue(actionConfig.contains("KEY_OPPO_BOTTOM_INITIALIZED = \"oppo_bottom_initialized_v264\""))
-        val defaults = settings.substringAfter("private fun ensureDefaults").substringBefore("private fun migrateActionDefaults")
+        val defaults = settings.substringAfter("private fun ensureDefaults").substringBefore("private fun cleanupDefaultFeedbackPrefs")
         assertTrue(defaults.contains("prefs.contains(ActionConfig.KEY_OPPO_BOTTOM_ENABLED)"))
         assertTrue(defaults.contains("OppoBottomBarPolicy.initializationDecision("))
         assertTrue(defaults.contains("prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, false)"))
         assertTrue(defaults.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)"))
         assertFalse(defaults.contains("remove(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED"))
+        assertFalse(defaults.contains("putMissingInt"))
+        assertFalse(defaults.contains("putMissingBoolean"))
+        assertFalse(defaults.contains("putMissingString"))
+        assertFalse(defaults.contains("editor.putBoolean(ActionConfig.KEY_HAPTIC_ENABLED"))
+        assertFalse(defaults.contains("editor.putBoolean(ActionConfig.KEY_SOUND_ENABLED"))
+        assertFalse(defaults.contains("editor.putBoolean(ActionConfig.KEY_MODULE_USER_ENABLED"))
     }
     @Test fun cancelableTypeSelectionPersistsBothMarkersAndMutualExclusion() {
         val group = settings.substringAfter("ExpandableSettingsGroup(\n                                title = \"系统底栏\"")
@@ -3135,9 +3228,10 @@ class V266CollapsibleExperimentalAndColorPickerContractTest {
         assertFalse(settings.contains("收起背景图片设置"))
         assertFalse(settings.contains("展开背景图片设置"))
     }
-    @Test fun experimentalFeaturesAreOnePersistedDefaultOpenCard() {
+    @Test fun experimentalFeaturesAreOnePersistedDefaultClosedCard() {
         assertTrue(settings.contains("KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED = \"settings_experimental_features_expanded_v266\""))
         assertTrue(settings.contains("prefs.settingsExpandedOrDefault(KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED)"))
+        assertTrue(settings.contains("settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, false) else false"))
         assertTrue(settings.contains("putBoolean(KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED, expanded)"))
         val reset = settings.substringAfter("private fun resetAppearance(")
             .substringBefore("private fun syncPersonalizationPrefs(")
@@ -3363,7 +3457,7 @@ class V266ModernHookOwnershipContractTest {
     }
     @Test fun candidateVisualsHaveOneModernInstallPath() {
         val install = mainHook.substringAfter("private fun installWeTypeHooks(")
-            .substringBefore("private fun installOppoTransparentNavigationBarHookIfEnabled")
+            .substringBefore("private fun installUniversalTransparentNavigationBarHookIfEnabled")
         listOf(
             "hookWeTypeCandidateBackgroundLeftMargin()",
             "hookWeTypeCandidatePinyinLeftMargin()"
@@ -3417,7 +3511,9 @@ class V266SettingsTitleAlignmentContractTest {
             .substringBefore("title = \"Logo 与字体\"")
         assertTrue(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
         assertTrue(group.contains("ToolboxItemSurface("))
-        assertTrue(group.contains("M3Divider(colors)"))
+        assertTrue(group.split("ToolboxItemSurface(").size - 1 >= 2)
+        assertTrue(group.contains("M3Text(\"适配类型\""))
+        assertTrue(group.contains("M3Text(\"图标替换\""))
         assertTrue(group.contains("再次点击当前类型可关闭对应底栏优化"))
         assertFalse(group.contains("MiuiKeyboardBottomBarCard("))
         assertFalse(group.contains("OppoOnePlusKeyboardBottomBarCard("))
@@ -3425,7 +3521,8 @@ class V266SettingsTitleAlignmentContractTest {
     @Test fun legacyFourPageContractsRemainPresent() {
         assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"关于\") }"))
         assertTrue(settings.contains("var settingsPage by rememberSaveable { mutableIntStateOf(0) }"))
-        assertTrue(settings.contains("selectedIndex = settingsPage.coerceIn(0, settingsPageLabels.lastIndex)"))
+        assertTrue(settings.contains("selectedIndex = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex)"))
+        assertTrue(settings.contains("targetValue = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat()"))
         assertTrue(settings.contains("if (settingsPage == 3)"))
         assertTrue(settings.contains("SettingsInterfaceEffectCard("))
         assertTrue(settings.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
@@ -3439,10 +3536,10 @@ class V266SettingsTitleHierarchyAuditContractTest {
         val page = settings.substringAfter("0 -> {").substringBefore("1 -> {")
         assertTrue(page.contains("Section(\"快捷手势键位图\""))
         assertTrue(page.contains("Section(\"手势阈值\""))
-        assertTrue(page.contains("Section(\"快捷下滑标签外观\""))
+        assertTrue(page.contains("Section(\"上下滑文本\""))
         assertFalse(page.contains("M3Text(\"快捷手势键位图\""))
         assertFalse(page.contains("M3Text(\"手势阈值\""))
-        assertFalse(page.contains("M3Text(\"快捷下滑标签外观\""))
+        assertFalse(page.contains("M3Text(\"上下滑文本\""))
     }
     @Test fun panelPageUsesBroadSectionThenSpecificExpandableFunction() {
         val page = settings.substringAfter("                            1 -> {")
@@ -3752,9 +3849,13 @@ class V267DynamicColorSettingsIntegrationContractTest {
         listOf(
             "KEY_UI_LIGHT_BG_COLOR", "KEY_UI_DARK_BG_COLOR", "KEY_UI_LIGHT_BG_COLOR_2", "KEY_UI_DARK_BG_COLOR_2",
             "KEY_UI_LIGHT_KEY_COLOR", "KEY_UI_DARK_KEY_COLOR", "KEY_UI_LIGHT_FUNCTION_KEY_COLOR", "KEY_UI_DARK_FUNCTION_KEY_COLOR",
-            "KEY_UI_LIGHT_SEND_KEY_COLOR", "KEY_UI_DARK_SEND_KEY_COLOR", "KEY_UI_LIGHT_KEY_PRESSED_COLOR", "KEY_UI_DARK_KEY_PRESSED_COLOR",
-            "KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR", "KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR", "KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR", "KEY_UI_DARK_SEND_KEY_PRESSED_COLOR",
+            "KEY_UI_LIGHT_SEARCH_KEY_COLOR", "KEY_UI_DARK_SEARCH_KEY_COLOR", "KEY_UI_LIGHT_SEND_KEY_COLOR", "KEY_UI_DARK_SEND_KEY_COLOR",
+            "KEY_UI_LIGHT_KEY_PRESSED_COLOR", "KEY_UI_DARK_KEY_PRESSED_COLOR",
+            "KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR", "KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR",
+            "KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR", "KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR",
+            "KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR", "KEY_UI_DARK_SEND_KEY_PRESSED_COLOR",
             "KEY_UI_LIGHT_KEY_SHADOW_COLOR", "KEY_UI_DARK_KEY_SHADOW_COLOR", "KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR", "KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR",
+            "KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR", "KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR",
             "KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR", "KEY_UI_DARK_SEND_KEY_SHADOW_COLOR", "KEY_UI_LIGHT_KEY_BORDER_COLOR", "KEY_UI_DARK_KEY_BORDER_COLOR",
             "KEY_UI_CANDIDATE_COLOR_LIGHT", "KEY_UI_CANDIDATE_COLOR_DARK", "KEY_UI_CANDIDATE_BG_COLOR_LIGHT", "KEY_UI_CANDIDATE_BG_COLOR_DARK",
             "KEY_UP_SWIPE_LABEL_COLOR_LIGHT", "KEY_DOWN_SWIPE_LABEL_COLOR_DARK"
@@ -3784,6 +3885,7 @@ class V267DynamicColorSettingsIntegrationContractTest {
         assertTrue(settings.contains("copyExpression(ActionConfig.KEY_UI_BRAND_COLOR, \"appearance_color_theme_color\")"))
         assertTrue(settings.contains("copyExpression(ActionConfig.KEY_UI_LIGHT_KEY_PRESSED_COLOR, \"appearance_color_key_pressed_light\")"))
         assertTrue(settings.contains("copyExpression(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR, \"appearance_color_function_key_pressed_dark\")"))
+        assertTrue(settings.contains("copyExpression(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, \"appearance_color_search_key_pressed_light\")"))
         assertTrue(settings.contains("copyExpression(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, \"appearance_color_send_key_pressed_light\")"))
         assertTrue(settings.contains("copyExpression(sourceColorDark, \"\${targetPrefix}_color_dark\")"))
         assertTrue(settings.contains("copyExpandedSurface(ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK"))
@@ -3801,44 +3903,43 @@ class V267DynamicColorSettingsIntegrationContractTest {
 class V267GlobalInterfaceMaterialContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val searchPolicy = File("src/main/java/com/kevcore/wetyper/SettingsSearchIndexPolicy.kt").readText()
-    private val fullCaps = SettingsSurfaceMaterialPolicy.Capabilities(
-        backdropAvailable = true,
-        renderEffectAvailable = true,
-        runtimeShaderAvailable = true,
-        highQualityAllowed = true,
-        singleSharedBackdropAvailable = true
-    )
-    @Test fun canonicalMigrationPrefersExplicitBottomBarKeyAndPersistsMarker() {
-        assertEquals(
-            SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS,
-            SettingsSurfaceMaterialPolicy.migrateCanonicalEffect(null, true)
-        )
-        assertEquals(
-            SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID,
-            SettingsSurfaceMaterialPolicy.migrateCanonicalEffect(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, true)
-        )
-        assertEquals(
-            SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS,
-            SettingsSurfaceMaterialPolicy.migrateCanonicalEffect(SettingsSurfaceMaterialPolicy.EFFECT_DYNAMIC_GLOW, false)
-        )
-        assertTrue(settings.contains("KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED"))
-        assertTrue(settings.contains("migrateAndPersistSettingsMaterialSettings"))
+    @Test fun canonicalEffectPersistsOnlyCurrentKeyAndStartupMarker() {
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(0))
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(1))
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(2))
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(3))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(0))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(1))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(2))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(3))
+        assertFalse(settings.contains("KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED"))
+        assertFalse(settings.contains("settings_card_glass_enabled"))
+        assertTrue(settings.contains("applyAndPersistSettingsMaterialStartupPolicy"))
         assertTrue(settings.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, decision.effectiveEffect)"))
-        assertTrue(settings.contains("putBoolean(\"settings_card_glass_enabled\", decision.cardGlassEnabled)"))
+        assertTrue(settings.contains("putBoolean(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER, true)"))
     }
-    @Test fun fourModesUseSinglePlanAndLiquidFallsBackConsistentlyWithoutSharedBackdrop() {
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, SettingsSurfaceMaterialPolicy.plan(0, fullCaps).effectiveRenderer)
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, SettingsSurfaceMaterialPolicy.plan(1, fullCaps).effectiveRenderer)
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, SettingsSurfaceMaterialPolicy.plan(2, fullCaps).effectiveRenderer)
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, SettingsSurfaceMaterialPolicy.plan(3, fullCaps).effectiveRenderer)
-        val fallback = SettingsSurfaceMaterialPolicy.plan(
-            SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS,
-            fullCaps.copy(singleSharedBackdropAvailable = false)
-        )
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, fallback.effectiveRenderer)
-        assertFalse(fallback.degradedFromLiquid)
-        assertEquals(1, fallback.maxBackdropSourceCount)
-        assertFalse(fallback.expensiveNestedBackdropAllowed)
+    @Test fun cardBlurReaderDoesNotPersistDefaultCompatibilityValue() {
+        assertFalse(settings.contains("readAndMigrateSettingsCardBlurPercent"))
+        val reader = settings.substringAfter("private fun readSettingsCardBlurPercent")
+            .substringBefore("private const val KEY_SETTINGS_RENDER_QUALITY")
+        assertTrue(reader.contains("SettingsBlurPreferencePolicy.sanitizePercent"))
+        assertFalse(reader.contains("prefs.edit()"))
+        assertFalse(reader.contains("putInt(KEY_SETTINGS_CARD_BLUR_AMOUNT"))
+    }
+    @Test fun twoVisibleModesUseSinglePlanAndLegacyValuesRecoverSafely() {
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, SettingsSurfaceMaterialPolicy.plan(0).effectiveRenderer)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, SettingsSurfaceMaterialPolicy.plan(1).effectiveRenderer)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, SettingsSurfaceMaterialPolicy.plan(2).effectiveRenderer)
+        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(3))
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, SettingsSurfaceMaterialPolicy.plan(3).effectiveRenderer)
+        val frosted = SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, frosted.effectiveRenderer)
+        assertEquals(1, frosted.maxHazeSourceCount)
+        assertFalse(SettingsSurfaceMaterialPolicy.plan(2).usesHazeSource)
+        assertTrue(SettingsSurfaceMaterialPolicy.plan(1).usesHazeSource)
+        val fallback = SettingsSurfaceMaterialPolicy.plan(2)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, fallback.effectiveRenderer)
+        assertFalse(fallback.expensiveNestedHazeAllowed)
     }
     @Test fun sourceHasUniqueVisibleInterfaceEffectEntryAndLegacyEntriesAreGone() {
         assertEquals(2, Regex("SettingsInterfaceEffectCard\\(").findAll(settings).count())
@@ -3848,17 +3949,20 @@ class V267GlobalInterfaceMaterialContractTest {
         assertFalse(settings.contains("SettingsCardMaterialTaskCard("))
         assertTrue(settings.contains("var settingsBottomBarEffect by remember"))
         assertFalse(settings.contains("var showBottomBarEffectDialog by remember"))
-        assertTrue(searchPolicy.contains("\"卡片材质\""))
-        assertTrue(searchPolicy.contains("\"悬浮底栏效果\""))
+        assertFalse(searchPolicy.contains("\"液态玻璃\""))
+        assertFalse(searchPolicy.contains("\"悬浮底栏效果\""))
     }
     @Test fun interfaceEffectSwitchDefersRendererMutationUntilAfterPopupDismiss() {
         val selectBlock = settings.substringAfter("onEffectSelect = { effect ->")
-            .substringBefore("onBlurPresetChange = { index ->")
+            .substringBefore("onCardBlurChange = { percent ->")
         assertTrue(selectBlock.contains("showInterfaceEffectMenu = false"))
-        assertTrue(selectBlock.contains("scope.launch"))
-        assertTrue(selectBlock.contains("yield()"))
-        assertTrue(selectBlock.contains("settingsBottomBarEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)"))
-        assertTrue(selectBlock.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, settingsBottomBarEffect)"))
+        assertTrue(selectBlock.contains("val requestedEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)"))
+        assertTrue(selectBlock.contains("settingsBottomBarEffect = requestedEffect"))
+        assertTrue(selectBlock.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, requestedEffect)"))
+        assertTrue(selectBlock.contains(".apply()"))
+        assertTrue(selectBlock.contains("scope.launch(start = CoroutineStart.UNDISPATCHED)"))
+        assertFalse(selectBlock.contains("yield()"))
+        assertFalse(selectBlock.contains(".commit()"))
         assertTrue(selectBlock.contains("stage = \"user_interface_effect_select\""))
     }
     @Test fun effectStrengthControlsArePersistedCollapsibleAndAccessibleOnNarrowScreens() {
@@ -3891,12 +3995,12 @@ class V267GlobalInterfaceMaterialContractTest {
         assertTrue(segmented.contains("Variant.ControlSelection"))
         assertTrue(segmented.contains("controlTokens"))
     }
-    @Test fun cardAndBottomBarKeepIndependentDynamicAnimationOwners() {
+    @Test fun cardAndBottomBarDoNotKeepDynamicAnimationOwners() {
         assertEquals(1, Regex("\\.hazeSource\\(").findAll(settings).count())
-        assertEquals(2, Regex("rememberInfiniteTransition\\(").findAll(settings).count())
-        assertTrue(settings.contains("rememberCardDynamicGlowPhase(settingsDynamicGlowActive)"))
+        assertFalse(settings.contains("rememberCardDynamicGlowPhase(settingsDynamicGlowActive)"))
+        assertFalse(settings.contains("private fun rememberDynamicGlowPhase(active: Boolean): Float"))
         assertFalse(settings.contains("rememberDynamicGlowPhase(bottomBarMaterialPlan.startDynamicAnimation && visible && !reduceMotion)"))
-        assertTrue(settings.contains("LocalSettingsCardDynamicGlowPhase"))
+        assertFalse(settings.contains("LocalSettingsCardDynamicGlowPhase"))
     }
 }
 
@@ -3906,7 +4010,7 @@ class V267ImeActionKeyRolePolicyTest {
         assertEquals(ImeActionKeyRolePolicy.Role.FUNCTION, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_NONE, InputType.TYPE_TEXT_FLAG_MULTI_LINE))
         assertEquals(ImeActionKeyRolePolicy.Role.FUNCTION, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_UNSPECIFIED, InputType.TYPE_TEXT_FLAG_MULTI_LINE))
         assertEquals(ImeActionKeyRolePolicy.Role.SEND, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_UNSPECIFIED, InputType.TYPE_CLASS_TEXT))
-        assertEquals(ImeActionKeyRolePolicy.Role.SEND, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_SEARCH, InputType.TYPE_CLASS_TEXT))
+        assertEquals(ImeActionKeyRolePolicy.Role.SEARCH, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_SEARCH, InputType.TYPE_CLASS_TEXT))
         assertEquals(ImeActionKeyRolePolicy.Role.SEND, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_GO, InputType.TYPE_CLASS_TEXT))
         assertEquals(ImeActionKeyRolePolicy.Role.SEND, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_SEND, InputType.TYPE_CLASS_TEXT))
         assertEquals(ImeActionKeyRolePolicy.Role.SEND, ImeActionKeyRolePolicy.classify(EditorInfo.IME_ACTION_DONE, InputType.TYPE_CLASS_TEXT))
@@ -3936,7 +4040,7 @@ class V267ImeActionKeyRolePolicyTest {
         assertTrue(ImeActionKeyRolePolicy.shouldRefresh(EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_SEND))
         assertFalse(ImeActionKeyRolePolicy.shouldRefresh(EditorInfo.IME_ACTION_SEND, EditorInfo.IME_ACTION_NEXT))
         assertFalse(ImeActionKeyRolePolicy.shouldRefresh(EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_NEXT))
-        assertFalse(ImeActionKeyRolePolicy.shouldRefresh(EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_GO))
+        assertTrue(ImeActionKeyRolePolicy.shouldRefresh(EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_GO))
         val multiLine = EditorInfo().apply { imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED; inputType = InputType.TYPE_TEXT_FLAG_MULTI_LINE }
         val singleLine = EditorInfo().apply { imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED; inputType = InputType.TYPE_CLASS_TEXT }
         assertTrue(ImeActionKeyRolePolicy.shouldRefresh(multiLine, singleLine))
@@ -3959,18 +4063,45 @@ class V267ImeActionKeyRuntimeContractTest {
     @Test fun runtimeMapsPressedAndShadowBySemanticRole() {
         assertTrue(runtime.contains("KEY_UI_LIGHT_FUNCTION_KEY_PRESSED_COLOR"))
         assertTrue(runtime.contains("KEY_UI_DARK_FUNCTION_KEY_PRESSED_COLOR"))
+        assertTrue(runtime.contains("KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR"))
+        assertTrue(runtime.contains("KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR"))
         assertTrue(runtime.contains("KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR"))
         assertTrue(runtime.contains("KEY_UI_DARK_SEND_KEY_PRESSED_COLOR"))
         assertTrue(runtime.contains("KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR"))
+        assertTrue(runtime.contains("KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR"))
         assertTrue(runtime.contains("KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR"))
     }
     @Test fun runtimeNormalActionFillUsesKeyOpacityWithoutForcingPressedAlpha() {
-        assertTrue(runtime.contains("normal = fillColorPref("))
+        assertTrue(runtime.contains("private fun actionKeyNormalColor(dark: Boolean, resources: Resources?): Int = fillColorPref("))
         assertTrue(runtime.contains("private fun fillColorPref(key: String, defaultValue: Int, resources: Resources?): Int"))
         assertTrue(runtime.contains("ActionConfig.KEY_UI_KEY_BG_ALPHA"))
-        assertTrue(runtime.contains("return (resolved and 0x00FFFFFF) or (alpha shl 24)"))
-        val pressed = runtime.substringAfter("fun functionKeyPressedColor").substringBefore("fun sendKeyPressedColor")
+        assertTrue(runtime.contains("(color and 0x00FFFFFF) or (alpha shl 24)"))
+        assertTrue(runtime.contains("return applyConfiguredFillAlpha(resolved)"))
+        val pressed = runtime.substringAfter("fun functionKeyPressedColor").substringBefore("fun actionKeyPressedColor")
         assertFalse("pressed feedback color remains its own configured color", pressed.contains("KEY_UI_KEY_BG_ALPHA"))
+    }
+    @Test fun actionNormalFillKeepsFunctionAndOtherActionColorsSeparate() {
+        assertTrue(runtime.contains("private fun functionKeyNormalColor(dark: Boolean, resources: Resources?): Int = fillColorPref("))
+        assertTrue(runtime.contains("normal = actionKeyNormalColor(dark, resources)"))
+        assertTrue(runtime.contains("ImeActionKeyRolePolicy.Role.SEARCH,"))
+        assertTrue(runtime.contains("ImeActionKeyRolePolicy.Role.SEND -> Colors("))
+        assertTrue(runtime.contains("private fun configuredActionKey(dark: Boolean, layer: Layer): String"))
+        val functionResolver = runtime.substringAfter("private fun functionKeyNormalColor")
+            .substringBefore("private fun actionKeyNormalColor")
+        assertTrue(functionResolver.contains("KEY_UI_LIGHT_FUNCTION_KEY_COLOR"))
+        assertTrue(functionResolver.contains("KEY_UI_DARK_FUNCTION_KEY_COLOR"))
+        val normalResolver = runtime.substringAfter("private fun actionKeyNormalColor")
+            .substringBefore("fun keyShadowColor")
+        assertFalse(normalResolver.contains("KEY_UI_LIGHT_FUNCTION_KEY_COLOR"))
+        assertFalse(normalResolver.contains("KEY_UI_DARK_FUNCTION_KEY_COLOR"))
+        val actionResolver = runtime.substringAfter("private fun actionKey")
+            .substringBefore("private fun legacySearchKey")
+        assertTrue(actionResolver.contains("KEY_UI_LIGHT_SEND_KEY_COLOR"))
+        assertTrue(actionResolver.contains("KEY_UI_DARK_SEND_KEY_COLOR"))
+        val legacyResolver = runtime.substringAfter("private fun legacySearchKey")
+            .substringBefore("private fun configuredActionKey")
+        assertTrue(legacyResolver.contains("KEY_UI_LIGHT_SEARCH_KEY_COLOR"))
+        assertTrue(legacyResolver.contains("KEY_UI_DARK_SEARCH_KEY_COLOR"))
     }
     @Test fun imeLifecycleFeedsEditorInfoAndRefreshesActionKey() {
         assertTrue(mainHook.contains("ImeActionKeyColorRuntime.update(editorInfo)"))
@@ -4024,10 +4155,10 @@ class V267RedundantSwitchDedupContractTest {
         assertFalse(soundBlock.contains(".putBoolean(slot.enabledKey(), false)"))
         assertTrue(soundBlock.contains(".remove(slot.pathKey())"))
         assertTrue(soundBlock.contains(".remove(slot.nameKey())"))
-        assertTrue(runtime.contains("!ActionConfig.getBooleanForHook(slot.enabledKey(), false)"))
+        assertTrue(runtime.contains("!ActionConfig.getBooleanForHook(slot.enabledKey(), slot.defaultEnabled)"))
     }
     @Test fun hapticKeepsMasterAndTypeModeWithoutSlotSwitch() {
-        val hapticBlock = settings.substringAfter("private fun SlotHapticSettingsSection(").substringBefore("private fun legacyHapticType")
+        val hapticBlock = settings.substringAfter("private fun SlotHapticSettingsSection(").substringBefore("private fun HapticPresetNameDialog")
         assertTrue(hapticBlock.contains("ActionConfig.KEY_HAPTIC_ENABLED"))
         assertTrue(hapticBlock.contains("HapticFeedbackType.OFF"))
         assertFalse(hapticBlock.contains("SwitchPrefRow("))
@@ -4208,33 +4339,15 @@ class V267S33ImagePreviewPanelContractTest {
 
 // Source: V267SettingsBottomBarMaterialPolicyTest.kt
 class V267SettingsBottomBarMaterialPolicyTest {
-    private val fullCaps = SettingsBottomBarMaterialPolicy.Capabilities(
-        backdropAvailable = true,
-        renderEffectAvailable = true,
-        runtimeShaderAvailable = true,
-        highQualityAllowed = true
-    )
     @Test
-    fun liquidRequestDegradesToFrostedWithoutAnyLiquidPipeline() {
-        val unsupported = listOf(
-            fullCaps.copy(backdropAvailable = false),
-            fullCaps.copy(renderEffectAvailable = false),
-            fullCaps.copy(runtimeShaderAvailable = false),
-            fullCaps.copy(highQualityAllowed = false)
-        )
-        unsupported.forEach { caps ->
-            val plan = SettingsBottomBarMaterialPolicy.plan(
-                effect = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
-                capabilities = caps,
-                visible = true,
-                enabled = true
-            )
+    fun legacyRequestsUseFrostedBottomBarPath() {
+        listOf(1, 2, 3).forEach { effect ->
+            val plan = SettingsBottomBarMaterialPolicy.plan(effect)
+            assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, plan.requestedEffect)
             assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, plan.renderer)
             assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, plan.selectionTreatment)
-            assertTrue(plan.degradedFromLiquid)
-            assertFalse(plan.drawLiquidSurface)
-            assertEquals(0, plan.liquidBackdropOwnerCount)
-            assertFalse(plan.usesHiddenTabsSamplingBackdrop)
+            assertTrue(plan.drawOuterSurface)
+            assertEquals(1, plan.outerHazeSourceCount)
         }
     }
     @Test
@@ -4242,96 +4355,64 @@ class V267SettingsBottomBarMaterialPolicyTest {
         val effects = listOf(
             SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL,
             SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS,
-            SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
-            SettingsBottomBarMaterialPolicy.EFFECT_DYNAMIC_GLOW
+            2,
+            3
         )
         effects.forEach { effect ->
-            val plan = SettingsBottomBarMaterialPolicy.plan(effect, fullCaps, visible = true, enabled = true)
-            assertEquals(1, plan.liquidBackdropOwnerCount + plan.outerBackdropOwnerCount)
+            val plan = SettingsBottomBarMaterialPolicy.plan(effect)
+            assertEquals(if (plan.renderer == SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass) 1 else 0, plan.outerHazeSourceCount)
             assertEquals(1, plan.visiblePanelBackgroundCount)
-            assertEquals(plan.renderer == SettingsBottomBarMaterialPolicy.Renderer.LiquidGlass, plan.drawLiquidSurface)
-            assertEquals(plan.renderer != SettingsBottomBarMaterialPolicy.Renderer.LiquidGlass, plan.drawOuterSurface)
+            assertTrue(plan.drawOuterSurface)
         }
+        val legacy = SettingsBottomBarMaterialPolicy.plan(3)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, legacy.requestedEffect)
+        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, legacy.renderer)
     }
     @Test
-    fun liquidUsesOneOuterVisibleBackdropAndNoDuplicateHiddenTabTree() {
-        val plan = SettingsBottomBarMaterialPolicy.plan(
-            effect = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
-            capabilities = fullCaps,
-            visible = true,
-            enabled = true
-        )
-        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.LiquidGlass, plan.renderer)
-        assertEquals(SettingsBottomBarMaterialPolicy.BackgroundOwner.LiquidRenderer, plan.backgroundOwner)
-        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.LiquidLens, plan.selectionTreatment)
-        assertEquals(1, plan.liquidBackdropOwnerCount)
-        assertEquals(0, plan.outerBackdropOwnerCount)
-        assertFalse(plan.usesHiddenTabsSamplingBackdrop)
-        assertTrue(plan.drawLiquidSurface)
-        assertFalse(plan.drawOuterSurface)
+    fun frostedUsesOneOuterVisibleBackdropAndNoDuplicateHiddenTabTree() {
+        val plan = SettingsBottomBarMaterialPolicy.plan(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS)
+        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, plan.renderer)
+        assertEquals(SettingsBottomBarMaterialPolicy.BackgroundOwner.OuterContainer, plan.backgroundOwner)
+        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, plan.selectionTreatment)
+        assertEquals(1, plan.outerHazeSourceCount)
+        assertTrue(plan.drawOuterSurface)
     }
     @Test
-    fun geometryUsesSingleCapsuleTokenDerivedFromParentInsetsAndHeight() {
+    fun geometryKeepsSelectedCapsuleAlignedToParentInsets() {
         val material = SettingsBottomBarMaterialPolicy.geometry(64, 28, 4, 4)
+        assertEquals(56, material.capsuleHeightDp)
+        assertEquals(4, material.capsuleTopInsetDp)
         assertEquals(26, material.capsuleCornerDp)
         assertEquals(56, material.barHeightDp - material.verticalInsetDp * 2)
         val miuix = SettingsBottomBarMaterialPolicy.geometry(60, 26, 5, 5)
+        assertEquals(50, miuix.capsuleHeightDp)
+        assertEquals(5, miuix.capsuleTopInsetDp)
         assertEquals(24, miuix.capsuleCornerDp)
         assertEquals(50, miuix.barHeightDp - miuix.verticalInsetDp * 2)
     }
     @Test
-    fun frostedAndDynamicSelectionAreLightHighlightsNotThickOpaqueFills() {
-        val frosted = SettingsBottomBarMaterialPolicy.plan(
-            SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS,
-            fullCaps,
-            visible = true,
-            enabled = true
-        )
+    fun frostedAndLegacyDynamicSelectionAreLightHighlightsNotThickOpaqueFills() {
+        val frosted = SettingsBottomBarMaterialPolicy.plan(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS)
         assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, frosted.selectionTreatment)
         assertTrue(frosted.selectedFillMaxAlpha < 0.25f)
-        val dynamic = SettingsBottomBarMaterialPolicy.plan(
-            SettingsBottomBarMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-            fullCaps,
-            visible = true,
-            enabled = true
-        )
-        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.ClippedGlow, dynamic.selectionTreatment)
-        assertTrue(dynamic.selectedFillMaxAlpha < 0.12f)
-        assertTrue(dynamic.dynamicSelectionClippedToIndicatorShape)
+        val dynamic = SettingsBottomBarMaterialPolicy.plan(3)
+        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, dynamic.selectionTreatment)
+        assertTrue(dynamic.selectedFillMaxAlpha < 0.25f)
+        assertFalse(dynamic.dynamicSelectionClippedToIndicatorShape)
     }
     @Test
-    fun dynamicAnimationStartsOnlyWhenDynamicVisibleAndEnabledAndStopsOtherwise() {
-        assertTrue(
-            SettingsBottomBarMaterialPolicy.plan(
-                SettingsBottomBarMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-                fullCaps,
-                visible = true,
-                enabled = true
-            ).startDynamicAnimation
+    fun legacyDynamicNeverStartsASeparateAnimationClock() {
+        assertFalse(
+            SettingsBottomBarMaterialPolicy.plan(3).startDynamicAnimation
         )
         assertFalse(
-            SettingsBottomBarMaterialPolicy.plan(
-                SettingsBottomBarMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-                fullCaps,
-                visible = false,
-                enabled = true
-            ).startDynamicAnimation
+            SettingsBottomBarMaterialPolicy.plan(3).startDynamicAnimation
         )
         assertFalse(
-            SettingsBottomBarMaterialPolicy.plan(
-                SettingsBottomBarMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-                fullCaps,
-                visible = true,
-                enabled = false
-            ).startDynamicAnimation
+            SettingsBottomBarMaterialPolicy.plan(3).startDynamicAnimation
         )
         assertFalse(
-            SettingsBottomBarMaterialPolicy.plan(
-                SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS,
-                fullCaps,
-                visible = true,
-                enabled = true
-            ).startDynamicAnimation
+            SettingsBottomBarMaterialPolicy.plan(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS).startDynamicAnimation
         )
     }
 }
@@ -4554,8 +4635,11 @@ class V268AppearanceExplicitFalseAndSafeLinksContractTest {
     private val reload = File("src/main/java/com/kevcore/wetyper/ModernConfigReloadHooks.kt").readText()
     @Test fun explicitAppearanceFalseIsAuthoritativeAcrossAppAndHostSnapshots() {
         val readAppearance = settings.substringAfter("private fun readAppearanceEnabled(").substringBefore("private fun parseColorInt(")
-        assertTrue(readAppearance.contains("if (prefs.contains(ActionConfig.KEY_UI_APPEARANCE_ENABLED))"))
-        assertTrue(readAppearance.indexOf("return prefs.getBoolean") < readAppearance.indexOf("personalizationPrefs"))
+        assertTrue(readAppearance.contains("prefs.getBoolean("))
+        assertTrue(readAppearance.contains("ActionConfig.KEY_UI_APPEARANCE_ENABLED"))
+        assertTrue(readAppearance.contains("ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED"))
+        assertFalse(readAppearance.contains("personalizationPrefs"))
+        assertFalse(readAppearance.contains("ui_appearance_defaults_version"))
         assertTrue(settings.contains(".putBoolean(\"appearance_enabled\", appearanceEnabled)"))
         assertTrue(wetypeSettings.contains("private const val KEY_APPEARANCE_ENABLED = \"appearance_enabled\""))
         assertTrue(wetypeSettings.contains("val appearanceEnabled: Boolean"))
@@ -4594,7 +4678,10 @@ class V268AppearanceExplicitFalseAndSafeLinksContractTest {
         assertTrue(settings.contains("SettingsVideoBackground("))
         assertTrue(settings.contains("SettingsWallpaperVideoView(context)"))
         assertTrue(settings.contains("TextureView.SurfaceTextureListener"))
-        assertTrue(settings.contains("loadSettingsVideoPreview(path)"))
+        assertTrue(settings.contains("loadSettingsVideoPreview(resource)"))
+        assertTrue(settings.contains("view.onPlaybackError = onInvalidResource"))
+        assertTrue(settings.contains("handlePlaybackFailure(path, \"settings_background_video_player_error\")"))
+        assertTrue(settings.contains("settings_background_image_sample_failed"))
         assertTrue(settings.contains("MediaMetadataRetriever()"))
         assertTrue(settings.contains("settingsVideoScaleMatrix("))
         assertTrue(settings.contains("matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)"))
@@ -4645,7 +4732,8 @@ class V269ExpandedCandidateColorsContractTest {
         assertTrue(hook.contains("pendingStrokeReapplies"))
         assertTrue(hook.contains("if (pendingRootReapplies.put(root, true) != null) return"))
         assertTrue(hook.contains("if (pendingStrokeReapplies.put(root, true) != null) return"))
-        assertTrue(hook.contains("if (root.isAttachedToWindow) applyRootPolish"))
+        assertTrue(hook.contains("if (!root.isAttachedToWindow) return@post"))
+        assertTrue(hook.contains("applyRootPolish(root, wordGridIdName, reason)"))
         assertFalse(hook.contains("root.post { applyRootPolish(root, wordGridIdNameFor(root), \"child_attach\") }"))
     }
     @Test fun eachDedicatedColorOwnsOnlyItsExpandedCandidateRegion() {
@@ -4667,12 +4755,14 @@ class V269ExpandedCandidateColorsContractTest {
         assertTrue(hook.contains("applyStrokeItemStyle(view, \"selected_write\")"))
         assertTrue(hook.contains("isExpandedPinyinItem(view)"))
         assertTrue(hook.contains("applyPinyinItemStyle(view, root, \"selection_bind\")"))
-        assertTrue(hook.contains("val selected = item.isSelected || item.isPressed || item.isActivated"))
+        assertTrue(hook.contains("val selected = item.isSelected || item.isActivated"))
+        assertFalse(hook.contains("val selected = item.isSelected || item.isPressed || item.isActivated"))
+        assertTrue(hook.contains("item.background === strokeItemAppliedDrawables[item]"))
         assertTrue(hook.contains("(hasAncestor(view, S6_ROOT) || hasAncestor(view, T9_ROOT)) &&"))
     }
     @Test fun expandedColorsResolveLightDarkAndDynamicExpressionsAtRuntime() {
         assertTrue(wetypeSettings.contains("fun getExpandedCandidateStyleXposed(context: Context): ExpandedCandidateStyle ="))
-        assertTrue(wetypeSettings.contains("readSnapshotXposed().resolveExpandedCandidateExpressions(context)"))
+        assertTrue(wetypeSettings.contains("readSnapshotXposedResolved(context.resources).expandedCandidateStyle"))
         listOf(
             "KEY_EXPANDED_ROOT_BG_COLOR_LIGHT",
             "KEY_EXPANDED_ROOT_BG_COLOR_DARK",
@@ -4685,7 +4775,7 @@ class V269ExpandedCandidateColorsContractTest {
             "KEY_EXPANDED_DELETE_BG_COLOR_LIGHT",
             "KEY_EXPANDED_DELETE_BG_COLOR_DARK"
         ).forEach { key -> assertTrue("expanded expression key missing $key", wetypeSettings.contains(key)) }
-        assertTrue(wetypeSettings.contains("DynamicColorExpression.resolve(context, prefs.getString(DynamicColorExpression.expressionKey(key), null), fallback)"))
+        assertTrue(wetypeSettings.contains("DynamicColorExpression.resolvePreference(resources, prefs, key, fallback)"))
     }
     @Test fun expandedCandidateRecoveryLogsAreStructuredAndRateLimited() {
         assertTrue(hook.contains("REAPPLY_LOG_INTERVAL_MS = 5_000L"))
@@ -4713,12 +4803,14 @@ class V270ExpandedRootTransparentDefaultContractTest {
         assertTrue(hostSettings.contains("DEFAULT_EXPANDED_ROOT_BG_ALPHA_LIGHT = 0"))
         assertTrue(hostSettings.contains("DEFAULT_EXPANDED_ROOT_BG_ALPHA_DARK = 0"))
     }
-    @Test fun migrationOnlyTouchesUntouchedLegacyOpaqueDefault() {
-        assertTrue(settings.contains("fun migrateLegacyOpaqueExpandedRoot(): Boolean"))
-        assertTrue(settings.contains("currentVersion >= 16 || hasDynamicOverride || !stillLegacyDefault"))
-        assertTrue(settings.contains("0xFFDEDFE3.toInt()"))
-        assertTrue(settings.contains("0xFF1F1F1F.toInt()"))
-        assertTrue(settings.contains("editor.putInt(versionKey, 16)"))
+    @Test fun legacyExpandedRootOpaqueMigrationIsRemoved() {
+        assertFalse(settings.contains("fun migrateLegacyOpaqueExpandedRoot(): Boolean"))
+        assertFalse(settings.contains("ui_appearance_defaults_version"))
+        assertFalse(settings.contains("editor.putInt(versionKey, 16)"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_LIGHT"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_EXPANDED_ROOT_BG_COLOR_DARK"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_LIGHT"))
+        assertTrue(settings.contains("ActionConfig.KEY_UI_EXPANDED_ROOT_BG_ALPHA_DARK"))
     }
 }
 
@@ -4763,7 +4855,8 @@ class V270FontLayoutCoverageContractTest {
         assertTrue(hooks.contains("FontLayoutCoveragePolicy.selfDrawTextDrawerSimpleNames"))
         assertTrue(hooks.contains("hookSelfDrawKeyboardTextTypeface(getReplacementTypeface)"))
         val numberSwitchBlock = hooks.substringAfter("private fun installNumberSwitchCanvasTypefaceHook()").substringBefore("private fun applyTypefaceToSelfDrawPaints")
-        assertTrue(numberSwitchBlock.contains("if ((numberSwitchDrawDepth.get() ?: 0) <= 0) return@hookBefore"))
+        assertTrue(numberSwitchBlock.contains("disabled for keyboard frame performance"))
+        assertFalse(numberSwitchBlock.contains("Canvas::class.java.declaredMethods.filter(::isCanvasTextDrawMethod)"))
         assertFalse(numberSwitchBlock.contains("TextView"))
     }
     @Test fun hotReloadRebindsPaintsOnEveryDrawerDrawAndClearsCaches() {
@@ -4797,40 +4890,24 @@ class V270SettingsMaterialRendererContractTest {
         assertTrue("missing end marker: $end", endIndex > startIndex)
         return settings.substring(startIndex, endIndex)
     }
-    @Test fun materialPolicyFoldsLiquidAndDynamicIntoVisibleFrostedEffect() {
-        val full = SettingsSurfaceMaterialPolicy.Capabilities(
-            backdropAvailable = true,
-            renderEffectAvailable = true,
-            runtimeShaderAvailable = true,
-            highQualityAllowed = true,
-            singleSharedBackdropAvailable = true
-        )
-        val liquid = SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, full)
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, liquid.effectiveRenderer)
-        assertFalse(liquid.usesLiquidLens)
-        assertEquals(1, liquid.maxBackdropSourceCount)
-        assertFalse(liquid.expensiveNestedBackdropAllowed)
-        listOf(
-            full.copy(backdropAvailable = false),
-            full.copy(renderEffectAvailable = false),
-            full.copy(runtimeShaderAvailable = false),
-            full.copy(highQualityAllowed = false),
-            full.copy(singleSharedBackdropAvailable = false),
-            full.copy(interacting = true),
-            full.copy(scrolling = true)
-        ).forEach { caps ->
-            val plan = SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS, caps)
-            assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, plan.effectiveRenderer)
-            assertFalse(plan.degradedFromLiquid)
-            assertFalse(plan.usesLiquidLens)
-            assertEquals(1, plan.maxBackdropSourceCount)
-            assertFalse(plan.expensiveNestedBackdropAllowed)
-        }
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, liquid.primaryRenderer)
-        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, liquid.secondaryRenderer)
+    @Test fun materialPolicyKeepsOnlySolidAndFrostedRenderers() {
+        val solid = SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, solid.effectiveRenderer)
+        assertEquals(0, solid.maxHazeSourceCount)
+        val frosted = SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, frosted.effectiveRenderer)
+        assertEquals(1, frosted.maxHazeSourceCount)
+        assertFalse(frosted.expensiveNestedHazeAllowed)
+        val fallback = SettingsSurfaceMaterialPolicy.plan(2)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FollowSolid, fallback.effectiveRenderer)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, frosted.primaryRenderer)
+        assertEquals(SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass, frosted.secondaryRenderer)
         assertTrue(policy.contains("primaryRenderer = renderer"))
         assertTrue(policy.contains("secondaryRenderer = renderer"))
-        assertTrue(policy.contains("allowLens = false"))
+        assertFalse(policy.contains("LiquidGlass"))
+        assertFalse(policy.contains("allowLens"))
+        assertFalse(policy.contains("data class Capabilities"))
+        assertFalse(policy.contains("runtimeShaderAvailable"))
     }
     @Test fun noSettingsMaterialUsesFixedRadialOrHeightHalfSpotContract() {
         val secondary = block("private fun Modifier.settingsSecondarySurfaceMaterial(", "private fun AlertDialog(")
@@ -4851,12 +4928,8 @@ class V270SettingsMaterialRendererContractTest {
     @Test fun dynamicGlowIsNotReachableFromSettingsUiMaterial() {
         assertTrue(Regex("rememberInfiniteTransition\\(").findAll(settings).count() >= 0)
         assertFalse(settings.contains("LocalSettingsDynamicGlowPhase"))
-        assertTrue(settings.contains("LocalSettingsCardDynamicGlowPhase"))
-        val rememberPhase = block("private fun rememberDynamicGlowPhase(active: Boolean): Float", "private fun FloatingSettingsBottomBar(")
-        assertTrue(rememberPhase.contains("if (!active) return"))
-        assertTrue(rememberPhase.contains("targetValue = (PI * 2.0).toFloat()"))
-        assertTrue(rememberPhase.contains("LinearEasing"))
-        assertTrue(rememberPhase.contains("settingsMotionDuration(6_400, motionSpeed)"))
+        assertFalse(settings.contains("LocalSettingsCardDynamicGlowPhase"))
+        assertFalse(settings.contains("private fun rememberDynamicGlowPhase(active: Boolean): Float"))
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun RowScope.SettingsBottomTab(")
         assertFalse(bottom.contains("bottomBarMaterialPlan.startDynamicAnimation && visible"))
         assertFalse(bottom.contains("bottomGlowModel.primaryX"))
@@ -4870,7 +4943,7 @@ class V270SettingsMaterialRendererContractTest {
     @Test fun glassSurfacesAvoidNestedBackdropAndUseRestrainedHighlights() {
         val sceneMaterial = block("private fun Modifier.settingsSceneMaterial(", "private fun Modifier.settingsSecondarySurfaceMaterial(")
         assertTrue(sceneMaterial.contains("renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass && sharedBackdrop != null"))
-        assertTrue(sceneMaterial.contains("effects = { blur(tokens.blurRadiusDp.dp.toPx()) }"))
+        assertTrue(sceneMaterial.contains("blur((tokens.blurRadiusDp * frostedOptics.blurScale).coerceAtLeast(3.5f).dp.toPx())"))
         val secondary = block("private fun Modifier.settingsSecondarySurfaceMaterial(", "private fun AlertDialog(")
         assertFalse(secondary.contains("hazeEffect("))
         assertFalse(secondary.contains("drawBackdrop("))
@@ -4880,10 +4953,11 @@ class V270SettingsMaterialRendererContractTest {
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun RowScope.SettingsBottomTab(")
         assertEquals(1, Regex("\\.drawBackdrop\\(").findAll(bottom).count())
         assertEquals(0, Regex("lens\\(").findAll(bottom).count())
-        assertFalse(bottom.contains("rememberCombinedBackdrop"))
+        assertFalse(bottom.contains("rememberCombinedBackdrop("))
+        assertTrue(bottom.contains("SettingsBottomTabVisual("))
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
-        assertTrue(bottom.contains("val useGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
-        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop("))
+        assertTrue(bottom.contains("val useFrostedGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
+        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
         val toolbox = block("private fun ToolboxItemSurface(", "private fun DebugField(")
         assertTrue(toolbox.contains("SettingsSurfaceMaterialPolicy.Variant.PrimarySurface"))
         assertFalse(toolbox.contains("Modifier.drawBackdrop"))
@@ -4978,17 +5052,18 @@ class V271CardMaterialVisibilityContractTest {
         val appPlan = settings.substringAfter("val settingsSurfacePlan = SettingsSurfaceMaterialPolicy.plan(")
             .substringBefore("CompositionLocalProvider(")
         assertTrue(appPlan.contains("settingsBottomBarEffect"))
-        assertTrue(appPlan.contains("backdropAvailable = true"))
-        assertTrue(appPlan.contains("singleSharedBackdropAvailable = true"))
-        assertTrue(appPlan.contains("highQualityAllowed = renderQuality >= 1"))
+        assertFalse(appPlan.contains("backdropAvailable = true"))
+        assertFalse(appPlan.contains("android13Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU"))
+        assertFalse(appPlan.contains("singleSharedBackdropAvailable = true"))
+        assertFalse(appPlan.contains("highQualityAllowed = renderQuality >= 1"))
         val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
             .substringBefore("private fun RowScope.SettingsBottomTab(")
         assertTrue(bottom.contains("SettingsBottomBarMaterialPolicy.plan("))
-        assertTrue(bottom.contains("effect = safeEffectType"))
+        assertTrue(bottom.contains("SettingsBottomBarMaterialPolicy.plan(safeEffectType)"))
         assertTrue(settings.contains("effectType = settingsBottomBarEffect"))
         assertTrue(settings.contains("LocalSettingsEffectiveSurfaceRenderer provides settingsSurfacePlan.primaryRenderer"))
     }
-    @Test fun cardsUseCleanFrostedOrSolidMaterialWhileBottomBarKeepsV270Capsule() {
+    @Test fun cardsUseSharedFrostedMaterialWhileBottomBarKeepsV270Capsule() {
         val toolbox = settings.substringAfter("private fun ToolboxItemSurface(")
             .substringBefore("private fun DebugField(")
         assertTrue(toolbox.contains("SettingsSurfaceMaterialPolicy.Variant.PrimarySurface"))
@@ -4998,23 +5073,24 @@ class V271CardMaterialVisibilityContractTest {
         val policy = File("src/main/java/com/kevcore/wetyper/SettingsSurfaceMaterialPolicy.kt").readText()
         assertTrue(policy.contains("primaryRenderer = renderer"))
         assertTrue(policy.contains("secondaryRenderer = renderer"))
-        assertTrue(policy.contains("allowLens = false"))
+        assertFalse(policy.contains("allowLens"))
         assertTrue(toolbox.contains("val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)"))
         assertFalse(toolbox.contains("SettingsSurfaceMaterialPolicy.dynamicGlowMotion("))
         assertFalse(toolbox.contains("drawRoundRect(primaryGlow"))
         val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
             .substringBefore("private fun RowScope.SettingsBottomTab(")
-        assertFalse(bottom.contains("rememberCombinedBackdrop"))
+        assertFalse(bottom.contains("rememberCombinedBackdrop("))
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
         assertFalse(bottom.contains("lens("))
         assertFalse(bottom.contains("bottomGlowModel.primaryX"))
     }
-    @Test fun singleVisibleSelectorPersistsCanonicalValueAndLegacyCompatibilityOnly() {
+    @Test fun singleVisibleSelectorPersistsCanonicalValueOnly() {
         val usage = settings.substringAfter("SettingsInterfaceEffectCard(")
             .substringBefore("ExperimentalFeaturesOverviewCard(")
         assertTrue(usage.contains("effect = settingsBottomBarEffect"))
-        assertTrue(usage.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, settingsBottomBarEffect)"))
-        assertTrue(usage.contains("SettingsSurfaceMaterialPolicy.legacyCardGlassEnabledFor(settingsBottomBarEffect)"))
+        assertTrue(usage.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, requestedEffect)"))
+        assertTrue(usage.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, safeRecoveredEffect)"))
+        assertFalse(usage.contains("settings_card_glass_enabled"))
         assertFalse(settings.contains("var showBottomBarEffectDialog by remember"))
         assertFalse(settings.contains("M3Text(\"悬浮底栏效果\""))
     }
@@ -5069,13 +5145,13 @@ class V272HapticCoverageContractTest {
         assertTrue(swipe.contains("owner = ownerState?.owner ?: KeyboardTouchOwnershipPolicy.Owner.Host"))
         assertFalse(swipe.contains("if (keyId != null && ownerState != null)"))
     }
-    @Test fun candidateAndExpandedCandidateClicksUsePerformClickAndListenerEntriesWithPolicyDedup() {
+    @Test fun candidateAndExpandedCandidateClicksUseSinglePerformClickEntryWithPolicyDedup() {
         assertTrue(swipe.contains("View::class.java.getDeclaredMethod("))
-        assertTrue(swipe.contains("\"setOnClickListener\""))
-        assertTrue(swipe.contains("HapticClickListenerWrapper(listener)"))
+        assertFalse(swipe.contains("\"setOnClickListener\""))
+        assertFalse(swipe.contains("HapticClickListenerWrapper"))
         assertTrue(swipe.contains("View::class.java.getDeclaredMethod(\"performClick\")"))
         assertTrue(swipe.contains("ModernFeedbackRuntime.onClick(view)"))
-        assertTrue(swipe.contains("installClickHapticHook()"))
+        assertTrue(swipe.contains("fun installClickFeedbackHook(): Int"))
         assertTrue(feedback.contains("fun onClick(view: View): Boolean"))
         assertTrue(feedback.contains("HapticFeedbackPolicy.classifyClickView"))
         assertTrue(feedback.contains("HapticFeedbackPolicy.shouldEmitClick"))
@@ -5088,8 +5164,8 @@ class V272HapticCoverageContractTest {
         assertTrue(swipe.contains("ModernFeedbackRuntime.onKeyDown("))
         assertTrue(swipe.contains("ModernFeedbackRuntime.onKeyUp("))
         assertTrue(swipe.contains("state.moveSelectActive"))
-        assertTrue(feedback.contains("performHaptic(view, it, isDown = true)"))
-        assertTrue(feedback.contains("performHaptic(view, it, isDown = false)"))
+        assertTrue(feedback.contains("performHaptic(view, it, isDown = true, snapshot)"))
+        assertTrue(feedback.contains("performHaptic(view, it, isDown = false, snapshot)"))
         assertTrue(feedback.contains("if (stageMode == HapticStageMode.SINGLE && !isDown) return false"))
     }
 }
@@ -5243,6 +5319,7 @@ class V273StartupMotionContractTest {
         assertTrue(styles.contains("parent=\"Theme.SplashScreen\""))
         assertTrue(styles.contains("windowSplashScreenAnimatedIcon\">@drawable/startup_icon_full"))
         assertTrue(styles.contains("windowSplashScreenBackground\">#F8FAFF"))
+        assertTrue(styles.contains("windowSplashScreenIconBackgroundColor\">@android:color/transparent"))
         assertTrue(styles.contains("postSplashScreenTheme\">@style/AppTheme"))
         assertTrue(manifest.contains("android:name=\".SettingsActivity\""))
         assertTrue(manifest.contains("android:theme=\"@style/AppTheme.Starting\""))
@@ -5272,9 +5349,13 @@ class V274DeviceKeyboardCorrectivePolicyTest {
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_press"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_bg"))
         assertEquals(HostKeyThemeAttrPolicy.Role.FunctionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_grey_bg"))
-        assertEquals(HostKeyThemeAttrPolicy.Role.SendFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_brand_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_theme_bg"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.SendFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_send_bg"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.FunctionShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_grey_shadow"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.SendShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_send_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionShadow, HostKeyThemeAttrPolicy.classify("ime_color_btn_green_shadow"))
         assertEquals(HostKeyThemeAttrPolicy.Role.Divider, HostKeyThemeAttrPolicy.classify("ime_color_divider"))
         assertNull(HostKeyThemeAttrPolicy.classify("ime_color_09"))
@@ -5303,6 +5384,7 @@ class V274DeviceKeyboardCorrectivePolicyTest {
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalPressed, HostKeyThemeAttrPolicy.classify("ime_key_white_pressed_mask_color"))
         assertEquals(HostKeyThemeAttrPolicy.Role.Border, HostKeyThemeAttrPolicy.classify("ime_color_btn_white_border"))
         assertEquals(HostKeyThemeAttrPolicy.Role.NormalShadow, HostKeyThemeAttrPolicy.classify("ime_key_white_shadow_color"))
+        assertEquals(HostKeyThemeAttrPolicy.Role.SendShadow, HostKeyThemeAttrPolicy.classify("ime_key_send_shadow_color"))
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionFill, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_bg"))
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_color_btn_enter_press"))
         assertEquals(HostKeyThemeAttrPolicy.Role.ActionPressed, HostKeyThemeAttrPolicy.classify("ime_key_enter_pressed_mask_color"))
@@ -5343,7 +5425,7 @@ class V274SettingsContinuousShapeContractTest {
         assertTrue(settings.contains("Capsule(RoundedCornerStyle.Continuous)"))
         assertTrue(settings.contains("private fun settingsSceneShape("))
     }
-    @Test fun materialSurfacesShareOneShapeForClipGlassLiquidAndGlow() {
+    @Test fun materialSurfacesShareOneShapeForClipGlassAndGlow() {
         val sceneMaterial = settings.substringAfter("private fun Modifier.settingsSceneMaterial(").substringBefore("private fun Modifier.settingsSecondarySurfaceMaterial(")
         assertTrue(sceneMaterial.contains("clip(shape)"))
         assertTrue(sceneMaterial.contains("drawRoundRect(highlight"))
@@ -5377,18 +5459,8 @@ class V274SettingsContinuousShapeContractTest {
 
 // Source: V274SettingsSceneMaterialCoverageContractTest.kt
 class V274SettingsSceneMaterialCoverageContractTest {
-    private val full = SettingsSurfaceMaterialPolicy.Capabilities(
-        backdropAvailable = true,
-        renderEffectAvailable = true,
-        runtimeShaderAvailable = true,
-        highQualityAllowed = true,
-        singleSharedBackdropAvailable = true
-    )
     @Test fun sceneMatrixCoversAllVisibleSettingsSurfaces() {
-        val scenes = SettingsSurfaceMaterialPolicy.sceneMatrix(
-            SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS,
-            full
-        )
+        val scenes = SettingsSurfaceMaterialPolicy.sceneMatrix(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         assertEquals(SettingsSurfaceMaterialPolicy.Scene.entries.size, scenes.size)
         assertEquals(
             SettingsSurfaceMaterialPolicy.Scene.entries.toSet(),
@@ -5410,19 +5482,11 @@ class V274SettingsSceneMaterialCoverageContractTest {
         assertTrue(scenes.filterNot { it.scene == SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface }.all { it.clipsToSceneShape })
         assertFalse(scenes.single { it.scene == SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface }.clipsToSceneShape)
     }
-    @Test fun liquidGlassUsesV271LensOwnersAndSafeEquivalentsElsewhere() {
-        val scenes = SettingsSurfaceMaterialPolicy.sceneMatrix(
-            SettingsSurfaceMaterialPolicy.EFFECT_LIQUID_GLASS,
-            full
-        )
-        val lensScenes = scenes.filter { it.mayOwnLiquidLens }.map { it.scene }.toSet()
-        assertTrue(lensScenes.isEmpty())
-        assertTrue(scenes.filterNot { it.mayOwnLiquidLens }.all { it.usesSharedBackdrop })
+    @Test fun frostedGlassUsesSharedBackdropWithoutLensOwners() {
+        val scenes = SettingsSurfaceMaterialPolicy.sceneMatrix(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
+        assertTrue(scenes.all { it.usesSharedHazeSource })
         assertTrue(
-            scenes.filterNot { it.mayOwnLiquidLens }
-                .filterNot { it.scene == SettingsSurfaceMaterialPolicy.Scene.PageBackground }
-                .filterNot { it.scene == SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight }
-                .all { it.renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass }
+            scenes.all { it.renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass }
         )
         assertEquals(
             SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
@@ -5433,28 +5497,13 @@ class V274SettingsSceneMaterialCoverageContractTest {
             scenes.single { it.scene == SettingsSurfaceMaterialPolicy.Scene.SearchLocationHighlight }.renderer
         )
     }
-    @Test fun dynamicGlowRunsFromSingleVisibilityAwareClockAndStaysClipped() {
-        val visible = SettingsSurfaceMaterialPolicy.sceneMatrix(
-            SettingsSurfaceMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-            full,
-            visible = true,
-            reduceMotion = false
-        )
+    @Test fun legacyDynamicGlowValueDoesNotStartAnimationAndRecoversToSolid() {
+        val visible = SettingsSurfaceMaterialPolicy.sceneMatrix(3)
         assertFalse(visible.any { it.startDynamicAnimation })
-        assertTrue(visible.all { it.renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass })
-        val offscreen = SettingsSurfaceMaterialPolicy.sceneMatrix(
-            SettingsSurfaceMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-            full,
-            visible = false,
-            reduceMotion = false
-        )
+        assertTrue(visible.all { it.renderer == SettingsSurfaceMaterialPolicy.Renderer.FollowSolid })
+        val offscreen = SettingsSurfaceMaterialPolicy.sceneMatrix(3)
         assertFalse(offscreen.any { it.startDynamicAnimation })
-        val reduced = SettingsSurfaceMaterialPolicy.sceneMatrix(
-            SettingsSurfaceMaterialPolicy.EFFECT_DYNAMIC_GLOW,
-            full,
-            visible = true,
-            reduceMotion = true
-        )
+        val reduced = SettingsSurfaceMaterialPolicy.sceneMatrix(3)
         assertFalse(reduced.any { it.startDynamicAnimation })
         assertTrue(visible.filterNot { it.scene == SettingsSurfaceMaterialPolicy.Scene.StartupLoadingSurface }.all { it.clipsToSceneShape })
     }
@@ -5466,19 +5515,21 @@ class V275DeviceMaterialMotionRegressionContractTest {
     private val policy = File("src/main/java/com/kevcore/wetyper/SettingsSurfaceMaterialPolicy.kt").readText()
     private fun block(start: String, end: String): String =
         settings.substringAfter(start).substringBefore(end)
-    @Test fun cardsUseCleanFrostedOrSolidMaterialOnly() {
+    @Test fun cardsUseSharedFrostedSceneMaterialWithoutOwningNestedBackdrop() {
         val toolbox = block("private fun ToolboxItemSurface(", "private fun DebugField(")
         assertFalse(toolbox.contains("backdrop = sharedBackdrop"))
         assertFalse(toolbox.contains("liquidCaustic"))
         assertEquals(0, Regex("lens\\(").findAll(toolbox).count())
         assertTrue(policy.contains("primaryRenderer = renderer"))
         assertTrue(policy.contains("secondaryRenderer = renderer"))
-        assertTrue(policy.contains("allowLens = false"))
+        assertFalse(policy.contains("allowLens"))
+        assertTrue(toolbox.contains("val glassPrimary = materialTokens.allowBlur"))
+        assertTrue(toolbox.contains("Modifier.settingsSceneMaterial("))
     }
     @Test fun bottomBarHasOneVisibleIconOwnerAndCommittedSelectionMaterial() {
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun RowScope.SettingsBottomTab(")
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
-        assertFalse(bottom.contains("rememberCombinedBackdrop"))
+        assertFalse(bottom.contains("rememberCombinedBackdrop("))
         assertTrue(bottom.contains("val allowsHorizontalMaterialFollow"))
         assertFalse(bottom.contains("draggedSelection ?: selectedPosition.value"))
         assertTrue(bottom.contains("animatedSelectedPosition.coerceIn"))
@@ -5545,6 +5596,7 @@ class V275SettingsSearchCorpusCoverageTest {
             "背景与壁纸" to "appearance-background",
             "键帽形状" to "appearance-key-toolbar",
             "键帽色彩与边框" to "appearance-color-border",
+            "单键显示" to "appearance-key-display",
             "候选栏" to "appearance-candidate",
             "候选展开面板" to "appearance-expanded-candidate",
             "按键气泡" to "appearance-popup",
@@ -5579,6 +5631,7 @@ class V275SettingsSearchCorpusCoverageTest {
                 "appearance-background",
                 "appearance-key-toolbar",
                 "appearance-color-border",
+                "appearance-key-display",
                 "appearance-candidate",
                 "appearance-expanded-candidate",
                 "appearance-popup",
@@ -5640,23 +5693,23 @@ class V277DeviceMaterialCorrectionContractTest {
             SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
             50
         )
-        assertFalse(tokens.allowLens)
+        assertFalse(tokens.allowBlur)
     }
     @Test fun dynamicGlowIsNotReachableFromSettingsUi() {
-        val secondary = SettingsSurfaceMaterialPolicy.dynamicGlowMotion(1f, 2, true, false, secondarySurface = true)
         val cards = block("private fun ToolboxItemSurface(", "private fun DebugField(")
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun bottomBarEffectLabel")
-        assertTrue(secondary.secondaryTintAlpha in 0.34f..0.40f)
-        assertTrue(secondary.capsuleAlpha in 0.45f..0.55f)
         assertFalse(cards.contains("colors.surface.copy(alpha = 0.12f)"))
         assertFalse(bottom.contains("SETTINGS_BOTTOM_BAR_DYNAMIC_GLOW"))
+        assertFalse(settings.contains("dynamicGlowMotion"))
     }
     @Test fun floatingBarSamplesRealPageAndSelectionUsesV270FrostedCapsule() {
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun bottomBarEffectLabel")
-        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useGlassSurface -> Modifier.drawBackdrop("))
+        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
         assertTrue(bottom.contains("backdrop = backdrop"))
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
         assertEquals(1, Regex("SettingsBottomTab\\(").findAll(bottom).count())
+        assertTrue(bottom.contains("SettingsBottomTabVisual("))
+        assertEquals(2, Regex("layerBlock =").findAll(bottom).count())
         assertTrue(bottom.contains("val allowsHorizontalMaterialFollow"))
         assertFalse(bottom.contains("val bottomGlowModel = SettingsSurfaceMaterialPolicy.dynamicGlowMotion("))
         assertFalse(bottom.contains("translationY = -liquidVisual.verticalLiftDp.dp.toPx()"))
@@ -5761,7 +5814,7 @@ class V279BottomBarMotionAndSecondaryMaterialContractTest {
         assertTrue(toolbox.contains("val effectiveSoft = soft || LocalSettingsSurfaceDepth.current > 0"))
         assertTrue(toolbox.contains("SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay"))
         assertTrue(toolbox.contains("Modifier.settingsSceneMaterial("))
-        assertTrue(toolbox.contains("sharedBackdropMaterial -> Color.Transparent"))
+        assertFalse(toolbox.contains("sharedBackdropMaterial"))
     }
 }
 
@@ -5805,8 +5858,8 @@ class V280RendererSeparationAndBottomBarResponsivenessTest {
     @Test fun bottomTabSelectionUsesShortCommittedTween() {
         val shell = settings.substringAfter("val settingsPageLabels = remember")
             .substringBefore("val settingsPageSubtitles = remember")
-        assertTrue(shell.contains("settingsMotionDuration(90, motionSpeed)"))
-        assertTrue(shell.contains("easing = EaseOut"))
+        assertTrue(shell.contains("settingsMotionDuration(120, motionSpeed)"))
+        assertTrue(shell.contains("easing = FastOutSlowInEasing"))
         assertFalse(shell.contains("spring("))
     }
 }
@@ -5825,7 +5878,7 @@ class V296VoiceUiSwipeLabelStateContractTest {
         assertTrue(voiceHooks.contains("fun isVoiceUiVisible(): Boolean = lastVisible"))
         assertTrue(labelHooks.contains("fun onVoiceUiStateChanged()"))
         assertTrue(labelHooks.contains("VOICE_RECOVERY_INVALIDATE_DELAYS_MS"))
-        assertTrue(labelHooks.contains("view.postDelayed({"))
+        assertTrue(labelHooks.contains("HookEnvironment.postTracked(view, delayMs)"))
         assertTrue(labelHooks.contains("fun onKeyboardTouchFrame(view: View)"))
         assertTrue(labelHooks.contains("private fun shouldSuppressForVoiceUi(): Boolean"))
         assertTrue(labelHooks.contains("ModernVoiceUiHooks.isVoiceUiVisible()"))
@@ -5862,9 +5915,10 @@ class V296VoiceUiSwipeLabelStateContractTest {
             resourceHooks.indexOf("private fun installNumberSwitchCanvasTypefaceHook"),
             resourceHooks.indexOf("private fun applyTypefaceToSelfDrawPaints")
         )
-        assertTrue(canvasHook.contains("if ((numberSwitchDrawDepth.get() ?: 0) <= 0) return@hookBefore"))
-        assertTrue(canvasHook.contains("paint.alpha = 0"))
-        assertTrue(canvasHook.contains("paint.alpha = param.getObjectExtra(\"wetyper_number_switch_alpha\") as? Int ?: paint.alpha"))
+        assertTrue(canvasHook.contains("disabled for keyboard frame performance"))
+        assertFalse(canvasHook.contains("Canvas::class.java.declaredMethods.filter(::isCanvasTextDrawMethod)"))
+        assertTrue(resourceHooks.contains("suppressSelfDrawPaintsForNumberSwitch(button)"))
+        assertTrue(resourceHooks.contains("restorePaintAlphaStates(alphaStates)"))
     }
 }
 
@@ -5955,9 +6009,10 @@ class V300RepackagedImeRuntimeGuardContractTest {
 
     @Test fun dynamicRuntimeHostPackageIsAcceptedBeforeStaticWeTypeSignals() {
         val install = mainHook.substringAfter("private fun installActivatedWeTypeFeatureHooks(")
-            .substringBefore("private fun installOppoTransparentNavigationBarHookIfEnabled()")
+            .substringBefore("private fun installUniversalTransparentNavigationBarHookIfEnabled()")
         assertTrue(install.contains("WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)"))
-        assertTrue(install.indexOf("WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)") < install.indexOf("if (activatedWeTypeFeatureHooksInstalled) return"))
+        assertTrue(install.indexOf("WeTypeAppearanceHooks.configureRuntimeHostPackage(sourcePackage)") < install.indexOf("if (!ModernActionSettings.isModuleActivated())"))
+        assertTrue(install.contains("installWeTypeFeatureHookGroup("))
 
         assertTrue(hooks.contains("@Volatile\n    private var runtimeHostPackageName: String? = null"))
         assertTrue(hooks.contains("fun configureRuntimeHostPackage(packageName: String)"))
@@ -5995,5 +6050,115 @@ class V300RepackagedImeRuntimeGuardContractTest {
             .substringBefore("private fun isTrackedKeyboardRoot")
         assertTrue(restore.contains("view.visibility == View.INVISIBLE && isOverlayManagedVisibility(view)"))
         assertTrue(restore.contains("setOverlayManagedVisibility(view, original)"))
+    }
+}
+
+// Source: V301SystemBottomBarIconSplitContractTest.kt
+class V301SystemBottomBarIconSplitContractTest {
+    private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+    private val actionConfig = File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+    private val modernSettings = File("src/main/java/com/kevcore/wetyper/ModernActionSettings.kt").readText()
+    private val hook = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
+    private val iconPolicy = File("src/main/java/com/kevcore/wetyper/SystemBottomBarIconPolicy.kt").readText()
+    private val search = File("src/main/java/com/kevcore/wetyper/SettingsSearchIndexPolicy.kt").readText()
+
+    @Test fun bottomBarSettingsSeparateSystemTypeFromIconReplacement() {
+        val group = settings.substringAfter("title = \"系统底栏\"")
+            .substringBefore("title = \"Logo 与字体\"")
+        assertTrue(group.contains("M3Text(\"适配类型\""))
+        assertTrue(group.contains("labels = listOf(\"MIUI\", \"通用\")"))
+        assertTrue(group.contains("BottomBarModePolicy.fromLegacy(miuiBottomEnabled, oppoBottomEnabled)"))
+        assertTrue(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
+        assertTrue(group.contains("title = \"底栏颜色\""))
+        assertTrue(group.contains("title = \"跟随键盘背景\""))
+        assertTrue(group.contains("title = \"采样平滑\""))
+        assertTrue(group.contains("title = \"动态混合强度\""))
+        assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR"))
+        assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND"))
+        assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR"))
+        assertTrue(group.contains("M3Text(\"图标替换\""))
+        assertTrue(group.contains("labels = listOf(\"关闭\", \"VIVO\", \"iOS\", \"自定义\")"))
+        assertTrue(group.contains("selectedIndex = SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset)"))
+        assertTrue(group.contains("putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, preset)"))
+        assertTrue(group.contains("BottomBarIconResourceRow("))
+        assertTrue(group.contains("title = \"左侧图标\""))
+        assertTrue(group.contains("title = \"右侧图标\""))
+        assertTrue(group.contains("BottomBarIconTarget.BACK"))
+        assertTrue(group.contains("BottomBarIconTarget.RECENT_APPS"))
+        assertFalse(group.contains("MiuiKeyboardBottomBarCard("))
+        assertFalse(group.contains("OppoOnePlusKeyboardBottomBarCard("))
+    }
+
+    @Test fun iconPolicyAndRuntimeExposeVivoIosAndCustomSources() {
+        assertTrue(iconPolicy.contains("const val PRESET_OFF = 0"))
+        assertTrue(iconPolicy.contains("const val PRESET_VIVO = 1"))
+        assertTrue(iconPolicy.contains("const val PRESET_IOS = 2"))
+        assertTrue(iconPolicy.contains("const val PRESET_CUSTOM = 3"))
+        assertTrue(iconPolicy.contains("PRESET_VIVO -> \"VIVO\""))
+        assertTrue(iconPolicy.contains("PRESET_IOS -> \"iOS\""))
+        assertTrue(iconPolicy.contains("PRESET_CUSTOM -> \"自定义\""))
+
+        assertTrue(actionConfig.contains("KEY_BOTTOM_BAR_ICON_PRESET = \"bottom_bar_icon_preset\""))
+        assertTrue(actionConfig.contains("KEY_MIUI_BOTTOM_SAMPLE_BLUR = \"miui_bottom_sample_blur\""))
+        assertTrue(actionConfig.contains("KEY_MIUI_BOTTOM_COLOR_BLEND = \"miui_bottom_color_blend\""))
+        assertTrue(actionConfig.contains("DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR = 24"))
+        assertTrue(actionConfig.contains("DEFAULT_MIUI_BOTTOM_COLOR_BLEND = 100"))
+        assertTrue(actionConfig.contains("KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH = \"bottom_bar_custom_back_icon_path\""))
+        assertTrue(actionConfig.contains("KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH = \"bottom_bar_custom_recent_icon_path\""))
+        assertTrue(actionConfig.contains("DEFAULT_BOTTOM_BAR_ICON_PRESET = SystemBottomBarIconPolicy.PRESET_OFF"))
+
+        assertTrue(modernSettings.contains("fun bottomBarIconPreset(): Int = SystemBottomBarIconPolicy.sanitizePreset("))
+        assertTrue(modernSettings.contains("fun systemBottomSampleBlurPercent(): Int = ActionConfig.getIntForHook("))
+        assertTrue(modernSettings.contains("fun systemBottomColorBlendPercent(): Int = ActionConfig.getIntForHook("))
+        assertTrue(modernSettings.contains("fun bottomBarCustomBackIconPath(): String = ActionConfig.getStringForHook("))
+        assertTrue(modernSettings.contains("fun bottomBarCustomRecentIconPath(): String = ActionConfig.getStringForHook("))
+
+        assertTrue(File("src/main/res/drawable/back.xml").isFile)
+        assertTrue(File("src/main/res/drawable/recent_apps.xml").isFile)
+        assertTrue(File("src/main/res/drawable/ic_bottom_bar_ios_back.xml").isFile)
+        assertTrue(File("src/main/res/drawable/ic_bottom_bar_ios_recent_apps.xml").isFile)
+    }
+
+    @Test fun customBottomBarIconsParticipateInBackupRestoreResetAndSearch() {
+        assertTrue(settings.contains("private enum class BottomBarIconTarget("))
+        assertTrue(settings.contains("filePrefix = \"bottom_bar_back_icon\""))
+        assertTrue(settings.contains("filePrefix = \"bottom_bar_recent_icon\""))
+        assertTrue(settings.contains("private fun copyBottomBarIconToInternalStorage(context: Context, uri: Uri, target: BottomBarIconTarget)"))
+        assertTrue(settings.contains("File(context.filesDir, \"bottom_bar_icons\")"))
+        assertTrue(settings.contains("cleanupSiblingResources(dir, output, target.filePrefix, allowedXml = true)"))
+
+        assertTrue(settings.contains("BottomBarIconTarget.values().forEach { target ->"))
+        assertTrue(settings.contains("resources.put(target.filePrefix, it)"))
+        assertTrue(settings.contains("dirName = \"bottom_bar_icons\""))
+        assertTrue(settings.contains("allowedXml = true"))
+        assertTrue(settings.contains("id.startsWith(\"bottom_bar_\") -> ConfigSelection.APPEARANCE_BOTTOM_BAR"))
+        assertTrue(settings.contains("normalized.startsWith(\"bottom_bar_\") -> ConfigSelection.APPEARANCE_BOTTOM_BAR"))
+        assertTrue(settings.contains(".putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset))"))
+        assertTrue(settings.contains("ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH"))
+        assertTrue(settings.contains("ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH"))
+
+        listOf("底栏颜色", "跟随键盘背景", "采样平滑", "动态混合强度", "动态取色", "模糊", "手动颜色", "图标替换", "图标预设", "VIVO", "iOS", "自定义图标", "左侧图标", "右侧图标").forEach { keyword ->
+            assertTrue("missing bottom-bar search keyword: $keyword", search.contains(keyword))
+        }
+    }
+
+    @Test fun systemBottomDynamicColorSamplesDrawableContentWithCachedContext() {
+        assertTrue(hook.contains("private data class SystemBottomBarRenderContext("))
+        assertTrue(hook.contains("sampleBlurPercent = ModernActionSettings.systemBottomSampleBlurPercent()"))
+        assertTrue(hook.contains("colorBlendPercent = ModernActionSettings.systemBottomColorBlendPercent()"))
+        assertTrue(hook.contains("drawableColorCache = WeakHashMap()"))
+        assertTrue(hook.contains("viewContentColorCache = WeakHashMap()"))
+        assertTrue(hook.contains("fun colorForDrawable(drawable: Drawable): Int?"))
+        assertTrue(hook.contains("fun colorForViewContent(view: View): Int?"))
+        assertTrue(hook.contains("sampleBottomContentColor(view)"))
+        assertTrue(hook.contains("val requestedColor = param.args[0] as? Int"))
+        assertTrue(hook.contains("if (isVisibleColor(requestedColor)) navBarColor = requestedColor"))
+        assertTrue(hook.contains("resolveSystemBottomBarContentColor(window.decorView)"))
+        assertTrue(hook.contains("resolveSystemBottomBarContentColor(currentMiuiBottomSampleRoot())"))
+        assertTrue(hook.contains("private fun currentMiuiBottomSampleRoot(): View?"))
+        assertTrue(hook.contains("val dynamicColor = view?.let { sampledViewBackgroundColor(it, renderContext) }"))
+        assertTrue(hook.contains("mergeSampledColors(colors, renderContext.sampleBlurPercent)"))
+        assertTrue(hook.contains("blendColors(fallbackColor, it, renderContext.colorBlendPercent / 100f)"))
+        assertFalse(hook.contains("navBarColor = Color.TRANSPARENT"))
     }
 }

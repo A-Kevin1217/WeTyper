@@ -68,6 +68,9 @@ object CandidateAppearanceScopePolicy {
         return entry == CANDIDATE_ITEM_TEXT
     }
 
+    fun hasCandidateItemSemanticResource(resourceEntryName: String?): Boolean =
+        resourceEntryName == CANDIDATE_ITEM_CONTAINER || resourceEntryName == CANDIDATE_ITEM_TEXT
+
     fun rejectsViewHint(className: String?, resourceEntryName: String?): Boolean =
         containsExcludedHint(className) || containsExcludedHint(resourceEntryName)
 
@@ -102,6 +105,7 @@ object CandidateAppearanceScopePolicy {
         val classes = classNamesFromSelfToRoot.iterator()
         val entries = resourceEntryNamesFromSelfToRoot.iterator()
         var depth = 0
+        var sawSemanticCandidateResource = false
         var sawSelfDrawCandidate = false
         var sawScrollView = false
         var sawCandidateView = false
@@ -109,11 +113,13 @@ object CandidateAppearanceScopePolicy {
             val className = classes.next()
             val entryName = entries.next()
             if (rejectsViewHint(className, entryName)) return false
+            if (hasCandidateItemSemanticResource(entryName)) sawSemanticCandidateResource = true
             if (className.startsWith(candidateSelfViewPackage)) sawSelfDrawCandidate = true
             if (className == candidateScrollViewClass) sawScrollView = true
             if (className == candidateViewClass) sawCandidateView = true
             depth++
         }
+        if (sawSemanticCandidateResource && sawSelfDrawCandidate) return true
         return sawSelfDrawCandidate && sawScrollView && sawCandidateView
     }
 

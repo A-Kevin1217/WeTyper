@@ -57,34 +57,27 @@ object ImeActionKeyColorRuntime {
         resources
     )
 
-    fun sendKeyPressedColor(dark: Boolean, resources: Resources? = null): Int = colorPref(
-        if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR,
-        if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR,
+    fun actionKeyPressedColor(dark: Boolean, resources: Resources? = null): Int = actionKeyPressedColor(
+        dark,
+        ImeActionKeyRolePolicy.Role.SEND,
+        resources
+    )
+
+    private fun actionKeyPressedColor(
+        dark: Boolean,
+        role: ImeActionKeyRolePolicy.Role,
+        resources: Resources?
+    ): Int = colorPref(
+        configuredActionKey(dark, layer = Layer.Pressed, role = role),
+        actionDefault(dark, layer = Layer.Pressed, role = role),
         resources
     )
 
     fun colors(dark: Boolean, role: ImeActionKeyRolePolicy.Role): Colors = colors(dark, role, null)
 
     private fun colors(dark: Boolean, role: ImeActionKeyRolePolicy.Role, resources: Resources?): Colors = when (role) {
-        ImeActionKeyRolePolicy.Role.SEND -> Colors(
-            normal = fillColorPref(
-                if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR,
-                if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR,
-                resources
-            ),
-            pressed = sendKeyPressedColor(dark, resources),
-            shadow = colorPref(
-                if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR,
-                if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR,
-                resources
-            )
-        )
         ImeActionKeyRolePolicy.Role.FUNCTION -> Colors(
-            normal = fillColorPref(
-                if (dark) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR,
-                if (dark) ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR else ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR,
-                resources
-            ),
+            normal = functionKeyNormalColor(dark, resources),
             pressed = functionKeyPressedColor(dark, resources),
             shadow = colorPref(
                 if (dark) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR,
@@ -92,19 +85,105 @@ object ImeActionKeyColorRuntime {
                 resources
             )
         )
+        ImeActionKeyRolePolicy.Role.SEND -> Colors(
+            normal = actionKeyNormalColor(dark, role, resources),
+            pressed = actionKeyPressedColor(dark, role, resources),
+            shadow = actionKeyShadowColor(dark, role, resources)
+        )
+        ImeActionKeyRolePolicy.Role.SEARCH -> Colors(
+            normal = actionKeyNormalColor(dark, role, resources),
+            pressed = actionKeyPressedColor(dark, role, resources),
+            shadow = actionKeyShadowColor(dark, role, resources)
+        )
     }
 
+    private fun functionKeyNormalColor(dark: Boolean, resources: Resources?): Int = fillColorPref(
+        if (dark) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR,
+        if (dark) ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR else ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR,
+        resources
+    )
+
+    private fun actionKeyNormalColor(
+        dark: Boolean,
+        role: ImeActionKeyRolePolicy.Role,
+        resources: Resources?
+    ): Int = fillColorPref(
+        configuredActionKey(dark, layer = Layer.Normal, role = role),
+        actionDefault(dark, layer = Layer.Normal, role = role),
+        resources
+    )
+
     fun keyShadowColor(dark: Boolean, role: ImeActionKeyRolePolicy.Role, resources: Resources? = null): Int = when (role) {
-        ImeActionKeyRolePolicy.Role.SEND -> colorPref(
-            if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR,
-            if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR,
-            resources
-        )
+        ImeActionKeyRolePolicy.Role.SEARCH,
+        ImeActionKeyRolePolicy.Role.SEND -> actionKeyShadowColor(dark, role, resources)
         ImeActionKeyRolePolicy.Role.FUNCTION -> colorPref(
             if (dark) ActionConfig.KEY_UI_DARK_FUNCTION_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR,
             if (dark) ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_SHADOW_COLOR else ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_SHADOW_COLOR,
             resources
         )
+    }
+
+    private fun actionKeyShadowColor(
+        dark: Boolean,
+        role: ImeActionKeyRolePolicy.Role,
+        resources: Resources?
+    ): Int = colorPref(
+        configuredActionKey(dark, layer = Layer.Shadow, role = role),
+        actionDefault(dark, layer = Layer.Shadow, role = role),
+        resources
+    )
+
+    private enum class Layer { Normal, Pressed, Shadow }
+
+    private fun actionKey(dark: Boolean, layer: Layer): String = when (layer) {
+        Layer.Normal -> if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR
+        Layer.Pressed -> if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR
+        Layer.Shadow -> if (dark) ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR
+    }
+
+    private fun searchKey(dark: Boolean, layer: Layer): String = when (layer) {
+        Layer.Normal -> if (dark) ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR
+        Layer.Pressed -> if (dark) ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR
+        Layer.Shadow -> if (dark) ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR else ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR
+    }
+
+    private fun configuredActionKey(
+        dark: Boolean,
+        layer: Layer,
+        role: ImeActionKeyRolePolicy.Role
+    ): String {
+        val primary = when (role) {
+            ImeActionKeyRolePolicy.Role.SEARCH -> searchKey(dark, layer)
+            else -> actionKey(dark, layer)
+        }
+        if (hasConfiguredColor(primary)) return primary
+        val legacy = when (role) {
+            ImeActionKeyRolePolicy.Role.SEARCH -> actionKey(dark, layer)
+            else -> searchKey(dark, layer)
+        }
+        return if (hasConfiguredColor(legacy)) legacy else primary
+    }
+
+    private fun hasConfiguredColor(key: String): Boolean =
+        ActionConfig.hasDirectHookConfig(key) ||
+            ActionConfig.getStringForHook(DynamicColorExpression.expressionKey(key), null)
+                ?.isNotBlank() == true
+
+    private fun actionDefault(
+        dark: Boolean,
+        layer: Layer,
+        role: ImeActionKeyRolePolicy.Role
+    ): Int = when (role) {
+        ImeActionKeyRolePolicy.Role.SEARCH -> when (layer) {
+            Layer.Normal -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_COLOR
+            Layer.Pressed -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_PRESSED_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR
+            Layer.Shadow -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEARCH_KEY_SHADOW_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR
+        }
+        else -> when (layer) {
+            Layer.Normal -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR
+            Layer.Pressed -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR
+            Layer.Shadow -> if (dark) ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR else ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR
+        }
     }
 
     private fun intPref(key: String, defaultValue: Int): Int =

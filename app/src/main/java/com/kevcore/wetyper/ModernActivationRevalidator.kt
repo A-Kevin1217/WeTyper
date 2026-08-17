@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import com.xposed.wetypehook.ModuleActivationTracker
 import com.xposed.wetypehook.xposed.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,13 +91,6 @@ object ModernActivationRevalidator {
     }
 
     private fun restartTargetPackages(context: Context): List<String> {
-        val targets = linkedSetOf<String>()
-        runCatching {
-            ModuleActivationTracker.readStatus(context).sourcePackage
-                ?.takeIf { it.isNotBlank() }
-                ?.let(targets::add)
-        }
-        targets += ActionConfig.TARGET_PACKAGE
-        return targets.toList()
+        return ReloadTargetPackages.resolve(context)
     }
 }

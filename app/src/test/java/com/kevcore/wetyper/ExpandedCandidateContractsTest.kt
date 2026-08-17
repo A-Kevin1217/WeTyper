@@ -204,9 +204,13 @@ class ExpandedCandidateRuntimePolicyTest {
         }
         assertFalse(ExpandedCandidateIdentityPolicy.shouldReapply(null, "item_bind"))
     }
-    @Test fun strokeSelectionRepaintsWholeRailWithoutPressedResidue() {
-        assertTrue(hook.contains("scheduleStrokeFilterStyle(nearestStrokeFilter(view) ?: view)"))
-        assertTrue(hook.contains("private fun nearestStrokeFilter(view: View): View?"))
+    @Test fun strokeSelectionRepaintsOnlyChangedItemWithoutPressedResidue() {
+        assertTrue(hook.contains("view.post { applyStrokeItemStyle(view, \"selected_write\") }"))
+        assertTrue(hook.contains("strokeItemStyleStates"))
+        assertTrue(hook.contains("strokeItemAppliedDrawables"))
+        assertTrue(hook.contains("item.background === strokeItemAppliedDrawables[item]"))
+        assertFalse(hook.contains("parameterTypes.isNotEmpty()"))
+        assertFalse(hook.contains("private fun nearestStrokeFilter(view: View): View?"))
         assertTrue(hook.contains("val selected = item.isSelected || item.isActivated"))
         assertFalse(hook.contains("val selected = item.isSelected || item.isPressed || item.isActivated"))
     }
@@ -221,7 +225,7 @@ class ExpandedCandidateVisualLeaseContractTest {
     ).readText()
     @Test fun allExpandedBackgroundWritesFlowThroughOneSharedOwner() {
         assertEquals(1, Regex("ExpandedCandidateVisualLeasePolicy<View, Drawable").findAll(hook).count())
-        assertFalse(hook.contains("WeakHashMap<View, Drawable"))
+        assertTrue(hook.contains("strokeItemAppliedDrawables"))
         assertTrue(owner.contains("readBackground(view) === lease.appliedBackground"))
         assertTrue(owner.contains("readClipToOutline(view) == lease.appliedClip"))
         assertTrue(hook.contains("Region.PinyinSeparator"))

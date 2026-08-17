@@ -44,6 +44,7 @@ class SwipeImageRuntimeContractTest {
         assertEquals(SwipeImageCache.ImageType.STATIC_WEBP, SwipeImageCache.resolveType("/tmp/a.webp", ""))
         assertEquals(SwipeImageCache.ImageType.GIF, SwipeImageCache.resolveType("/tmp/a.bin", "image/gif"))
         assertEquals(SwipeImageCache.ImageType.ANIMATED_WEBP, SwipeImageCache.resolveType("/tmp/a.bin", "animated_webp"))
+        assertEquals(SwipeImageCache.ImageType.VECTOR_XML, SwipeImageCache.resolveType("/tmp/a.xml", ""))
         assertEquals(SwipeImageCache.ImageType.SVG, SwipeImageCache.resolveType("/tmp/a.svg", ""))
         assertEquals(SwipeImageCache.ImageType.UNSUPPORTED, SwipeImageCache.resolveType("/tmp/a.bmp", ""))
     }
@@ -79,7 +80,7 @@ class SwipeLabelOffsetContractTest {
         assertTrue(config.contains("LABEL_LAYOUT_T9"))
         assertTrue(config.contains("LABEL_LAYOUT_STROKE"))
         assertTrue(config.contains("return base + \"_\" + layout"))
-        assertTrue(config.contains("Compatibility fallback only"))
+        assertFalse(config.contains("Compatibility fallback only"))
         assertTrue(runtime.contains("downLabelOffsetX(keyId)"))
         assertTrue(runtime.contains("upLabelOffsetX(keyId)"))
         assertTrue(runtime.contains("placeDownLabelInkInsideKey("))
@@ -94,6 +95,20 @@ class SwipeLabelOffsetContractTest {
         assertTrue(actionSettings.contains("fun downLabelOffsetY"))
         assertTrue(actionSettings.contains("fun upLabelOffsetX"))
         assertTrue(actionSettings.contains("fun upLabelOffsetY"))
+    }
+
+    @Test
+    fun punctuationOffsetHookIsActiveOnlyWhenOffsetDiffersFromHostDefaults() {
+        val config = java.io.File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
+        val method = config.substring(
+            config.indexOf("static boolean isPunctOffsetEnabledForHook()"),
+            config.indexOf("static int getPunctOffsetXForHook()")
+        )
+        assertTrue(method.contains("boolean hasOffsetOverride = getPunctOffsetXForHook() != DEFAULT_PUNCT_OFFSET_X"))
+        assertTrue(method.contains("getPunctOffsetYForHook() != DEFAULT_PUNCT_OFFSET_Y"))
+        assertTrue(method.contains("getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED) &&"))
+        assertTrue(method.contains("hasOffsetOverride"))
+        assertFalse(method.contains("return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED);"))
     }
 }
 

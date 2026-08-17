@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
+import android.view.ViewParent
 import com.xposed.wetypehook.wetype.hook.WeTypeResourceHooks
 import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.Log
@@ -19,6 +20,7 @@ import com.xposed.wetypehook.xposed.hookBeforeAfter
 import com.xposed.wetypehook.xposed.hookReplace
 import com.xposed.wetypehook.xposed.invokeOriginal
 import com.xposed.wetypehook.xposed.loadClassOrNull
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.LinkedHashMap
@@ -42,6 +44,8 @@ object ModernKeyLabelHooks {
     private var installed = false
     @Volatile
     private var symbolOpticalCanvasHookInstalled = false
+    @Volatile
+    private var labelRuntimeWasActive = false
     private val selfDrawSymbolTextDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
@@ -52,6 +56,9 @@ object ModernKeyLabelHooks {
     private val stableKeyRects = java.util.Collections.synchronizedMap(
         WeakHashMap<View, MutableMap<String, StableKeyRect>>()
     )
+    private val geometrySignatures = java.util.Collections.synchronizedMap(
+        WeakHashMap<View, KeyboardGeometrySignature>()
+    )
     private val observedKeyViews = java.util.Collections.synchronizedMap(
         WeakHashMap<Any, View>()
     )
@@ -60,7 +67,20 @@ object ModernKeyLabelHooks {
     )
     private val noArgMethodCache = ConcurrentHashMap<String, Method>()
     private val missingNoArgMethods = ConcurrentHashMap.newKeySet<String>()
+    private val fallbackKeyIdMethodCache = ConcurrentHashMap<String, Method>()
+    private val missingFallbackKeyIdMethods = ConcurrentHashMap.newKeySet<String>()
+    private val rawRectMethodCache = ConcurrentHashMap<String, Method>()
+    private val missingRawRectMethods = ConcurrentHashMap.newKeySet<String>()
+    private val buttonCanvasMethodCache = ConcurrentHashMap<String, Method>()
+    private val buttonCanvasFieldCache = ConcurrentHashMap<String, Field>()
+    private val missingButtonCanvasAccessors = ConcurrentHashMap.newKeySet<String>()
     private val labelInkCache = ConcurrentHashMap<String, LabelInkBounds>()
+    private val displayBlockCache = java.util.Collections.synchronizedMap(
+        WeakHashMap<View, LabelDisplayBlockSnapshot>()
+    )
+
+    @Volatile
+    private var labelRuntimeSnapshot: LabelRuntimeSnapshot? = null
 
     fun install() {
         if (installed) return
@@ -82,6 +102,7 @@ object ModernKeyLabelHooks {
     }
 
     fun ensureKeyboardHook(keyboard: View) {
+        if (!hasActiveLabelDrawingRuntimeWork()) return
         installKeyboardCanvasHook(keyboard.javaClass, keyboard)
     }
 
@@ -92,7 +113,16 @@ object ModernKeyLabelHooks {
         invalidateObservedKeyboardViews()
     }
 
+    fun onConfigReload() {
+        labelRuntimeSnapshot = null
+        displayBlockCache.clear()
+        labelInkCache.clear()
+        SwipeImageCache.stopAllAnimated()
+        invalidateObservedKeyboardViews()
+    }
+
     fun onVoiceUiStateChanged() {
+        if (!hasActiveLabelDrawingRuntimeWork()) return
         invalidateObservedKeyboardViews()
         VOICE_RECOVERY_INVALIDATE_DELAYS_MS.forEach { delayMs ->
             synchronized(observedKeyboardViews) {
@@ -106,7 +136,161 @@ object ModernKeyLabelHooks {
     }
 
     fun onKeyboardTouchFrame(view: View) {
+        if (!hasActiveLabelDrawingRuntimeWork()) return
         observeGeometryChanges(view)
+    }
+
+    fun clearRuntimeLabelCaches() {
+        labelRuntimeWasActive = false
+        labelRuntimeSnapshot = null
+        clearStableKeyRects()
+        synchronized(observedKeyViews) {
+            observedKeyViews.clear()
+        }
+        synchronized(observedKeyIds) {
+            observedKeyIds.clear()
+        }
+        displayBlockCache.clear()
+        labelInkCache.clear()
+        SwipeImageCache.stopAllAnimated()
+        SwipeImageCache.clear()
+        invalidateObservedKeyboardViews()
+    }
+
+    private fun hasActiveLabelDrawingRuntimeWork(): Boolean {
+        if (ModernActionSettings.hasKeyLabelDrawingRuntimeWork()) {
+            labelRuntimeWasActive = true
+            return true
+        }
+        if (labelRuntimeWasActive) {
+            clearRuntimeLabelCaches()
+        }
+        return false
+    }
+
+    private fun activeLabelRuntimeSnapshot(): LabelRuntimeSnapshot? {
+        if (!hasActiveLabelDrawingRuntimeWork()) return null
+        labelRuntimeSnapshot?.let { snapshot ->
+            if (snapshot.enabled) return snapshot
+            return null
+        }
+        val snapshot = buildLabelRuntimeSnapshot()
+        labelRuntimeSnapshot = snapshot
+        return snapshot.takeIf { it.enabled }
+    }
+
+    private fun buildLabelRuntimeSnapshot(): LabelRuntimeSnapshot {
+        if (!ModernActionSettings.isModuleActivated() ||
+            !ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_SWIPE_LABEL_ENABLED,
+                ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
+            )
+        ) {
+            return LabelRuntimeSnapshot(enabled = false)
+        }
+        val hostUpSymbols = ModernActionSettings.hostUpSymbolsEnabled()
+        val fallbackSize = ActionConfig.getIntForHook(
+            ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
+            ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+        )
+        val entries = LinkedHashMap<String, KeyLabelRenderEntry>()
+        supportedLabelKeyIds().forEach { keyId ->
+            if (!SwipeRuntimePolicy.keyAllowsSwipeAndDisplay(keyId)) return@forEach
+            val up = buildDirectionalLabelEntry(keyId, up = true, hostUpSymbols = hostUpSymbols)
+            val down = buildDirectionalLabelEntry(keyId, up = false, hostUpSymbols = hostUpSymbols)
+            val hasModuleOwnedDown = down.image != null || hasModuleOwnedDownLabelSnapshot(keyId, down)
+            val entry = KeyLabelRenderEntry(
+                keyId = keyId,
+                upText = up.text,
+                downText = down.text,
+                upImage = up.image,
+                downImage = down.image,
+                shouldDrawUpText = up.shouldDrawText,
+                hasModuleOwnedDown = hasModuleOwnedDown,
+                upOffsetX = ActionConfig.getSwipeLabelOffsetForHook(true, true, keyId).coerceIn(-40, 40),
+                upOffsetY = ActionConfig.getSwipeLabelOffsetForHook(true, false, keyId).coerceIn(-40, 40),
+                downOffsetX = ActionConfig.getSwipeLabelOffsetForHook(false, true, keyId).coerceIn(-40, 40),
+                downOffsetY = ActionConfig.getSwipeLabelOffsetForHook(false, false, keyId).coerceIn(-40, 40)
+            )
+            if (entry.hasAnyVisualWork) entries[keyId] = entry
+        }
+        return LabelRuntimeSnapshot(
+            enabled = entries.isNotEmpty(),
+            textSizes = LabelTextSizes(
+                qwerty = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY, fallbackSize),
+                t9 = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9, fallbackSize),
+                stroke = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE, fallbackSize),
+                special = ActionConfig.getIntForHook(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_SPECIAL, fallbackSize),
+                fallback = fallbackSize
+            ),
+            colors = LabelColorSnapshot.capture(),
+            entries = entries
+        )
+    }
+
+    private fun buildDirectionalLabelEntry(
+        keyId: String,
+        up: Boolean,
+        hostUpSymbols: Boolean
+    ): DirectionalLabelEntry {
+        val image = swipeImageSpec(keyId, up)
+        val hidden = ActionConfig.isKeyLabelHiddenForHook(keyId, up)
+        val mode = if (up) ActionConfig.getKeyUpModeForHook(keyId) else ActionConfig.getKeyDownModeForHook(keyId)
+        val value = if (up) ActionConfig.getKeyUpValueForHook(keyId) else ActionConfig.getKeyDownValueForHook(keyId)
+        val override = ActionConfig.getKeyLabelOverrideForHook(keyId, up)
+        if (hidden) return DirectionalLabelEntry(text = null, image = image, shouldDrawText = false)
+        val text = SwipeLabelOverridePolicy.resolve(mode, value, "", override, hidden)
+            ?.takeIf { it.isNotEmpty() }
+        if (!up) return DirectionalLabelEntry(text = text, image = image, shouldDrawText = text != null)
+
+        val hasOffset = ActionConfig.getSwipeLabelOffsetForHook(true, true, keyId) != 0 ||
+            ActionConfig.getSwipeLabelOffsetForHook(true, false, keyId) != 0
+        val shouldDrawOverlay = override.isNotEmpty() ||
+            (ActionConfig.isQwertyLetterKeyIdForHook(keyId) && hasOffset) ||
+            (mode == ActionConfig.UP_MODE_ACTION && ActionConfig.normalizeAction(value) != "none")
+        val hasExplicitModuleValue = value.isNotEmpty() ||
+            override.isNotEmpty() ||
+            ActionConfig.getQwertyUpSymbolForHook(keyId)?.isNotEmpty() == true
+        val displayText = if (hasExplicitModuleValue || hostUpSymbols) text else null
+        return DirectionalLabelEntry(
+            text = displayText,
+            image = image,
+            shouldDrawText = shouldDrawOverlay && !displayText.isNullOrEmpty()
+        )
+    }
+
+    private fun hasModuleOwnedDownLabelSnapshot(keyId: String, down: DirectionalLabelEntry): Boolean {
+        if (!SwipeRuntimePolicy.keyAllowsSwipeAndDisplay(keyId)) return false
+        if (down.image != null) return true
+        if (down.text.isNullOrBlank()) return false
+        val mode = ActionConfig.getKeyDownModeForHook(keyId)
+        val value = ActionConfig.getKeyDownValueForHook(keyId)
+        return if (mode == ActionConfig.UP_MODE_ACTION) {
+            ActionConfig.normalizeAction(value) != "none"
+        } else {
+            value.isNotBlank() || ActionConfig.getKeyLabelOverrideForHook(keyId, false).isNotEmpty()
+        }
+    }
+
+    private fun supportedLabelKeyIds(): LinkedHashSet<String> =
+        LinkedHashSet<String>().apply {
+            addAll(ActionConfig.actionSupportedKeyIdsForHook())
+            ('a'..'z').forEach { letter ->
+                add("S9_key_$letter")
+                add("S17_key_$letter")
+            }
+        }
+
+    private fun swipeImageSpec(keyId: String, up: Boolean): SwipeImageSpec? {
+        val path = ActionConfig.getSwipeImagePathForHook(keyId, up)
+        if (path.isBlank()) return null
+        return SwipeImageSpec(
+            path = path,
+            type = ActionConfig.getSwipeImageTypeForHook(keyId, up),
+            sizePercent = ActionConfig.getSwipeImageSizePercentForHook(keyId, up),
+            offsetXDp = ActionConfig.getSwipeImageOffsetXForHook(keyId, up),
+            offsetYDp = ActionConfig.getSwipeImageOffsetYForHook(keyId, up)
+        )
     }
 
     private fun shouldSuppressForVoiceUi(): Boolean =
@@ -423,6 +607,7 @@ object ModernKeyLabelHooks {
         method.hookBeforeAfter(
             before = { param ->
                 val view = param.thisObject as? View ?: return@hookBeforeAfter
+                if (!hasActiveLabelDrawingRuntimeWork()) return@hookBeforeAfter
                 observeGeometryChanges(view)
             },
             after = { param ->
@@ -436,6 +621,9 @@ object ModernKeyLabelHooks {
     }
 
     private fun drawKeyboardLabels(canvas: Canvas, view: View) {
+        val snapshot = activeLabelRuntimeSnapshot() ?: return
+        val displayBlock = labelDisplayBlock(view)
+        if (!displayBlock.externalDisplayEnabled) return
         observeGeometryChanges(view)
         val keys = when {
             view.javaClass.name.contains("S3EnglishQwertyKeyboard") ||
@@ -451,12 +639,15 @@ object ModernKeyLabelHooks {
             stableKeyboardRect(view, keyId)?.let { rect ->
                 // Down labels are owned by the per-key drawer. Drawing them again from the
                 // keyboard root creates the visible duplicate/flicker the host does not have.
-                drawUpLabelOverlay(canvas, view, keyId, rect)
+                drawUpLabelOverlay(canvas, view, keyId, rect, snapshot, displayBlock)
             }
         }
     }
 
     private fun drawStrokeLabels(canvas: Canvas, view: View) {
+        val snapshot = activeLabelRuntimeSnapshot() ?: return
+        val displayBlock = labelDisplayBlock(view)
+        if (!displayBlock.externalDisplayEnabled) return
         observeGeometryChanges(view)
         val keys = arrayOf(
             "S7_key_1", "S7_key_2", "S7_key_3",
@@ -473,14 +664,17 @@ object ModernKeyLabelHooks {
                     keyId,
                     rect,
                     DownLabelOwnershipPolicy.RenderSource.StrokeRootLocalCanvas,
-                    DownLabelOwnershipPolicy.HostSecondaryRole.ConfirmedAbsent
+                    DownLabelOwnershipPolicy.HostSecondaryRole.ConfirmedAbsent,
+                    snapshot,
+                    displayBlock
                 )
-                drawUpLabelOverlay(canvas, view, keyId, rect)
+                drawUpLabelOverlay(canvas, view, keyId, rect, snapshot, displayBlock)
             }
         }
     }
 
     private fun drawLabel(canvas: Canvas, key: Any) {
+        val snapshot = activeLabelRuntimeSnapshot() ?: return
         val liveView = invokeNoArg(key, "B") as? View
         if (liveView != null && isStableLiveKeyView(liveView)) {
             observedKeyViews[key] = liveView
@@ -492,12 +686,8 @@ object ModernKeyLabelHooks {
         val rect = readStableRect(key, view, keyId) ?: return
         if (rect.width() <= 0 || rect.height() <= 0) return
         if (keyId.startsWith("S7_") && view != null) return
-        if (!SwipeRuntimePolicy.decide(
-                keyId = keyId,
-                view = view,
-                moduleActive = ModernActionSettings.isModuleActivated()
-            ).externalDisplayEnabled
-        ) return
+        val displayBlock = labelDisplayBlock(view)
+        if (snapshot.entry(keyId) == null || !displayBlock.externalDisplayEnabled) return
         // WeChat Input 3.5.2 evidence: S1 keys are floatType ImeButtons. KeyboardView.onDraw
         // invokes FloatDrawer.b(Canvas, ImeButton) once for each visible key, so the per-key
         // callback is the sole module owner for S1 down labels as well as QWERTY. The host-owned
@@ -509,10 +699,12 @@ object ModernKeyLabelHooks {
                 keyId,
                 rect,
                 DownLabelOwnershipPolicy.RenderSource.PerKeyLocalCanvas,
-                DownLabelOwnershipPolicy.HostSecondaryRole.ConfirmedAbsent
+                DownLabelOwnershipPolicy.HostSecondaryRole.ConfirmedAbsent,
+                snapshot,
+                displayBlock
             )
         }
-        drawUpLabelOverlay(canvas, view, keyId, rect)
+        drawUpLabelOverlay(canvas, view, keyId, rect, snapshot, displayBlock)
     }
 
     /**
@@ -521,12 +713,20 @@ object ModernKeyLabelHooks {
      * floatText remains stable across key redraws; this overlay owns only module-custom secondary
      * text while Q/W/E and every other primary glyph remain untouched.
      */
-    private fun drawUpLabelOverlay(canvas: Canvas, view: View?, keyId: String, rect: Rect) {
+    private fun drawUpLabelOverlay(
+        canvas: Canvas,
+        view: View?,
+        keyId: String,
+        rect: Rect,
+        snapshot: LabelRuntimeSnapshot,
+        displayBlock: LabelDisplayBlockSnapshot
+    ) {
+        val entry = snapshot.entry(keyId) ?: return
         // Text/symbol bindings are already rendered by the host from floatText. Drawing them here
         // again produced a second white glyph on Q/J and overlapped the real swipe symbol.
         // Only action labels or an explicit independent display-label override use this overlay.
         val density = hostResources(view).displayMetrics.density
-        val imageConfig = ModernActionSettings.swipeImageConfig(keyId, up = true, density = density)
+        val imageConfig = entry.upImage?.toRendererConfig(density)
         if (imageConfig != null && SwipeImageRenderer.draw(
                 canvas = canvas,
                 view = view,
@@ -535,17 +735,17 @@ object ModernKeyLabelHooks {
                 up = true,
                 keyRect = rect,
                 config = imageConfig,
-                animatedAllowed = SwipeRuntimePolicy.decide(keyId, view, ModernActionSettings.isModuleActivated()).animatedImagesEnabled
+                animatedAllowed = displayBlock.animatedImagesEnabled
             )
         ) return
-        if (!ModernActionSettings.shouldDrawUpLabelOverlay(keyId)) return
         if (shouldSuppressForVoiceUi()) return
-        val text = ModernActionSettings.upDisplayText(keyId).orEmpty()
+        if (!entry.shouldDrawUpText) return
+        val text = entry.upText.orEmpty()
         if (text.isEmpty()) return
         paint.typeface = WeTypeResourceHooks.currentFontTypeface()
         val scaledDensity = hostResources(view).displayMetrics.scaledDensity
         val landscape = view?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val requestedSize = configuredTextSize(keyId) * scaledDensity
+        val requestedSize = snapshot.textSizes.forKey(keyId) * scaledDensity
         val fittedSize = fitSingleLineTextSize(
             configuredPx = requestedSize,
             keyWidth = rect.width() * .82f,
@@ -555,12 +755,12 @@ object ModernKeyLabelHooks {
             measureHeight = { size -> paint.apply { textSize = size }.fontMetrics.let { it.descent - it.ascent } }
         )
         paint.textSize = fittedSize
-        paint.color = labelColor(view, up = true)
+        paint.color = snapshot.colors.color(hostResources(view), up = true)
         val ink = textInkBounds(paint, text)
         // Up-swipe text owns the upper slot only. Down labels use a separate lower-slot placement;
         // never reuse that anchor or a host floatText will appear to move to the down-label row.
-        val requestedX = ModernActionSettings.upLabelOffsetX(keyId) * density
-        val requestedY = ModernActionSettings.upLabelOffsetY(keyId) * density
+        val requestedX = entry.upOffsetX * density
+        val requestedY = entry.upOffsetY * density
         val placement = placeUpLabelInkInsideKey(
             rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
             ink, requestedX, requestedY, landscape
@@ -577,23 +777,20 @@ object ModernKeyLabelHooks {
         keyId: String,
         rect: Rect,
         source: DownLabelOwnershipPolicy.RenderSource,
-        hostSecondaryRole: DownLabelOwnershipPolicy.HostSecondaryRole
+        hostSecondaryRole: DownLabelOwnershipPolicy.HostSecondaryRole,
+        snapshot: LabelRuntimeSnapshot,
+        displayBlock: LabelDisplayBlockSnapshot
     ): Boolean {
-        if (!ModernActionSettings.isModuleActivated() ||
-            !ActionConfig.getBooleanForHook(
-                ActionConfig.KEY_SWIPE_LABEL_ENABLED,
-                ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
-            )
-        ) return false
+        val entry = snapshot.entry(keyId) ?: return false
         if (!DownLabelOwnershipPolicy.shouldOverlay(
-                ModernActionSettings.hasModuleOwnedDownLabel(keyId), source, hostSecondaryRole, keyId
+                entry.hasModuleOwnedDown, source, hostSecondaryRole, keyId
             )) return false
         // During verified voice-to-text UI and its short teardown animation, the host owns the
         // keyboard redraw cadence. Suppress all module down-label paths before text/image lookup so
         // a pressed-key redraw cannot publish a half-restored label frame.
         if (shouldSuppressForVoiceUi()) return false
         val density = hostResources(view).displayMetrics.density
-        val imageConfig = ModernActionSettings.swipeImageConfig(keyId, up = false, density = density)
+        val imageConfig = entry.downImage?.toRendererConfig(density)
         if (imageConfig != null && SwipeImageRenderer.draw(
                 canvas = canvas,
                 view = view,
@@ -602,18 +799,18 @@ object ModernKeyLabelHooks {
                 up = false,
                 keyRect = rect,
                 config = imageConfig,
-                animatedAllowed = SwipeRuntimePolicy.decide(keyId, view, ModernActionSettings.isModuleActivated()).animatedImagesEnabled
+                animatedAllowed = displayBlock.animatedImagesEnabled
             )
         ) return true
-        val label = ModernActionSettings.displayLabel(keyId, up = false) ?: return false
+        val label = entry.downText ?: return false
         // Typeface is runtime configuration, not construction-time state. Rebind it before every
         // measure/draw pass so hot reload, IME recreation and a new orientation/layout generation
         // all use the same real FontMetrics as the host/module font currently selected.
         paint.typeface = WeTypeResourceHooks.currentFontTypeface()
         val scaledDensity = hostResources(view).displayMetrics.scaledDensity
-        val configuredSize = configuredTextSize(keyId) * scaledDensity
+        val configuredSize = snapshot.textSizes.forKey(keyId) * scaledDensity
         val landscape = view?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
-        paint.color = labelColor(view, up = false)
+        paint.color = snapshot.colors.color(hostResources(view), up = false)
         val textSize = referenceDownLabelTextSize(
             configuredPx = configuredSize,
             keyWidth = rect.width().toFloat(),
@@ -623,8 +820,8 @@ object ModernKeyLabelHooks {
             scaledDensity = scaledDensity
         )
         paint.textSize = textSize
-        val requestedX = ModernActionSettings.downLabelOffsetX(keyId) * density
-        val requestedY = ModernActionSettings.downLabelOffsetY(keyId) * density
+        val requestedX = entry.downOffsetX * density
+        val requestedY = entry.downOffsetY * density
         val ink = textInkBounds(paint, label)
         val placement = placeDownLabelInkInsideKey(
             rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat(),
@@ -708,7 +905,8 @@ object ModernKeyLabelHooks {
     }
 
     private fun labelColor(view: View?, up: Boolean): Int {
-        val mode = hostResources(view).configuration.uiMode
+        val resources = hostResources(view)
+        val mode = resources.configuration.uiMode
         val dark = mode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val directionKey = when {
             up && dark -> ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK
@@ -717,17 +915,77 @@ object ModernKeyLabelHooks {
             else -> ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT
         }
         val fallbackKey = if (dark) ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK else ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT
-        val fallback = ActionConfig.getStringForHook(
+        val defaultColor = if (dark) Color.WHITE else 0xD2181C22.toInt()
+        val fallback = resolveLabelColorPreference(
+            resources,
             fallbackKey,
-            if (dark) ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK else ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT
+            if (dark) ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK else ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT,
+            defaultColor
         )
-        val value = ActionConfig.getStringForHook(directionKey, fallback)
-        return runCatching { Color.parseColor(value) }
-            .getOrDefault(if (dark) Color.WHITE else 0xD2181C22.toInt())
+        return resolveLabelColorPreference(resources, directionKey, null, fallback)
+    }
+
+    private fun resolveLabelColorPreference(
+        resources: Resources,
+        key: String,
+        defaultValue: String?,
+        fallbackColor: Int
+    ): Int {
+        val value = ActionConfig.getStringForHook(key, defaultValue)
+        val parsedValue = runCatching { value?.let(Color::parseColor) }.getOrNull()
+        val fixed = DynamicColorExpression.resolveResources(
+            resources,
+            value,
+            parsedValue ?: fallbackColor
+        )
+        val expression = runCatching {
+            ActionConfig.effectiveHookPrefs()
+                ?.getString(DynamicColorExpression.expressionKey(key), null)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        return DynamicColorExpression.resolveResources(resources, expression, fixed)
     }
 
     private fun hostResources(view: View?): Resources =
         view?.resources ?: Resources.getSystem()
+
+    private fun labelDisplayBlock(view: View?): LabelDisplayBlockSnapshot {
+        view ?: return LabelDisplayBlockSnapshot(
+            parent = null,
+            rootIdentity = 0,
+            shown = true,
+            visibility = View.VISIBLE,
+            externalDisplayEnabled = true,
+            animatedImagesEnabled = false
+        )
+        val parent = view.parent
+        val rootIdentity = System.identityHashCode(view.rootView)
+        val shown = view.isShown
+        val visibility = view.visibility
+        synchronized(displayBlockCache) {
+            displayBlockCache[view]?.let { cached ->
+                if (cached.matches(parent, rootIdentity, shown, visibility)) return cached
+            }
+        }
+        val decision = SwipeRuntimePolicy.decide(
+            keyId = null,
+            view = view,
+            moduleActive = ModernActionSettings.isModuleActivated(),
+            keyboardVisible = shown
+        )
+        val snapshot = LabelDisplayBlockSnapshot(
+            parent = parent,
+            rootIdentity = rootIdentity,
+            shown = shown,
+            visibility = visibility,
+            externalDisplayEnabled = decision.externalDisplayEnabled,
+            animatedImagesEnabled = decision.animatedImagesEnabled
+        )
+        synchronized(displayBlockCache) {
+            displayBlockCache[view] = snapshot
+        }
+        return snapshot
+    }
 
     private fun isKeyboardGeometryRoot(view: View): Boolean =
         view is android.view.ViewGroup &&
@@ -767,13 +1025,24 @@ object ModernKeyLabelHooks {
 
     private fun readKeyId(key: Any): String? {
         (invokeNoArg(key, "K") as? String)?.let { if (isKeyId(it)) return it }
-        key.javaClass.methods.forEach { method ->
+        val classKey = key.javaClass.name
+        fallbackKeyIdMethodCache[classKey]?.let { method ->
+            val cachedValue = runCatching { method.invoke(key) as? String }.getOrNull()
+            if (isKeyId(cachedValue)) return cachedValue
+            fallbackKeyIdMethodCache.remove(classKey)
+        }
+        if (classKey in missingFallbackKeyIdMethods) return null
+        key.javaClass.methods.firstNotNullOfOrNull { method ->
             if (Modifier.isStatic(method.modifiers) || method.parameterTypes.isNotEmpty() ||
                 method.returnType != String::class.java
-            ) return@forEach
+            ) return@firstNotNullOfOrNull null
             val value = runCatching { method.isAccessible = true; method.invoke(key) as? String }.getOrNull()
-            if (isKeyId(value)) return value
+            if (isKeyId(value)) method to value else null
+        }?.let { (method, value) ->
+            fallbackKeyIdMethodCache[classKey] = method
+            return value
         }
+        missingFallbackKeyIdMethods.add(classKey)
         return null
     }
 
@@ -818,35 +1087,54 @@ object ModernKeyLabelHooks {
     }
 
     private fun stableKeyboardRect(view: View, keyId: String): Rect? {
-        val rawRect = LayoutKeyLocator.keyRect(view, keyId)
-            ?.takeIf { it.width() > 0 && it.height() > 0 }
-            ?.let(::Rect)
         val signature = keyboardGeometrySignature(view)
         synchronized(stableKeyRects) {
             val byKey = stableKeyRects.getOrPut(view) { LinkedHashMap() }
-            if (rawRect != null) {
-                if (byKey.size > 128) byKey.clear()
-                byKey[keyId] = StableKeyRect(signature, Rect(rawRect))
-                return Rect(rawRect)
-            }
             val cached = byKey[keyId]
             if (cached != null && cached.signature == signature) {
                 return Rect(cached.rect)
             }
-            return null
         }
+        val rawRect = LayoutKeyLocator.keyRect(view, keyId)
+            ?.takeIf { it.width() > 0 && it.height() > 0 }
+            ?.let(::Rect)
+            ?: return null
+        synchronized(stableKeyRects) {
+            val byKey = stableKeyRects.getOrPut(view) { LinkedHashMap() }
+            if (byKey.size > 128) byKey.clear()
+            byKey[keyId] = StableKeyRect(signature, Rect(rawRect))
+        }
+        return rawRect
     }
 
-    private fun keyboardGeometrySignature(view: View): String {
+    private fun keyboardGeometrySignature(view: View): KeyboardGeometrySignature {
         val orientation = view.resources.configuration.orientation
         val root = view.rootView
         val childCount = (view as? android.view.ViewGroup)?.childCount ?: -1
-        return "${view.javaClass.name}:${view.width}x${view.height}:${view.measuredWidth}x${view.measuredHeight}:$orientation:$childCount:${System.identityHashCode(root)}"
+        val rootIdentity = System.identityHashCode(root)
+        synchronized(geometrySignatures) {
+            geometrySignatures[view]?.let { cached ->
+                if (cached.matches(view, orientation, childCount, rootIdentity)) return cached
+            }
+            return KeyboardGeometrySignature(
+                className = view.javaClass.name,
+                width = view.width,
+                height = view.height,
+                measuredWidth = view.measuredWidth,
+                measuredHeight = view.measuredHeight,
+                orientation = orientation,
+                childCount = childCount,
+                rootIdentity = rootIdentity
+            ).also { geometrySignatures[view] = it }
+        }
     }
 
     private fun clearStableKeyRects() {
         synchronized(stableKeyRects) {
             stableKeyRects.clear()
+        }
+        synchronized(geometrySignatures) {
+            geometrySignatures.clear()
         }
     }
 
@@ -854,35 +1142,65 @@ object ModernKeyLabelHooks {
         synchronized(stableKeyRects) {
             stableKeyRects.remove(view)
         }
+        synchronized(geometrySignatures) {
+            geometrySignatures.remove(view)
+        }
     }
 
     private fun readRawRect(key: Any): Rect? {
         (invokeNoArg(key, "t") as? Rect)?.let { return it }
-        key.javaClass.methods.firstOrNull {
+        val classKey = key.javaClass.name
+        rawRectMethodCache[classKey]?.let { method ->
+            return runCatching { method.invoke(key) as? Rect }.getOrNull()
+        }
+        if (classKey in missingRawRectMethods) return null
+        val method = key.javaClass.methods.firstOrNull {
             !Modifier.isStatic(it.modifiers) && it.parameterTypes.isEmpty() && it.returnType == Rect::class.java
-        }?.let { method ->
-            return runCatching { method.isAccessible = true; method.invoke(key) as? Rect }.getOrNull()
+        } ?: run {
+            missingRawRectMethods.add(classKey)
+            return null
+        }
+        method.isAccessible = true
+        rawRectMethodCache[classKey] = method
+        return runCatching { method.invoke(key) as? Rect }.getOrNull()
+    }
+
+    private fun readCachedButtonCanvas(drawer: Any, classKey: String): Canvas? {
+        buttonCanvasMethodCache[classKey]?.let { method ->
+            return runCatching { method.invoke(drawer) as? Canvas }.getOrNull()
+        }
+        buttonCanvasFieldCache[classKey]?.let { field ->
+            return runCatching { field.get(drawer) as? Canvas }.getOrNull()
         }
         return null
     }
 
     private fun readButtonDrawerCanvas(drawer: Any?): Canvas? {
         drawer ?: return null
+        val classKey = drawer.javaClass.name
+        readCachedButtonCanvas(drawer, classKey)?.let { return it }
+        if (classKey in missingButtonCanvasAccessors) return null
         drawer.javaClass.methods.firstOrNull {
             !Modifier.isStatic(it.modifiers) && it.parameterTypes.isEmpty() && it.returnType == Canvas::class.java
         }?.let { method ->
+            method.isAccessible = true
+            buttonCanvasMethodCache[classKey] = method
             runCatching { method.isAccessible = true; method.invoke(drawer) as? Canvas }.getOrNull()
                 ?.let { return it }
+            return null
         }
         var current: Class<*>? = drawer.javaClass
         while (current != null && current != Any::class.java) {
             current.declaredFields.firstOrNull {
                 !Modifier.isStatic(it.modifiers) && Canvas::class.java.isAssignableFrom(it.type)
             }?.let { field ->
+                field.isAccessible = true
+                buttonCanvasFieldCache[classKey] = field
                 return runCatching { field.isAccessible = true; field.get(drawer) as? Canvas }.getOrNull()
             }
             current = current.superclass
         }
+        missingButtonCanvasAccessors.add(classKey)
         return null
     }
 
@@ -925,4 +1243,186 @@ object ModernKeyLabelHooks {
     private val T9_KEYS = (1..9).map { "S1_key_$it" }
 }
 
-private data class StableKeyRect(val signature: String, val rect: Rect)
+private data class StableKeyRect(val signature: KeyboardGeometrySignature, val rect: Rect)
+
+private data class KeyboardGeometrySignature(
+    val className: String,
+    val width: Int,
+    val height: Int,
+    val measuredWidth: Int,
+    val measuredHeight: Int,
+    val orientation: Int,
+    val childCount: Int,
+    val rootIdentity: Int
+) {
+    fun matches(view: View, orientation: Int, childCount: Int, rootIdentity: Int): Boolean =
+        className == view.javaClass.name &&
+            width == view.width &&
+            height == view.height &&
+            measuredWidth == view.measuredWidth &&
+            measuredHeight == view.measuredHeight &&
+            this.orientation == orientation &&
+            this.childCount == childCount &&
+            this.rootIdentity == rootIdentity
+}
+
+private data class LabelRuntimeSnapshot(
+    val enabled: Boolean,
+    val textSizes: LabelTextSizes = LabelTextSizes(),
+    val colors: LabelColorSnapshot = LabelColorSnapshot.capture(),
+    val entries: Map<String, KeyLabelRenderEntry> = emptyMap()
+) {
+    fun entry(keyId: String): KeyLabelRenderEntry? =
+        entries[keyId] ?: normalizedLabelEntryKey(keyId)?.let(entries::get)
+}
+
+private data class LabelTextSizes(
+    val qwerty: Int = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE,
+    val t9: Int = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE,
+    val stroke: Int = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE,
+    val special: Int = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE,
+    val fallback: Int = ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+) {
+    fun forKey(keyId: String): Int = when {
+        keyId.startsWith("S1_") -> t9
+        keyId.startsWith("S7_") -> stroke
+        keyId.startsWith("S2_") ||
+            keyId.startsWith("S3_") ||
+            keyId.startsWith("S9_") ||
+            keyId.startsWith("S17_") -> qwerty
+        else -> special
+    }.takeIf { it > 0 } ?: fallback
+}
+
+private data class LabelColorSnapshot(
+    val fallbackLight: LabelColorPreference,
+    val fallbackDark: LabelColorPreference,
+    val upLight: LabelColorPreference,
+    val upDark: LabelColorPreference,
+    val downLight: LabelColorPreference,
+    val downDark: LabelColorPreference
+) {
+    fun color(resources: Resources, up: Boolean): Int {
+        val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val hostDefault = if (dark) Color.WHITE else 0xD2181C22.toInt()
+        val fallback = (if (dark) fallbackDark else fallbackLight).resolve(resources, hostDefault)
+        return when {
+            up && dark -> upDark
+            up -> upLight
+            dark -> downDark
+            else -> downLight
+        }.resolve(resources, fallback)
+    }
+
+    companion object {
+        fun capture(): LabelColorSnapshot = LabelColorSnapshot(
+            fallbackLight = LabelColorPreference.capture(
+                ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
+                ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_LIGHT
+            ),
+            fallbackDark = LabelColorPreference.capture(
+                ActionConfig.KEY_SWIPE_LABEL_COLOR_DARK,
+                ActionConfig.DEFAULT_SWIPE_LABEL_COLOR_DARK
+            ),
+            upLight = LabelColorPreference.capture(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_LIGHT, null),
+            upDark = LabelColorPreference.capture(ActionConfig.KEY_UP_SWIPE_LABEL_COLOR_DARK, null),
+            downLight = LabelColorPreference.capture(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_LIGHT, null),
+            downDark = LabelColorPreference.capture(ActionConfig.KEY_DOWN_SWIPE_LABEL_COLOR_DARK, null)
+        )
+    }
+}
+
+private data class LabelColorPreference(
+    val value: String?,
+    val expression: String?
+) {
+    fun resolve(resources: Resources, fallback: Int): Int {
+        val parsed = runCatching { value?.let(Color::parseColor) }.getOrNull()
+        val fixed = DynamicColorExpression.resolveResources(resources, value, parsed ?: fallback)
+        return DynamicColorExpression.resolveResources(resources, expression, fixed)
+    }
+
+    companion object {
+        fun capture(key: String, defaultValue: String?): LabelColorPreference {
+            val value = ActionConfig.getStringForHook(key, defaultValue)
+            val expression = runCatching {
+                ActionConfig.effectiveHookPrefs()
+                    ?.getString(DynamicColorExpression.expressionKey(key), null)
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            return LabelColorPreference(value, expression)
+        }
+    }
+}
+
+private data class KeyLabelRenderEntry(
+    val keyId: String,
+    val upText: String?,
+    val downText: String?,
+    val upImage: SwipeImageSpec?,
+    val downImage: SwipeImageSpec?,
+    val shouldDrawUpText: Boolean,
+    val hasModuleOwnedDown: Boolean,
+    val upOffsetX: Int,
+    val upOffsetY: Int,
+    val downOffsetX: Int,
+    val downOffsetY: Int
+) {
+    val hasAnyVisualWork: Boolean
+        get() = upImage != null ||
+            downImage != null ||
+            shouldDrawUpText ||
+            hasModuleOwnedDown
+}
+
+private data class DirectionalLabelEntry(
+    val text: String?,
+    val image: SwipeImageSpec?,
+    val shouldDrawText: Boolean
+)
+
+private data class SwipeImageSpec(
+    val path: String,
+    val type: String,
+    val sizePercent: Int,
+    val offsetXDp: Int,
+    val offsetYDp: Int
+) {
+    fun toRendererConfig(density: Float): SwipeImageRenderer.Config =
+        SwipeImageRenderer.Config(
+            path = path,
+            type = type,
+            sizePercent = sizePercent.coerceIn(1, 100),
+            offsetXPx = offsetXDp * density,
+            offsetYPx = offsetYDp * density
+        )
+}
+
+private data class LabelDisplayBlockSnapshot(
+    val parent: ViewParent?,
+    val rootIdentity: Int,
+    val shown: Boolean,
+    val visibility: Int,
+    val externalDisplayEnabled: Boolean,
+    val animatedImagesEnabled: Boolean
+) {
+    fun matches(parent: ViewParent?, rootIdentity: Int, shown: Boolean, visibility: Int): Boolean =
+        this.parent === parent &&
+            this.rootIdentity == rootIdentity &&
+            this.shown == shown &&
+            this.visibility == visibility
+}
+
+private fun normalizedLabelEntryKey(keyId: String?): String? {
+    keyId ?: return null
+    return when {
+        keyId.equals("S1_recycleview", ignoreCase = true) -> "S1_recycleview"
+        keyId.equals("S7_key_7", ignoreCase = true) -> "S7_key_symbol"
+        keyId.equals("S7_key_6", ignoreCase = true) -> "S7_key_star"
+        keyId.equals("S7_key_8", ignoreCase = true) -> "S7_key_comma"
+        keyId.startsWith("S9_key_") -> keyId.replaceFirst("S9_key_", "S2_key_")
+        keyId.startsWith("S17_key_") -> keyId.replaceFirst("S17_key_", "S2_key_")
+        else -> null
+    }
+}

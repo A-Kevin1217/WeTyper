@@ -4,18 +4,23 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.UriMatcher
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Process
 import android.util.Log
+import com.xposed.wetypehook.ModuleActivationTracker
+import java.util.Locale
 
 /**
  * Read-only bridge used by an embedded NPatch instance on the same device.
  *
- * Security: only the WeTyper module package and the WeType host package may
- * query this provider. Calls from any other UID are rejected.
+ * Security: same-UID callers, the canonical host, and runtime-observed renamed
+ * WeType hosts may query this provider. Calls without host evidence are rejected.
  *
  * Exposed columns:
  *  - activated          (int, 0/1)
@@ -38,9 +43,14 @@ class ActivationBridgeProvider : ContentProvider() {
             addURI(AUTHORITY, "activation", MATCH_ACTIVATION)
         }
 
-        private val TRUSTED_PACKAGES = setOf(
-            "com.kevcore.wetyper",
-            "com.tencent.wetype"
+        private val STATIC_TRUSTED_PACKAGES = setOf(
+            ActionConfig.MODULE_PACKAGE,
+            WeTypeRuntimeIdentity.CANONICAL_PACKAGE
+        )
+        private val WETYPE_MANIFEST_MARKERS = setOf(
+            "com.tencent.wetype.plugin.hld",
+            "wxhldservice",
+            "wetypeservice"
         )
     }
 
@@ -88,14 +98,69 @@ class ActivationBridgeProvider : ContentProvider() {
         }
     }
 
-    /** Only allow callers from WeTyper or WeType package UIDs. */
+    /** Allow canonical, same-UID and runtime/evidence-backed renamed WeType callers. */
     private fun isTrustedCaller(ctx: Context): Boolean {
         val callingUid = Binder.getCallingUid()
-        // Same-process / same-UID calls are always trusted
         if (callingUid == Process.myUid()) return true
         val pm = ctx.packageManager
         val callerPackages = pm.getPackagesForUid(callingUid) ?: return false
-        return callerPackages.any { it in TRUSTED_PACKAGES }
+        val runtimeTrustedPackages = runtimeTrustedCallerPackages(ctx)
+        return callerPackages.any { callerPackage ->
+            callerPackage in STATIC_TRUSTED_PACKAGES ||
+                callerPackage in runtimeTrustedPackages ||
+                callerLooksLikeWeType(pm, callerPackage)
+        }
+    }
+
+    private fun runtimeTrustedCallerPackages(ctx: Context): Set<String> {
+        val trusted = linkedSetOf<String>()
+        fun addPackage(packageName: String?) {
+            packageName?.trim()?.takeIf(String::isNotBlank)?.let(trusted::add)
+        }
+        addPackage(ctx.packageName)
+        addPackage(ActionConfig.MODULE_PACKAGE)
+        addPackage(WeTypeRuntimeIdentity.CANONICAL_PACKAGE)
+        runCatching {
+            ModuleActivationTracker.readStatus(ctx).sourcePackage
+        }.getOrNull()?.let(::addPackage)
+        runCatching {
+            ActionConfig.statusPrefs(ctx)
+                .getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE, null)
+        }.getOrNull()?.let(::addPackage)
+        return trusted
+    }
+
+    private fun callerLooksLikeWeType(pm: PackageManager, callerPackage: String): Boolean {
+        val info = packageInfoFor(pm, callerPackage) ?: return false
+        return manifestComponentNames(info).any(::isWeTypeComponentName)
+    }
+
+    private fun packageInfoFor(pm: PackageManager, packageName: String): PackageInfo? =
+        runCatching {
+            val flags = PackageManager.GET_SERVICES or
+                PackageManager.GET_ACTIVITIES or
+                PackageManager.GET_RECEIVERS or
+                PackageManager.GET_PROVIDERS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flags)
+            }
+        }.getOrNull()
+
+    private fun manifestComponentNames(info: PackageInfo): List<String> =
+        buildList {
+            info.applicationInfo?.className?.let(::add)
+            info.services?.forEach { add(it.name) }
+            info.activities?.forEach { add(it.name) }
+            info.receivers?.forEach { add(it.name) }
+            info.providers?.forEach { add(it.name) }
+        }
+
+    private fun isWeTypeComponentName(name: String): Boolean {
+        val normalized = name.lowercase(Locale.ROOT)
+        return WETYPE_MANIFEST_MARKERS.any(normalized::contains)
     }
 
     override fun getType(uri: Uri): String =

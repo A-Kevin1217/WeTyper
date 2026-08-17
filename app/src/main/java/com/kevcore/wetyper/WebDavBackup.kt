@@ -65,27 +65,6 @@ interface WebDavClient {
     suspend fun download(config: WebDavConfig, password: CharArray): WebDavResult
 }
 
-class MockWebDavClient(
-    private var remoteBody: ByteArray? = null,
-    private val acceptedPassword: String? = null
-) : WebDavClient {
-    private fun accepted(password: CharArray): Boolean = acceptedPassword == null || acceptedPassword == password.concatToString()
-    override suspend fun test(config: WebDavConfig, password: CharArray): WebDavResult =
-        if (config.validate() != null) WebDavResult(false, config.validate()!!)
-        else if (!accepted(password)) WebDavResult(false, "凭据无效")
-        else WebDavResult(true, "Mock 连接测试通过（未发送真实请求）")
-
-    override suspend fun upload(config: WebDavConfig, password: CharArray, body: ByteArray): WebDavResult =
-        if (!accepted(password)) WebDavResult(false, "凭据无效") else {
-            remoteBody = body.copyOf(); WebDavResult(true, "Mock 备份完成（未发送真实请求）")
-        }
-
-    override suspend fun download(config: WebDavConfig, password: CharArray): WebDavResult =
-        if (!accepted(password)) WebDavResult(false, "凭据无效")
-        else remoteBody?.copyOf()?.let { WebDavResult(true, "Mock 下载完成", it) }
-            ?: WebDavResult(false, "Mock 远端暂无备份")
-}
-
 /** Standard-library WebDAV implementation used by the settings UI. */
 class StandardWebDavClient(
     private val connectTimeoutMs: Int = 12_000,
@@ -261,7 +240,7 @@ object WebDavBackupPolicy {
         val root = JSONObject(raw)
         buildSet {
             if (root.has("swipe_actions")) add("快捷与模块")
-            if (root.has("personalization")) add("键盘外观")
+            if (root.has("wetype_settings")) add("键盘外观")
             if (root.has("resources")) add("资源文件")
             root.keys().asSequence().filter { it.startsWith("settings_") }.forEach { add("设置页界面") }
         }

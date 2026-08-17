@@ -18,8 +18,11 @@ android {
         applicationId "com.kevcore.wetyper"
         minSdk 31
         targetSdk 35
-        versionCode 419
+        versionCode 461
         versionName "1.4beta"
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
     }
 
     buildTypes {
@@ -60,6 +63,9 @@ android {
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
                 "META-INF/DEPENDENCIES",
+                "META-INF/**/LICENSE*",
+                "META-INF/**/NOTICE*",
+                "META-INF/**/DEPENDENCIES",
                 "META-INF/*.kotlin_module",
                 "META-INF/*.version",
                 "META-INF/*.txt",
@@ -86,8 +92,6 @@ dependencies {
     implementation "androidx.compose.ui:ui-graphics-android:1.11.2"
     implementation "androidx.compose.ui:ui-text-android:1.11.2"
     implementation "androidx.compose.material3:material3-android:1.4.0"
-    implementation "io.github.kyant0:backdrop:2.0.0"
-    implementation "io.github.kyant0:shapes:1.2.0"
     implementation "dev.chrisbanes.haze:haze:1.7.2"
     implementation "org.json:json:20250517"
     // Mature Apache-2.0 root shell API. Root is requested only from explicit user actions.

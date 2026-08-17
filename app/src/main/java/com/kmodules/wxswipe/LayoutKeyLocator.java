@@ -628,31 +628,46 @@ public final class LayoutKeyLocator {
 
     public static Rect keyRect(View view, String keyId) {
         if (view == null || keyId == null) return null;
-        Rect descendantBounds = findKeyBoundsInKeyboard(view, keyId);
+        String className = view.getClass().getName();
+        String normalized = normalizeKeyForKeyboard(view, keyId);
+        if (isStrokeKeyboardClass(className)) return strokeKeyRect(view, normalized);
+        Rect directBounds = directGeometryKeyRect(view, normalized, className);
+        if (directBounds != null && !isTabletLandscape(view)) return directBounds;
+        Rect descendantBounds = findKeyBoundsInKeyboard(view, normalized);
         if (descendantBounds != null) return descendantBounds;
-        if (isStrokeKeyboardClass(view.getClass().getName())) return strokeKeyRect(view, keyId);
         // A split/tablet carrier is not a continuous keyboard. If its real child metadata did not
         // resolve this key, the point belongs to a split spacer or an unavailable generation. Do
         // not manufacture a neighbour rect from whole-view ratios.
         if (hasDescendantKeyMetadata(view, 0) || isTabletLandscape(view)) return null;
+        return directBounds;
+    }
+
+    private static Rect directGeometryKeyRect(View view, String normalized, String className) {
+        if (view == null || normalized == null || className == null) return null;
         float w = Math.max(1f, view.getWidth());
         float h = Math.max(1f, view.getHeight());
         float rowHeight = h / 4f;
-        String normalized = normalizeKeyForKeyboard(view, keyId);
-        String className = view.getClass().getName();
         if (className.contains("QwertyKeyboard")) {
             String[][] rows = isEnglishQwertyKeyboard(view)
                     ? new String[][]{ENGLISH_QWERTY_ROW_1, ENGLISH_QWERTY_ROW_2, ENGLISH_QWERTY_ROW_3}
                     : new String[][]{QWERTY_ROW_1, QWERTY_ROW_2, QWERTY_ROW_3};
             float[] offsets = {0f, 0.5f, 1.15f};
+            float unit = w / 10f;
             for (int row = 0; row < rows.length; row++) {
                 for (int col = 0; col < rows[row].length; col++) {
                     if (!rows[row][col].equals(normalized)) continue;
-                    float unit = w / 10f;
                     float left = (offsets[row] + col) * unit;
                     return new Rect(Math.round(left), Math.round(row * rowHeight),
                             Math.round(left + unit), Math.round((row + 1) * rowHeight));
                 }
+            }
+            if ("space".equals(normalized) || normalized.endsWith("_key_space")) {
+                return new Rect(Math.round(unit * 2.4f), Math.round(3f * rowHeight),
+                        Math.round(unit * 7.2f), Math.round(4f * rowHeight));
+            }
+            if ("dot".equals(normalized) || normalized.endsWith("_key_dot")) {
+                return new Rect(Math.round(unit * 1.0f), Math.round(3f * rowHeight),
+                        Math.round(unit * 2.4f), Math.round(4f * rowHeight));
             }
         }
         if (className.contains("T9Keyboard") && normalized.startsWith("S1_key_")) {
@@ -669,6 +684,17 @@ public final class LayoutKeyLocator {
                             Math.round(left + colWidth), Math.round((row + 1) * rowHeight));
                 }
             } catch (Throwable ignored) {
+            }
+        }
+        if (className.contains("S4NumberKeyboard") && normalized.startsWith("S4_key_")) {
+            for (int index = 0; index < NUMBER_KEYS_S4.length; index++) {
+                if (!normalized.equals(NUMBER_KEYS_S4[index])) continue;
+                int row = index / 3;
+                int col = index % 3;
+                float colWidth = w / 3f;
+                float left = col * colWidth;
+                return new Rect(Math.round(left), Math.round(row * rowHeight),
+                        Math.round(left + colWidth), Math.round((row + 1) * rowHeight));
             }
         }
         return null;

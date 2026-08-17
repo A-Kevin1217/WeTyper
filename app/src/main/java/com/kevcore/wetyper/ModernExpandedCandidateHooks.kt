@@ -60,6 +60,8 @@ object ModernExpandedCandidateHooks {
     private val pendingMeasuredReapplies = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val pendingRootReapplies = Collections.synchronizedMap(WeakHashMap<ViewGroup, Boolean>())
     private val pendingStrokeReapplies = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val strokeItemStyleStates = Collections.synchronizedMap(WeakHashMap<View, StrokeItemStyleState>())
+    private val strokeItemAppliedDrawables = Collections.synchronizedMap(WeakHashMap<View, Drawable>())
     private val liveExpandedRoots = Collections.synchronizedMap(WeakHashMap<ViewGroup, Boolean>())
     private val hitCounters = ConcurrentHashMap<String, AtomicInteger>()
     private val leaseLogCount = AtomicInteger()
@@ -360,20 +362,36 @@ object ModernExpandedCandidateHooks {
             val root = param.thisObject as? View ?: return@hookAllConstructors
             scheduleStrokeFilterStyle(root)
         }
-        strokeClass.declaredMethods
-            .filter { it.returnType == Void.TYPE && it.parameterTypes.isNotEmpty() }
-            .forEach { method ->
-                runCatching {
-                    method.isAccessible = true
-                    method.hookAfter { param ->
-                        val root = param.thisObject as? View ?: return@hookAfter
-                        if (hasAncestor(root, S6_ROOT) || hasAncestor(root, T9_ROOT)) {
-                            scheduleStrokeFilterStyle(root)
-                        }
-                    }
+        var count = 1
+        strokeClass.declaredMethods.filter { method ->
+            method.returnType == Void.TYPE &&
+                method.parameterCount == 0 &&
+                (method.name == "onFinishInflate" || method.name == "onAttachedToWindow")
+        }.forEach { method ->
+            runCatching {
+                method.isAccessible = true
+                method.hookAfter { param ->
+                    val root = param.thisObject as? View ?: return@hookAfter
+                    scheduleStrokeFilterStyle(root)
                 }
+                count++
             }
-        return 1
+        }
+        strokeClass.declaredMethods.filter { method ->
+            method.returnType == Void.TYPE &&
+                method.name == "onLayout" &&
+                method.parameterCount == 5
+        }.forEach { method ->
+            runCatching {
+                method.isAccessible = true
+                method.hookAfter { param ->
+                    val root = param.thisObject as? View ?: return@hookAfter
+                    scheduleStrokeFilterStyle(root)
+                }
+                count++
+            }
+        }
+        return count
     }
 
     private fun hookExpandedChildAttachAndOverwriteRecovery(): Int {
@@ -428,7 +446,7 @@ object ModernExpandedCandidateHooks {
                     val view = param.thisObject as? View ?: return@hookAfter
                     when {
                         isExpandedStrokeItem(view) -> {
-                            scheduleStrokeFilterStyle(nearestStrokeFilter(view) ?: view)
+                            view.post { applyStrokeItemStyle(view, "selected_write") }
                         }
                         isExpandedPinyinItem(view) -> {
                             val root = nearestExpandedRoot(view) ?: return@hookAfter
@@ -510,15 +528,6 @@ object ModernExpandedCandidateHooks {
         applyFirstStrokeSeparators(root, "stroke_bind")
     }
 
-    private fun nearestStrokeFilter(view: View): View? {
-        var current: View? = view
-        repeat(8) {
-            if (current?.javaClass?.name == STROKE_FILTER) return current
-            current = current?.parent as? View
-        }
-        return null
-    }
-
     private fun applyFirstStrokeSeparators(strokeFilter: View, reason: String) {
         val expandedRoot = nearestExpandedRoot(strokeFilter) ?: return
         if (strokeFilter.javaClass.name != STROKE_FILTER ||
@@ -536,9 +545,17 @@ object ModernExpandedCandidateHooks {
             strokeFilter.resources
         )
         matches.forEach { index ->
-            applyVisualLease(candidates[index].first, expandedRoot,
-                ExpandedCandidateIdentityPolicy.Region.StrokeSeparator, ColorDrawable(borderColor), null)
-            hit("first_stroke_separator", candidates[index].first, reason, true)
+            val separator = candidates[index].first
+            val state = StrokeItemStyleState(borderColor, 0f, false, separator.width, separator.height)
+            if (strokeItemStyleStates[separator] == state &&
+                separator.background === strokeItemAppliedDrawables[separator]
+            ) return@forEach
+            val drawable = ColorDrawable(borderColor)
+            applyVisualLease(separator, expandedRoot,
+                ExpandedCandidateIdentityPolicy.Region.StrokeSeparator, drawable, null)
+            strokeItemStyleStates[separator] = state
+            strokeItemAppliedDrawables[separator] = drawable
+            hit("first_stroke_separator", separator, reason, true)
         }
     }
 
@@ -586,14 +603,24 @@ object ModernExpandedCandidateHooks {
             val dark = isDark(item.context)
             val selected = item.isSelected || item.isActivated
             val surface = if (selected) style.strokeSelected else style.strokeNormal
-            applyVisualLease(item, nearestExpandedRoot(item) ?: return, ExpandedCandidateIdentityPolicy.Region.StrokeItem, expandedCandidateDrawable(
+            val root = nearestExpandedRoot(item) ?: return
+            val color = surface.colorFor(dark)
+            val radius = adaptiveCornerRadius(
                 item,
-                surface.colorFor(dark),
                 surface.corner,
                 if (selected) WeTypeSettings.DEFAULT_EXPANDED_STROKE_SELECTED_BG_CORNER.toFloat()
                 else WeTypeSettings.DEFAULT_EXPANDED_STROKE_NORMAL_BG_CORNER.toFloat(),
                 ExpandedCandidateIdentityPolicy.Region.StrokeItem
-            ), true)
+            )
+            val state = StrokeItemStyleState(color, radius, selected, item.width, item.height)
+            if (strokeItemStyleStates[item] == state &&
+                item.background === strokeItemAppliedDrawables[item]
+            ) return
+            val drawable = expandedCandidateDrawable(color, radius)
+            applyVisualLease(item, root, ExpandedCandidateIdentityPolicy.Region.StrokeItem,
+                drawable, true)
+            strokeItemStyleStates[item] = state
+            strokeItemAppliedDrawables[item] = drawable
             hit("stroke_item", item, reason, true)
         } finally {
             applyingStyleDepth.set(((applyingStyleDepth.get() ?: 1) - 1).coerceAtLeast(0))
@@ -985,11 +1012,27 @@ object ModernExpandedCandidateHooks {
     }
 
     private fun restoreRootVisualLeases(root: View, reason: String) {
+        clearStrokeStyleStatesForRoot(root)
         logLeaseCounts("restore", reason, visualLeases.restoreRoot(root))
     }
 
     private fun restoreAllVisualLeases(reason: String) {
+        synchronized(strokeItemStyleStates) { strokeItemStyleStates.clear() }
+        synchronized(strokeItemAppliedDrawables) { strokeItemAppliedDrawables.clear() }
         logLeaseCounts("restore", reason, visualLeases.restoreAll())
+    }
+
+    private fun clearStrokeStyleStatesForRoot(root: View) {
+        synchronized(strokeItemStyleStates) {
+            strokeItemStyleStates.keys
+                .filter { nearestExpandedRoot(it) === root }
+                .forEach { strokeItemStyleStates.remove(it) }
+        }
+        synchronized(strokeItemAppliedDrawables) {
+            strokeItemAppliedDrawables.keys
+                .filter { nearestExpandedRoot(it) === root }
+                .forEach { strokeItemAppliedDrawables.remove(it) }
+        }
     }
 
     private fun restoreOrdinaryOrNumericVisualLeases(view: View, reason: String) {
@@ -1052,6 +1095,13 @@ object ModernExpandedCandidateHooks {
     )
 
     private fun logExpandedStructure(root: ViewGroup, reason: String) {
+        if (!ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_DEBUG_LOG_ENABLED,
+                ActionConfig.DEFAULT_DEBUG_LOG_ENABLED
+            )
+        ) {
+            return
+        }
         val now = SystemClock.uptimeMillis()
         if (now - lastStructureLogUptimeMs < STRUCTURE_LOG_INTERVAL_MS) return
         val rows = ArrayList<String>(STRUCTURE_MAX_ROWS)
@@ -1138,6 +1188,14 @@ object ModernExpandedCandidateHooks {
         val b = (Color.blue(color) * 0.88f).toInt().coerceIn(0, 255)
         return Color.argb(alpha, r, g, b)
     }
+
+    private data class StrokeItemStyleState(
+        val color: Int,
+        val radiusPx: Float,
+        val selected: Boolean,
+        val width: Int,
+        val height: Int
+    )
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()

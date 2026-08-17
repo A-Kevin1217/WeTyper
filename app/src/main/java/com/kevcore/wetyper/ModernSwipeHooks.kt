@@ -1,5 +1,6 @@
 package com.kevcore.wetyper
 
+import android.graphics.Rect
 import android.inputmethodservice.InputMethodService
 import android.view.MotionEvent
 import android.view.View
@@ -7,6 +8,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.inputmethod.InputConnection
 import com.xposed.wetypehook.xposed.HookEnvironment
+import com.xposed.wetypehook.xposed.HookParam
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.findMethodInHierarchy
 import com.xposed.wetypehook.xposed.hookBeforeAfter
@@ -40,8 +42,17 @@ object ModernSwipeHooks {
         Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     )
     private val keyboardLayoutSignatures = Collections.synchronizedMap(WeakHashMap<View, String>())
+    private val activeKeyboardSnapshots = Collections.synchronizedMap(WeakHashMap<View, ActiveKeyboardSnapshot>())
+    private val keyHitSnapshots = Collections.synchronizedMap(WeakHashMap<View, KeyHitSnapshot>())
+    private val rootWindowLocation = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(2)
+    }
+    private val keyboardWindowLocation = object : ThreadLocal<IntArray>() {
+        override fun initialValue(): IntArray = IntArray(2)
+    }
     private val compatibleMethods = ConcurrentHashMap<String, Method>()
     private val missingCompatibleMethods = ConcurrentHashMap.newKeySet<String>()
+    private val hookedTouchDispatchMethods = ConcurrentHashMap.newKeySet<Method>()
 
     @Volatile
     private var installed = false
@@ -69,6 +80,12 @@ object ModernSwipeHooks {
 
     @Volatile
     private var lastActionTimeMs = 0L
+
+    @Volatile
+    private var touchRuntimeWasActive = false
+
+    @Volatile
+    private var touchRuntimeSnapshot: TouchRuntimeSnapshot? = null
 
     fun bindImeService(service: InputMethodService?) {
         imeService = service
@@ -100,132 +117,11 @@ object ModernSwipeHooks {
                 Log.i("Skip: Modern swipe touch entry disabled reason=${decision.reason} ambiguous=${decision.ambiguous}")
                 return
             }
-            val dispatchTouchEvent = View::class.java.getDeclaredMethod(
-                "dispatchTouchEvent",
-                MotionEvent::class.java
-            )
-            dispatchTouchEvent.isAccessible = true
-            dispatchTouchEvent.hookBeforeAfter(
-                before = { param ->
-                    runCatching {
-                        val view = param.thisObject as? View ?: return@runCatching
-                        // dispatchTouchEvent is hooked at View level; reject non-keyboard views before
-                        // reading cross-process configuration or touching gesture state.
-                        if (!isTouchEntryView(view) || cancelingViews.contains(view)) return@runCatching
-                        if (!ModernActionSettings.isModuleActivated()) {
-                            touchStates.remove(view)
-                            return@runCatching
-                        }
-                        val event = param.args.firstOrNull() as? MotionEvent ?: return@runCatching
-                        val moveSelectOwned = touchStates[view]?.moveSelectActive == true
-                        if (ModernMoveSelectOverlay.isActive(view) && !moveSelectOwned) return@runCatching
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                                if (!moveSelectOwned) {
-                                    clearTransientGestureUi(view, clearTouchState = true)
-                                    observeKeyboardLayout(view)
-                                    ModernKeyLabelHooks.onKeyboardTouchFrame(resolveActiveKeyboard(view) ?: view)
-                                }
-                            }
-                            MotionEvent.ACTION_MOVE -> if (handleConfiguredDownMove(view, event)) {
-                                param.result = true
-                            }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                                val pointerId = event.getPointerId(event.actionIndex)
-                                if (handleActionUp(view, event, pointerId)) {
-                                    param.result = true
-                                }
-                            }
-                            MotionEvent.ACTION_CANCEL -> {
-                                val cancelled = touchStates.remove(view)
-                                if (cancelled?.moveSelectActive == true) {
-                                    ModernMoveSelectOverlay.currentSession()?.onExternalUp(preserveSelection = false)
-                                    ModernMoveSelectOverlay.dismiss(view)
-                                    param.result = true
-                                } else if (cancelled?.triggered == true &&
-                                    cancelled.owner == KeyboardTouchOwnershipPolicy.Owner.ModuleMoveSelect
-                                ) {
-                                    param.result = true
-                                }
-                            }
-                        }
-                    }.onFailure { Log.e("Failed: Modern keyboard touch callback isolated: ${it.message}") }
-                },
-                after = { param ->
-                    runCatching {
-                        val view = param.thisObject as? View ?: return@runCatching
-                        // dispatchTouchEvent is hooked at View level; reject non-keyboard views before
-                        // reading cross-process configuration or touching gesture state.
-                        if (!isTouchEntryView(view) || cancelingViews.contains(view)) return@runCatching
-                        if (!ModernActionSettings.isModuleActivated()) {
-                            touchStates.remove(view)
-                            return@runCatching
-                        }
-                        if (touchStates[view]?.moveSelectActive == true) return@runCatching
-                        if (ModernMoveSelectOverlay.isActive(view)) return@runCatching
-                        val event = param.args.firstOrNull() as? MotionEvent ?: return@runCatching
-                        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                            val index = event.actionIndex
-                            ModernKeyLabelHooks.ensureKeyboardHook(resolveActiveKeyboard(view) ?: view)
-                            val keyId = resolveKeyAfterDown(view, event)
-                            val downLocatedKeyId = normalizeKeyId(locateKey(view, event.getX(index), event.getY(index)))
-                            lastDownKeyId = keyId
-                            lastDownKeyUptimeMs = android.os.SystemClock.uptimeMillis()
-                            val binding = keyId?.let { configuredBinding(it, up = false) }
-                            val ownership = KeyboardTouchOwnershipPolicy.Binding(
-                                keyId = keyId,
-                                hasConfiguredDown = binding?.isConfigured == true,
-                                hasConfiguredUp = keyId?.let(::hasConfiguredUp) == true,
-                                isMoveSelectDown = binding?.mode == ActionConfig.UP_MODE_ACTION &&
-                                    binding.normalizedAction == "moveselect",
-                                isPunctuationUpFallback = keyId != null &&
-                                    downLocatedKeyId == keyId &&
-                                    isQwertyCommaLikeKey(keyId),
-                                entryValidated = touchEntryDecision.enabled,
-                                ambiguousEntry = touchEntryDecision.ambiguous
-                            )
-                            val ownerState = KeyboardTouchOwnershipPolicy.begin(event.getPointerId(index), ownership)
-                            if (keyId != null) {
-                                ModernFeedbackRuntime.onKeyDown(
-                                    view = view,
-                                    keyId = keyId,
-                                    entryValidated = touchEntryDecision.enabled,
-                                    ambiguousEntry = touchEntryDecision.ambiguous
-                                )
-                                val downBinding = binding ?: configuredBinding(keyId, up = false)
-                                touchStates[view] = TouchState(
-                                    pointerId = event.getPointerId(index),
-                                    startX = event.getX(index),
-                                    startY = event.getY(index),
-                                    downTime = event.eventTime,
-                                    keyId = keyId,
-                                    keyHeight = max(1f, (resolveActiveKeyboard(view) ?: view).height / 4f),
-                                    downBinding = downBinding,
-                                    owner = ownerState?.owner ?: KeyboardTouchOwnershipPolicy.Owner.Host,
-                                    lastMoveX = event.getX(index),
-                                    lastMoveY = event.getY(index)
-                                )
-                                if (ownerState?.owner == KeyboardTouchOwnershipPolicy.Owner.ModuleMoveSelect) {
-                                    Log.i(
-                                        "Diagnostic: Move-select DOWN armed key=$keyId " +
-                                            "waitingForInitialSelectionAction=true"
-                                    )
-                                }
-                            }
-                        } else if (event.actionMasked == MotionEvent.ACTION_UP ||
-                            event.actionMasked == MotionEvent.ACTION_POINTER_UP ||
-                            event.actionMasked == MotionEvent.ACTION_CANCEL
-                        ) {
-                            ModernKeyLabelHooks.onKeyboardTouchFrame(resolveActiveKeyboard(view) ?: view)
-                            clearTransientGestureUi(view, clearTouchState = true)
-                        }
-                    }.onFailure { Log.e("Failed: Modern post-touch callback isolated: ${it.message}") }
-                }
-            )
+            val hookMode = installTouchDispatchHooks()
             installed = true
             Log.i(
                 "Success: Hook Modern concrete keyboard shortcut swipe, click haptic and selection " +
-                    "decision=${touchEntryDecision.reason} classes=${keyboardTouchClasses.size}"
+                    "decision=${touchEntryDecision.reason} classes=${keyboardTouchClasses.size} mode=$hookMode"
             )
         } catch (throwable: Throwable) {
             Log.e("Failed: Modern swipe hook installation isolated: ${throwable.message}")
@@ -234,22 +130,205 @@ object ModernSwipeHooks {
         }
     }
 
+    private fun installTouchDispatchHooks(): String {
+        val concreteMethods = keyboardTouchClasses
+            .mapNotNull(::findConcreteDispatchTouchEvent)
+            .distinctBy { "${it.declaringClass.name}#${it.name}" }
+        var concreteCount = 0
+        concreteMethods.forEach { method ->
+            if (hookTouchDispatchMethod(method, requireEntryCheck = false)) concreteCount++
+        }
+        if (concreteCount > 0) return "concrete:$concreteCount"
+
+        val dispatchTouchEvent = View::class.java.getDeclaredMethod(
+            "dispatchTouchEvent",
+            MotionEvent::class.java
+        )
+        return if (hookTouchDispatchMethod(dispatchTouchEvent, requireEntryCheck = true)) {
+            "fallback-view"
+        } else {
+            "already-hooked"
+        }
+    }
+
+    private fun findConcreteDispatchTouchEvent(clazz: Class<*>): Method? {
+        var current: Class<*>? = clazz
+        while (current != null && current != View::class.java) {
+            current.declaredMethods.firstOrNull { method ->
+                method.name == "dispatchTouchEvent" &&
+                    method.returnType == Boolean::class.javaPrimitiveType &&
+                    method.parameterTypes.contentEquals(arrayOf(MotionEvent::class.java)) &&
+                    !Modifier.isStatic(method.modifiers)
+            }?.let { return it }
+            current = current.superclass
+        }
+        return null
+    }
+
+    private fun hookTouchDispatchMethod(method: Method, requireEntryCheck: Boolean): Boolean {
+        method.isAccessible = true
+        if (!hookedTouchDispatchMethods.add(method)) return false
+        method.hookBeforeAfter(
+            before = { param ->
+                runCatching {
+                    handleTouchBeforeOriginal(param, requireEntryCheck)
+                }.onFailure { Log.e("Failed: Modern keyboard touch callback isolated: ${it.message}") }
+            },
+            after = { param ->
+                runCatching {
+                    handleTouchAfterOriginal(param, requireEntryCheck)
+                }.onFailure { Log.e("Failed: Modern post-touch callback isolated: ${it.message}") }
+            }
+        )
+        return true
+    }
+
+    private fun handleTouchBeforeOriginal(param: HookParam, requireEntryCheck: Boolean) {
+        val view = param.thisObject as? View ?: return
+        if (requireEntryCheck && !isTouchEntryView(view)) return
+        if (cancelingViews.contains(view)) return
+        val event = param.args.firstOrNull() as? MotionEvent ?: return
+        val state = touchStates[view]
+        val moveSelectOwned = state?.moveSelectActive == true
+        if (ModernMoveSelectOverlay.isActive(view) && !moveSelectOwned) return
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (activeTouchRuntimeSnapshot() == null) {
+                    touchStates.remove(view)
+                    return
+                }
+                if (!moveSelectOwned) clearTransientGestureUi(view, clearTouchState = true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (state != null && state.gestureTracking && handleConfiguredDownMove(view, event, state)) {
+                    param.result = true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (state == null) return
+                val pointerId = event.getPointerId(event.actionIndex)
+                if (handleActionUp(view, event, pointerId)) {
+                    param.result = true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val cancelled = touchStates.remove(view) ?: return
+                if (cancelled.moveSelectActive) {
+                    ModernMoveSelectOverlay.currentSession()?.onExternalUp(preserveSelection = false)
+                    ModernMoveSelectOverlay.dismiss(view)
+                    param.result = true
+                } else if (cancelled.triggered &&
+                    cancelled.owner == KeyboardTouchOwnershipPolicy.Owner.ModuleMoveSelect
+                ) {
+                    param.result = true
+                }
+            }
+        }
+    }
+
+    private fun handleTouchAfterOriginal(param: HookParam, requireEntryCheck: Boolean) {
+        val view = param.thisObject as? View ?: return
+        if (requireEntryCheck && !isTouchEntryView(view)) return
+        if (cancelingViews.contains(view)) return
+        val event = param.args.firstOrNull() as? MotionEvent ?: return
+        if (event.actionMasked != MotionEvent.ACTION_DOWN) return
+        val runtime = activeTouchRuntimeSnapshot()
+        if (runtime == null) {
+            touchStates.remove(view)
+            return
+        }
+        if (touchStates[view]?.moveSelectActive == true) return
+        if (ModernMoveSelectOverlay.isActive(view)) return
+        captureTouchDownState(view, event, runtime)
+    }
+
+    private fun captureTouchDownState(view: View, event: MotionEvent, runtime: TouchRuntimeSnapshot) {
+        val index = event.actionIndex
+        val activeKeyboard = resolveActiveKeyboard(view) ?: view
+        val keyId = resolveKeyAfterDown(view, event, activeKeyboard)
+        lastDownKeyId = keyId
+        lastDownKeyUptimeMs = android.os.SystemClock.uptimeMillis()
+        ModernFeedbackRuntime.onKeyDown(
+            view = view,
+            keyId = keyId,
+            entryValidated = touchEntryDecision.enabled,
+            ambiguousEntry = touchEntryDecision.ambiguous
+        )
+        val feedbackNeedsUp = ModernFeedbackRuntime.shouldTrackKeyUp(
+            keyId = keyId,
+            entryValidated = touchEntryDecision.enabled,
+            ambiguousEntry = touchEntryDecision.ambiguous
+        )
+        val keyConfig = keyId?.let(runtime::keyConfig)
+        val binding = keyConfig?.down
+        val upBinding = keyConfig?.up
+        val hasConfiguredUp = upBinding?.isConfigured == true
+        val downLocatedKeyId = if (keyId != null && isQwertyCommaLikeKey(keyId)) {
+            normalizeKeyId(locateKey(view, event.getX(index), event.getY(index), activeKeyboard))
+        } else {
+            null
+        }
+        val ownership = KeyboardTouchOwnershipPolicy.Binding(
+            keyId = keyId,
+            hasConfiguredDown = binding?.isConfigured == true,
+            hasConfiguredUp = hasConfiguredUp,
+            isMoveSelectDown = binding?.mode == ActionConfig.UP_MODE_ACTION &&
+                binding.normalizedAction == "moveselect",
+            isPunctuationUpFallback = keyId != null &&
+                downLocatedKeyId == keyId &&
+                isQwertyCommaLikeKey(keyId),
+            entryValidated = touchEntryDecision.enabled,
+            ambiguousEntry = touchEntryDecision.ambiguous
+        )
+        val ownerState = KeyboardTouchOwnershipPolicy.begin(event.getPointerId(index), ownership)
+        val gestureTracking = ownerState != null
+        if (keyId == null || (!gestureTracking && !feedbackNeedsUp)) return
+
+        val policy = if (gestureTracking) {
+            observeKeyboardLayout(view)
+            SwipeRuntimePolicy.decide(
+                keyId = keyId,
+                view = activeKeyboard,
+                moduleActive = runtime.moduleActive
+            )
+        } else {
+            null
+        }
+        val threshold = if (gestureTracking) {
+            max(dp(view, 8), dp(view, keyConfig?.thresholdDp ?: ActionConfig.DEFAULT_SWIPE_THRESHOLD_DP))
+        } else {
+            0
+        }
+        touchStates[view] = TouchState(
+            pointerId = event.getPointerId(index),
+            startX = event.getX(index),
+            startY = event.getY(index),
+            downTime = event.eventTime,
+            keyId = keyId,
+            keyHeight = if (gestureTracking) max(1f, activeKeyboard.height / 4f) else 1f,
+            downBinding = binding ?: ConfiguredBinding(ActionConfig.UP_MODE_ACTION, "none", up = false),
+            upBinding = upBinding ?: ConfiguredBinding(ActionConfig.UP_MODE_TEXT, "", up = true),
+            owner = ownerState?.owner ?: KeyboardTouchOwnershipPolicy.Owner.Host,
+            thresholdPx = threshold,
+            armThresholdPx = if (gestureTracking) max(dp(view, 6).toFloat(), threshold * 0.28f) else 0f,
+            swipeExecutionEnabled = policy?.swipeExecutionEnabled == true,
+            qwertyKeyboard = gestureTracking && isQwertyKeyboardView(activeKeyboard),
+            gestureTracking = gestureTracking,
+            lastMoveX = event.getX(index),
+            lastMoveY = event.getY(index)
+        )
+        if (ownerState?.owner == KeyboardTouchOwnershipPolicy.Owner.ModuleMoveSelect) {
+            Log.i(
+                "Diagnostic: Move-select DOWN armed key=$keyId " +
+                    "waitingForInitialSelectionAction=true"
+            )
+        }
+    }
+
     fun installClickFeedbackHook(): Int {
         if (clickHapticHookInstalled) return 0
         return runCatching {
-            val setOnClickListener = View::class.java.getDeclaredMethod(
-                "setOnClickListener",
-                View.OnClickListener::class.java
-            )
-            setOnClickListener.isAccessible = true
-            setOnClickListener.hookBeforeAfter(
-                before = { param ->
-                    val listener = param.args.getOrNull(0) as? View.OnClickListener ?: return@hookBeforeAfter
-                    if (listener is HapticClickListenerWrapper) return@hookBeforeAfter
-                    param.args[0] = HapticClickListenerWrapper(listener)
-                },
-                after = {}
-            )
             val performClick = View::class.java.getDeclaredMethod("performClick")
             performClick.isAccessible = true
             performClick.hookBeforeAfter(
@@ -262,34 +341,94 @@ object ModernSwipeHooks {
                 }
             )
             clickHapticHookInstalled = true
-            2
+            1
         }.onFailure { Log.e("Failed: Modern click haptic hook installation isolated: ${it.message}") }
             .getOrDefault(0)
     }
 
-    private class HapticClickListenerWrapper(
-        private val delegate: View.OnClickListener
-    ) : View.OnClickListener {
-        override fun onClick(v: View) {
-            try {
-                delegate.onClick(v)
-            } finally {
-                runCatching {
-                    ModernFeedbackRuntime.onClick(v)
-                }.onFailure { Log.e("Failed: Modern listener click haptic callback isolated: ${it.message}") }
-            }
-        }
+    fun onModuleDisabled() {
+        clearRuntimeTouchCaches()
+        ModernFeedbackRuntime.release()
     }
 
-    fun onModuleDisabled() {
+    fun clearRuntimeTouchCaches() {
+        touchRuntimeSnapshot = null
+        touchRuntimeWasActive = false
         synchronized(touchStates) { touchStates.clear() }
+        synchronized(cancelingViews) { cancelingViews.clear() }
+        synchronized(layoutObservedRoots) { layoutObservedRoots.clear() }
+        synchronized(keyboardLayoutSignatures) { keyboardLayoutSignatures.clear() }
+        synchronized(activeKeyboardSnapshots) { activeKeyboardSnapshots.clear() }
+        synchronized(keyHitSnapshots) { keyHitSnapshots.clear() }
         lastDownKeyId = null
         lastDownKeyUptimeMs = 0L
         lastActionTimeMs = 0L
         ModernMoveSelectOverlay.currentSession()?.onExternalUp(preserveSelection = false)
         ModernMoveSelectOverlay.dismiss(null)
-        ModernFeedbackRuntime.release()
         SwipeImageCache.stopAllAnimated()
+        SwipeImageCache.clear()
+    }
+
+    fun onConfigReload() {
+        clearRuntimeTouchCaches()
+    }
+
+    private fun activeTouchRuntimeSnapshot(): TouchRuntimeSnapshot? {
+        val snapshot = runtimeTouchSnapshot()
+        if (snapshot.moduleActive && snapshot.hasWork) {
+            touchRuntimeWasActive = true
+            return snapshot
+        }
+        if (touchRuntimeWasActive) {
+            clearRuntimeTouchCaches()
+        }
+        return null
+    }
+
+    private fun runtimeTouchSnapshot(): TouchRuntimeSnapshot {
+        touchRuntimeSnapshot?.let { return it }
+        val snapshot = buildTouchRuntimeSnapshot()
+        touchRuntimeSnapshot = snapshot
+        return snapshot
+    }
+
+    private fun buildTouchRuntimeSnapshot(): TouchRuntimeSnapshot {
+        val moduleActive = ModernActionSettings.isModuleActivated()
+        if (!moduleActive) {
+            return TouchRuntimeSnapshot(
+                moduleActive = false,
+                hasWork = false,
+                debugLogEnabled = false,
+                keyConfigs = emptyMap()
+            )
+        }
+        val debugEnabled = ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_DEBUG_LOG_ENABLED,
+            ActionConfig.DEFAULT_DEBUG_LOG_ENABLED
+        )
+        val hasWork = ModernActionSettings.hasKeyboardTouchRuntimeWork()
+        if (!hasWork) {
+            return TouchRuntimeSnapshot(
+                moduleActive = true,
+                hasWork = false,
+                debugLogEnabled = debugEnabled,
+                keyConfigs = emptyMap()
+            )
+        }
+        val configs = HashMap<String, KeyTouchConfig>()
+        ActionConfig.actionSupportedKeyIdsForHook().forEach { keyId ->
+            configs[keyId] = KeyTouchConfig(
+                down = configuredBinding(keyId, up = false, logDiagnostics = false),
+                up = configuredBinding(keyId, up = true, logDiagnostics = false),
+                thresholdDp = ActionConfig.getSwipeThresholdDpForHook(keyId)
+            )
+        }
+        return TouchRuntimeSnapshot(
+            moduleActive = true,
+            hasWork = true,
+            debugLogEnabled = debugEnabled,
+            keyConfigs = configs
+        )
     }
 
     fun currentDownKeyIdForDiagnostics(): String? {
@@ -371,6 +510,7 @@ object ModernSwipeHooks {
             entryValidated = touchEntryDecision.enabled,
             ambiguousEntry = touchEntryDecision.ambiguous
         )
+        if (!state.gestureTracking) return false
         if (state.moveSelectActive) {
             val session = ModernMoveSelectOverlay.currentSession()
             val established = session?.hasEstablishedSelection() == true
@@ -383,7 +523,6 @@ object ModernSwipeHooks {
             return true
         }
         if (state.pointerId != pointerId || event.eventTime - state.downTime > 2_000L) return false
-        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false)) return false
 
         var pointerIndex = event.findPointerIndex(pointerId)
         if (pointerIndex < 0) pointerIndex = event.actionIndex
@@ -393,34 +532,27 @@ object ModernSwipeHooks {
         val deltaY = currentY - state.startY
         if (deltaX > max(dp(view, 36).toFloat(), abs(deltaY) * 1.35f)) return state.hostCanceled
 
-        var keyId = state.keyId ?: locateKey(view, state.startX, state.startY)
-        keyId = normalizeKeyId(keyId)
-        val policy = SwipeRuntimePolicy.decide(
-            keyId = keyId,
-            view = resolveActiveKeyboard(view) ?: view,
-            moduleActive = ModernActionSettings.isModuleActivated()
-        )
-        if (!policy.swipeExecutionEnabled) {
+        val keyId = normalizeKeyId(state.keyId) ?: return state.hostCanceled
+        if (!state.swipeExecutionEnabled) {
             SwipeImageCache.stopAllAnimated()
             clearTransientGestureUi(view, clearTouchState = false)
             return false
         }
-        val configuredDp = ActionConfig.getSwipeThresholdDpForHook(state.keyId)
-        val threshold = max(dp(view, 8), dp(view, configuredDp))
-        if (keyId?.startsWith("S7_") == true) {
+        val threshold = state.thresholdPx
+        if (keyId.startsWith("S7_")) {
             val releaseKey = normalizeKeyId(locateKey(view, currentX, currentY))
             if (releaseKey != keyId && abs(deltaY) < threshold) return state.hostCanceled
         }
 
         if (deltaY < 0 && -deltaY >= threshold) {
-            if (executeConfiguredUp(view, keyId)) {
+            if (executeConfiguredBinding(view, keyId, state.upBinding)) {
                 consumeTouch(view, event)
-                Log.i("Success: Modern configured up key=$keyId")
+                debugTouchLog("Success: Modern configured up key=$keyId")
                 return true
             }
-            if (commitQwertyCommaPeriod(view, keyId, state.startX, state.startY, currentX, currentY)) {
+            if (commitQwertyCommaPeriod(view, keyId, state.startX, state.startY, currentX, currentY, state.qwertyKeyboard)) {
                 consumeTouch(view, event)
-                Log.i("Success: Modern qwerty comma up period")
+                debugTouchLog("Success: Modern qwerty comma up period")
                 return true
             }
             return state.hostCanceled
@@ -432,16 +564,14 @@ object ModernSwipeHooks {
             consumeTouch(view, event)
             return true
         }
-        if (!executeConfiguredDirection(view, keyId, up = false)) return state.hostCanceled
+        if (!executeConfiguredBinding(view, keyId, state.downBinding)) return state.hostCanceled
         lastActionTimeMs = now
         consumeTouch(view, event)
-        Log.i("Success: Modern configured down key=$keyId")
+        debugTouchLog("Success: Modern configured down key=$keyId")
         return true
     }
 
-    private fun handleConfiguredDownMove(view: View, event: MotionEvent): Boolean {
-        val state = touchStates[view] ?: return false
-        if (!ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false)) return false
+    private fun handleConfiguredDownMove(view: View, event: MotionEvent, state: TouchState): Boolean {
         val pointerIndex = event.findPointerIndex(state.pointerId)
         if (pointerIndex < 0 || event.eventTime - state.downTime > 2_000L) return false
 
@@ -461,8 +591,7 @@ object ModernSwipeHooks {
         if (state.triggered) return true
         val deltaX = abs(currentX - state.startX)
         val deltaY = currentY - state.startY
-        val configuredDp = ActionConfig.getSwipeThresholdDpForHook(state.keyId)
-        val threshold = max(dp(view, 8), dp(view, configuredDp))
+        val threshold = state.thresholdPx
         val binding = state.downBinding
         val moveSelectBinding = binding.mode == ActionConfig.UP_MODE_ACTION &&
             binding.normalizedAction == "moveselect"
@@ -475,19 +604,13 @@ object ModernSwipeHooks {
         if (deltaX > max(dp(view, 36).toFloat(), verticalDistance * 1.35f)) return false
 
         val keyId = state.keyId ?: return state.hostCanceled
-        val policy = SwipeRuntimePolicy.decide(
-            keyId = keyId,
-            view = resolveActiveKeyboard(view) ?: view,
-            moduleActive = ModernActionSettings.isModuleActivated()
-        )
-        if (!policy.swipeExecutionEnabled) {
+        if (!state.swipeExecutionEnabled) {
             SwipeImageCache.stopAllAnimated()
             clearTransientGestureUi(view, clearTouchState = false)
             return false
         }
 
-        val armThreshold = max(dp(view, 6).toFloat(), threshold * 0.28f)
-        if (!state.hostCanceled && verticalDistance >= armThreshold) {
+        if (!state.hostCanceled && verticalDistance >= state.armThresholdPx) {
             state.hostCanceled = true
             cancelHostGesture(view, event)
         }
@@ -512,28 +635,29 @@ object ModernSwipeHooks {
             state.triggered = true
             if (!started) {
                 clearTransientGestureUi(view, clearTouchState = false)
-                Log.i("Diagnostic: Modern move-select activation failed; stream remains module-owned key=$keyId service=${service != null}")
+                debugTouchLog("Diagnostic: Modern move-select activation failed; stream remains module-owned key=$keyId service=${service != null}")
                 return true
             }
             state.moveSelectActive = true
-            Log.i("Success: Modern move-select session started key=$keyId")
+            debugTouchLog("Success: Modern move-select session started key=$keyId")
             return true
         }
         if (!executeConfiguredBinding(view, keyId, binding)) return state.hostCanceled
         lastActionTimeMs = now
         state.triggered = true
         clearTransientGestureUi(view, clearTouchState = false)
-        Log.i(
+        debugTouchLog(
             "Success: Modern configured down move key=$keyId " +
                 "mode=${binding.mode} value=${binding.value} dispatchedOnce=true"
         )
         return true
     }
 
-    private fun hasConfiguredUp(keyId: String): Boolean =
-        configuredBinding(keyId, up = true).isConfigured
-
-    private fun configuredBinding(keyId: String, up: Boolean): ConfiguredBinding {
+    private fun configuredBinding(
+        keyId: String,
+        up: Boolean,
+        logDiagnostics: Boolean = true
+    ): ConfiguredBinding {
         val mode = if (up) {
             ActionConfig.getKeyUpModeForHook(keyId)
         } else {
@@ -550,23 +674,19 @@ object ModernSwipeHooks {
         ) {
             val legacyAction = ActionConfig.normalizeAction(ActionConfig.getActionForHook(keyId))
             if (legacyAction in PANEL_ACTIONS) {
-                Log.i(
-                    "Diagnostic: Resolve conflicting configured down action " +
-                        "key=$keyId explicit=$rawValue legacy=$legacyAction winner=moveselect"
-                )
+                if (logDiagnostics) {
+                    debugTouchLog(
+                        "Diagnostic: Resolve conflicting configured down action " +
+                            "key=$keyId explicit=$rawValue legacy=$legacyAction winner=moveselect"
+                    )
+                }
             }
             value = "moveselect"
-            Log.i("Diagnostic: Honor move-select binding for down gesture key=$keyId")
+            if (logDiagnostics) {
+                debugTouchLog("Diagnostic: Honor move-select binding for down gesture key=$keyId")
+            }
         }
         return ConfiguredBinding(mode, value, up)
-    }
-
-    private fun executeConfiguredUp(view: View, keyId: String?): Boolean =
-        executeConfiguredDirection(view, keyId, up = true)
-
-    private fun executeConfiguredDirection(view: View, keyId: String?, up: Boolean): Boolean {
-        keyId ?: return false
-        return executeConfiguredBinding(view, keyId, configuredBinding(keyId, up))
     }
 
     private fun executeConfiguredBinding(view: View, keyId: String, binding: ConfiguredBinding): Boolean {
@@ -591,9 +711,10 @@ object ModernSwipeHooks {
         startX: Float,
         startY: Float,
         releaseX: Float,
-        releaseY: Float
+        releaseY: Float,
+        qwertyKeyboard: Boolean
     ): Boolean {
-        if (!isQwertyKeyboardView(resolveActiveKeyboard(view) ?: view)) return false
+        if (!qwertyKeyboard) return false
         val value = keyId?.lowercase(Locale.ROOT)
         val matchedId = value == "s2_key_comma" || value == "s3_key_comma" ||
             value == "s2_key_dot" || value == "s3_key_dot" ||
@@ -643,7 +764,7 @@ object ModernSwipeHooks {
             cancelingViews.remove(view)
             cancel.recycle()
         }
-        clearPressedState(view)
+        view.isPressed = false
     }
 
     private fun consumeTouch(view: View, source: MotionEvent) {
@@ -675,11 +796,15 @@ object ModernSwipeHooks {
                     runCatching { root.viewTreeObserver.removeOnGlobalLayoutListener(this) }
                     layoutObservedRoots.remove(root)
                     keyboardLayoutSignatures.remove(root)
+                    activeKeyboardSnapshots.remove(root)
+                    keyHitSnapshots.remove(root)
                     return
                 }
                 val current = visibleKeyboardSignature(root)
                 val previous = keyboardLayoutSignatures.put(root, current)
                 if (previous != null && previous != current) {
+                    activeKeyboardSnapshots.remove(root)
+                    keyHitSnapshots.remove(root)
                     SwipeImageCache.stopAllAnimated()
                     if (ModernMoveSelectOverlay.isActive(root) || touchStates[root]?.moveSelectActive == true) return
                     clearTransientGestureUi(root, clearTouchState = true)
@@ -704,69 +829,159 @@ object ModernSwipeHooks {
         return result.joinToString("|")
     }
 
-    private fun clearPressedState(view: View) {
-        view.isPressed = false
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) clearPressedState(view.getChildAt(index))
+    private fun debugTouchLog(message: String) {
+        val enabled = touchRuntimeSnapshot?.debugLogEnabled ?: ActionConfig.getBooleanForHook(
+            ActionConfig.KEY_DEBUG_LOG_ENABLED,
+            ActionConfig.DEFAULT_DEBUG_LOG_ENABLED
+        )
+        if (enabled) {
+            Log.i(message)
         }
     }
 
     private fun normalizeKeyId(keyId: String?): String? = keyId
 
-    private fun locateKey(root: View, x: Float, y: Float): String? {
-        val activeKeyboard = resolveActiveKeyboard(root)
+    private fun locateKey(root: View, x: Float, y: Float, resolvedActiveKeyboard: View? = null): String? {
+        val activeKeyboard = resolvedActiveKeyboard ?: resolveActiveKeyboard(root)
         if (activeKeyboard != null && activeKeyboard !== root) {
-            val rootLocation = IntArray(2)
-            val keyboardLocation = IntArray(2)
+            val rootLocation = rootWindowLocation.get() ?: IntArray(2)
+            val keyboardLocation = keyboardWindowLocation.get() ?: IntArray(2)
+            var localX = x
+            var localY = y
             val located = runCatching {
                 root.getLocationInWindow(rootLocation)
                 activeKeyboard.getLocationInWindow(keyboardLocation)
-                LayoutKeyLocator.locate(
-                    activeKeyboard,
-                    x + rootLocation[0] - keyboardLocation[0],
-                    y + rootLocation[1] - keyboardLocation[1]
-                )
+                localX = x + rootLocation[0] - keyboardLocation[0]
+                localY = y + rootLocation[1] - keyboardLocation[1]
+                locateKeyFromSnapshot(activeKeyboard, localX, localY)
             }.getOrNull()
             if (located != null) return normalizeKeyId(located)
+            if (hasUsableKeyHitSnapshot(activeKeyboard)) return null
+            val fallback = runCatching {
+                LayoutKeyLocator.locate(activeKeyboard, localX, localY)
+            }.getOrNull()
+            if (fallback != null) return normalizeKeyId(fallback)
         }
+        locateKeyFromSnapshot(root, x, y)?.let { return normalizeKeyId(it) }
+        if (hasUsableKeyHitSnapshot(root)) return null
         return normalizeKeyId(LayoutKeyLocator.locate(root, x, y))
     }
 
-    private fun resolveActiveKeyboard(view: View): View? =
-        if (keyboardTouchClasses.any { it.isInstance(view) }) view else LayoutKeyLocator.findActiveKeyboardView(view)
+    private fun locateKeyFromSnapshot(keyboard: View, x: Float, y: Float): String? {
+        val snapshot = keyHitSnapshot(keyboard) ?: return null
+        val px = x.roundToInt()
+        val py = y.roundToInt()
+        for (index in snapshot.hits.indices.reversed()) {
+            val hit = snapshot.hits[index]
+            if (hit.rect.contains(px, py)) return hit.keyId
+        }
+        return null
+    }
 
-    private fun resolveKeyAfterDown(keyboard: View, event: MotionEvent): String? {
-        val activeKeyboard = resolveActiveKeyboard(keyboard) ?: keyboard
-        val button = invokeCompatible(activeKeyboard, "getActionButton")
-            ?: invokeCompatible(activeKeyboard, "v1", event, false)
-            ?: invokeCompatible(activeKeyboard, "v1", event, true)
+    private fun hasUsableKeyHitSnapshot(keyboard: View): Boolean =
+        keyHitSnapshot(keyboard)?.hits?.isNotEmpty() == true
+
+    private fun keyHitSnapshot(keyboard: View): KeyHitSnapshot? {
+        if (!keyboard.isUsableKeyboardView()) return null
+        val token = keyHitToken(keyboard)
+        synchronized(keyHitSnapshots) {
+            keyHitSnapshots[keyboard]?.let { cached ->
+                if (cached.token == token) return cached
+            }
+        }
+        val hits = buildKeyHits(keyboard)
+        return KeyHitSnapshot(token, hits).also { snapshot ->
+            synchronized(keyHitSnapshots) { keyHitSnapshots[keyboard] = snapshot }
+        }
+    }
+
+    private fun buildKeyHits(keyboard: View): List<KeyHit> {
+        val ids = LinkedHashSet<String>().apply {
+            addAll(ActionConfig.actionSupportedKeyIdsForHook())
+            add("space")
+            add("dot")
+        }
+        val hits = ArrayList<KeyHit>(ids.size)
+        ids.forEach { keyId ->
+            if (keyId == "S1_recycleview") return@forEach
+            val rect = runCatching { LayoutKeyLocator.keyRect(keyboard, keyId) }.getOrNull()
+                ?: return@forEach
+            if (rect.width() <= 1 || rect.height() <= 1) return@forEach
+            val normalized = LayoutKeyLocator.normalizeKeyForKeyboard(keyboard, keyId) ?: keyId
+            hits += KeyHit(normalized, Rect(rect))
+        }
+        return hits
+    }
+
+    private fun resolveActiveKeyboard(view: View): View? {
+        if (isConcreteKeyboardTouchView(view)) return view
+        val token = activeKeyboardToken(view)
+        synchronized(activeKeyboardSnapshots) {
+            activeKeyboardSnapshots[view]?.let { cached ->
+                if (cached.token == token && cached.keyboard.isUsableKeyboardView()) {
+                    return cached.keyboard
+                }
+            }
+        }
+        val found = LayoutKeyLocator.findActiveKeyboardView(view)?.takeIf { it.isUsableKeyboardView() }
+        synchronized(activeKeyboardSnapshots) {
+            if (found != null) {
+                activeKeyboardSnapshots[view] = ActiveKeyboardSnapshot(found, token)
+            } else {
+                activeKeyboardSnapshots.remove(view)
+            }
+        }
+        return found
+    }
+
+    private fun resolveKeyAfterDown(keyboard: View, event: MotionEvent, activeKeyboard: View): String? {
+        val button = invokeNoArgCompatible(activeKeyboard, "getActionButton")
+            ?: invokeMotionBooleanCompatible(activeKeyboard, "v1", event, false)
+            ?: invokeMotionBooleanCompatible(activeKeyboard, "v1", event, true)
         if (button != null) {
-            val direct = invokeCompatible(button, "K")?.toString()
+            val direct = invokeNoArgCompatible(button, "K")?.toString()
             val normalized = LayoutKeyLocator.normalizeKeyForKeyboard(activeKeyboard, direct)
             if (normalized != null) return normalizeKeyId(normalized)
         }
         val index = event.actionIndex
-        return locateKey(keyboard, event.getX(index), event.getY(index))
+        return locateKey(keyboard, event.getX(index), event.getY(index), activeKeyboard)
     }
 
-    private fun invokeCompatible(receiver: Any, name: String, vararg args: Any?): Any? {
-        val method = findCompatibleMethod(receiver.javaClass, name, args) ?: return null
-        return runCatching { method.invoke(receiver, *args) }.getOrNull()
+    private fun invokeNoArgCompatible(receiver: Any, name: String): Any? {
+        val method = findNoArgCompatibleMethod(receiver.javaClass, name) ?: return null
+        return runCatching { method.invoke(receiver) }.getOrNull()
     }
 
-    private fun findCompatibleMethod(owner: Class<*>, name: String, args: Array<out Any?>): Method? {
-        val signature = owner.name + "#" + name + "#" + args.joinToString(",") { it?.javaClass?.name ?: "null" }
+    private fun invokeMotionBooleanCompatible(receiver: Any, name: String, event: MotionEvent, flag: Boolean): Any? {
+        val method = findMotionBooleanCompatibleMethod(receiver.javaClass, name) ?: return null
+        return runCatching { method.invoke(receiver, event, flag) }.getOrNull()
+    }
+
+    private fun findNoArgCompatibleMethod(owner: Class<*>, name: String): Method? =
+        findCompatibleMethod(owner, name, "noargs") { method ->
+            method.parameterTypes.isEmpty()
+        }
+
+    private fun findMotionBooleanCompatibleMethod(owner: Class<*>, name: String): Method? =
+        findCompatibleMethod(owner, name, "motion_boolean") { method ->
+            method.parameterTypes.size == 2 &&
+                boxed(method.parameterTypes[0]).isAssignableFrom(MotionEvent::class.java) &&
+                boxed(method.parameterTypes[1]).isAssignableFrom(Boolean::class.javaObjectType)
+        }
+
+    private fun findCompatibleMethod(
+        owner: Class<*>,
+        name: String,
+        shape: String,
+        matches: (Method) -> Boolean
+    ): Method? {
+        val signature = owner.name + "#" + name + "#" + shape
         compatibleMethods[signature]?.let { return it }
         if (missingCompatibleMethods.contains(signature)) return null
         var type: Class<*>? = owner
         while (type != null) {
             type.declaredMethods.firstOrNull { method ->
-                method.name == name && !Modifier.isStatic(method.modifiers) &&
-                    method.parameterTypes.size == args.size &&
-                    method.parameterTypes.indices.all { index ->
-                        val argument = args[index]
-                        argument == null || boxed(method.parameterTypes[index]).isAssignableFrom(argument.javaClass)
-                    }
+                method.name == name && !Modifier.isStatic(method.modifiers) && matches(method)
             }?.let { method ->
                 method.isAccessible = true
                 compatibleMethods[signature] = method
@@ -800,17 +1015,82 @@ object ModernSwipeHooks {
             keyId == "," || keyId == "，"
     }
 
+    private fun isConcreteKeyboardTouchView(view: View): Boolean =
+        view.isUsableKeyboardView() && keyboardTouchClasses.any { it.isInstance(view) }
+
+    private fun View.isUsableKeyboardView(): Boolean =
+        isAttachedToWindow && isShown && visibility == View.VISIBLE && width > 0 && height > 0
+
+    private fun activeKeyboardToken(view: View): ActiveKeyboardToken =
+        ActiveKeyboardToken(
+            rootIdentity = System.identityHashCode(view.rootView),
+            width = view.width,
+            height = view.height,
+            measuredWidth = view.measuredWidth,
+            measuredHeight = view.measuredHeight,
+            childCount = (view as? ViewGroup)?.childCount ?: -1
+        )
+
+    private fun keyHitToken(view: View): KeyHitToken =
+        KeyHitToken(
+            rootIdentity = System.identityHashCode(view.rootView),
+            keyboardIdentity = System.identityHashCode(view),
+            className = view.javaClass.name,
+            width = view.width,
+            height = view.height,
+            measuredWidth = view.measuredWidth,
+            measuredHeight = view.measuredHeight,
+            childCount = (view as? ViewGroup)?.childCount ?: -1
+        )
+
     private fun dp(view: View, value: Int): Int =
         (value * view.resources.displayMetrics.density).roundToInt()
+
+    private data class ActiveKeyboardToken(
+        val rootIdentity: Int,
+        val width: Int,
+        val height: Int,
+        val measuredWidth: Int,
+        val measuredHeight: Int,
+        val childCount: Int
+    )
+
+    private data class ActiveKeyboardSnapshot(
+        val keyboard: View,
+        val token: ActiveKeyboardToken
+    )
+
+    private data class KeyHitToken(
+        val rootIdentity: Int,
+        val keyboardIdentity: Int,
+        val className: String,
+        val width: Int,
+        val height: Int,
+        val measuredWidth: Int,
+        val measuredHeight: Int,
+        val childCount: Int
+    )
+
+    private data class KeyHitSnapshot(
+        val token: KeyHitToken,
+        val hits: List<KeyHit>
+    )
+
+    private data class KeyHit(
+        val keyId: String,
+        val rect: Rect
+    )
 
     private data class ConfiguredBinding(
         val mode: String,
         val value: String,
-        val up: Boolean
+        val up: Boolean,
+        val normalizedAction: String = if (mode == ActionConfig.UP_MODE_ACTION) {
+            ActionConfig.normalizeAction(value)
+        } else {
+            ""
+        }
     ) {
-        val normalizedAction: String
-            get() = ActionConfig.normalizeAction(value)
-
         val isConfigured: Boolean
             get() = if (mode == ActionConfig.UP_MODE_ACTION) {
                 normalizedAction != "none"
@@ -824,6 +1104,21 @@ object ModernSwipeHooks {
                 value == ActionConfig.defaultQwertyUpSymbol(keyId)
     }
 
+    private data class KeyTouchConfig(
+        val down: ConfiguredBinding,
+        val up: ConfiguredBinding,
+        val thresholdDp: Int
+    )
+
+    private data class TouchRuntimeSnapshot(
+        val moduleActive: Boolean,
+        val hasWork: Boolean,
+        val debugLogEnabled: Boolean,
+        val keyConfigs: Map<String, KeyTouchConfig>
+    ) {
+        fun keyConfig(keyId: String): KeyTouchConfig? = keyConfigs[keyId]
+    }
+
     private data class TouchState(
         val pointerId: Int,
         val startX: Float,
@@ -832,7 +1127,13 @@ object ModernSwipeHooks {
         val keyId: String?,
         val keyHeight: Float,
         val downBinding: ConfiguredBinding,
+        val upBinding: ConfiguredBinding,
         val owner: KeyboardTouchOwnershipPolicy.Owner,
+        val thresholdPx: Int,
+        val armThresholdPx: Float,
+        val swipeExecutionEnabled: Boolean,
+        val qwertyKeyboard: Boolean,
+        val gestureTracking: Boolean,
         var lastMoveX: Float = 0f,
         var lastMoveY: Float = 0f,
         var moveSelectActive: Boolean = false,

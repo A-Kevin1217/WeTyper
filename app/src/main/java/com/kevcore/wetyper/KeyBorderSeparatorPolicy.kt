@@ -74,8 +74,14 @@ internal object KeyBorderSeparatorPolicy {
 
     fun isT9SymbolDividerKeyboardClass(className: String?): Boolean {
         val name = className ?: return false
-        return name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.") &&
-            name.substringAfterLast('.').contains("T9Keyboard")
+        if (name.contains(".candidate.") || name.contains(".alternative.") || name.contains(".alternativet9.")) {
+            return false
+        }
+        val simpleName = name.substringAfterLast('.')
+        return simpleName.contains("T9") &&
+            simpleName.contains("Keyboard") &&
+            !simpleName.contains("SymbolKeyboard") &&
+            !simpleName.contains("NumberSymbolKeyboard")
     }
 
     fun isT9SymbolDividerKeyboardHostClass(
@@ -85,14 +91,10 @@ internal object KeyBorderSeparatorPolicy {
         if (isT9SymbolDividerKeyboardClass(className)) return true
         if (!semanticDrawerTypeVerified) return false
         val name = className ?: return false
-        if (!name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw.")) return false
         val simpleName = name.substringAfterLast('.')
         if (simpleName.any { it == '$' }) return false
         if (simpleName.length in 1..2 && simpleName.all { it in 'a'..'z' }) return true
-        return simpleName.contains("T9") &&
-            simpleName.contains("Keyboard") &&
-            !simpleName.contains("SymbolKeyboard") &&
-            !simpleName.contains("NumberSymbolKeyboard")
+        return isT9SymbolDividerKeyboardClass(className)
     }
 
     private fun firstStrokeSlot(idName: String?): Int? = when (idName) {

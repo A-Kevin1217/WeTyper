@@ -315,19 +315,7 @@ object WeTypeEmbeddedSettings {
     }
 
     private fun embeddedReloadTargetPackages(context: Context): List<String> {
-        val targets = linkedSetOf<String>()
-        runCatching {
-            ModuleActivationTracker.readStatus(context).sourcePackage
-                ?.takeIf { it.isNotBlank() }
-                ?.let(targets::add)
-        }
-        runCatching {
-            ActionConfig.statusPrefs(context).getString(ActionConfig.KEY_LAST_ACTIVE_PACKAGE, null)
-                ?.takeIf { it.isNotBlank() }
-                ?.let(targets::add)
-        }
-        targets += ActionConfig.TARGET_PACKAGE
-        return targets.toList()
+        return ReloadTargetPackages.resolve(context)
     }
 
     fun dispatchActivityResult(

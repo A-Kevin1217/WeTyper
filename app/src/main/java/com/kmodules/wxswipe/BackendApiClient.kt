@@ -9,6 +9,8 @@ object BackendApiClient {
     private const val BASE_URL = "https://wetyper.kevcore.cn"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
+    private const val QUICK_CONNECT_TIMEOUT_MS = 1_500
+    private const val QUICK_READ_TIMEOUT_MS = 2_000
 
     fun getJson(path: String): JSONObject {
         return request("GET", path)
@@ -18,11 +20,27 @@ object BackendApiClient {
         return request("POST", path, body)
     }
 
-    private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
+    fun postJsonQuick(path: String, body: JSONObject): JSONObject {
+        return request(
+            method = "POST",
+            path = path,
+            body = body,
+            connectTimeoutMs = QUICK_CONNECT_TIMEOUT_MS,
+            readTimeoutMs = QUICK_READ_TIMEOUT_MS
+        )
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS
+    ): JSONObject {
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             setRequestProperty("Accept", "application/json")
             setRequestProperty("X-WeTyper-Client", "android")
             if (body != null) {

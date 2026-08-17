@@ -47,8 +47,6 @@ object WeTypeSettings {
     private const val KEY_KEY_CORNER_RADIUS = "key_corner_radius"
     private const val KEY_EDGE_HIGHLIGHT_ENABLED = "edge_highlight_enabled"
     private const val KEY_EDGE_HIGHLIGHT_INTENSITY = "edge_highlight_intensity"
-    private const val KEY_KEY_OPACITY = "key_opacity"
-    private const val KEY_KEY_OPACITY_MIGRATED = "key_opacity_migrated"
     // Keep the original preference key so existing saved values still migrate cleanly.
     private const val KEY_CANDIDATE_BACKGROUND_ALPHA = "key_color_hook_alpha"
     private const val KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT = "candidate_background_alpha_light"
@@ -66,6 +64,10 @@ object WeTypeSettings {
     private const val KEY_CANDIDATE_TEXT_COLOR_DARK = "candidate_color_dark"
     private const val KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT = "normal_candidate_color_light"
     private const val KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK = "normal_candidate_color_dark"
+    private const val KEY_UI_CANDIDATE_TEXT_COLOR_LIGHT = "ui_candidate_color_light"
+    private const val KEY_UI_CANDIDATE_TEXT_COLOR_DARK = "ui_candidate_color_dark"
+    private const val KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT = "ui_normal_candidate_color_light"
+    private const val KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_DARK = "ui_normal_candidate_color_dark"
     private const val KEY_CANDIDATE_BACKGROUND_LEFT_MARGIN_DP =
         "candidate_background_left_margin_dp"
     private const val KEY_NORMAL_CANDIDATE_BACKGROUND_ALPHA_LIGHT =
@@ -240,23 +242,6 @@ object WeTypeSettings {
     const val DEFAULT_CUSTOM_FONT_NAME = "未选择"
     const val DEFAULT_TEXT_OFFSET_X = 0
     const val DEFAULT_TEXT_OFFSET_Y = 0
-
-    private const val LEGACY_DEFAULT_LIGHT_COLOR = 0xBDD4D4D4.toInt()
-    private const val LEGACY_DEFAULT_DARK_COLOR = 0x40000000
-    private const val LEGACY_DEFAULT_CANDIDATE_BACKGROUND_ALPHA = 150
-    private const val LEGACY_DEFAULT_CANDIDATE_BACKGROUND_COLOR = 0x00FFFFFF
-    private const val SYNC_DEFAULT_LIGHT_COLOR = 0xDDD4D4D4.toInt()
-    private const val SYNC_DEFAULT_DARK_COLOR = 0x80000000.toInt()
-    private const val SYNC_DEFAULT_LIGHT_KEY_COLOR = 0xCDFFFFFF.toInt()
-    private const val SYNC_DEFAULT_DARK_KEY_COLOR = 0xCD474747.toInt()
-    private const val SYNC_DEFAULT_SEND_KEY_COLOR = 0xCD23C891.toInt()
-    private const val SYNC_DEFAULT_SEND_KEY_COLOR_2 = 0xFF23C891.toInt()
-    private const val SYNC_DEFAULT_BRAND_COLOR = 0x9F3D85FE.toInt()
-
-    private val legacyKeyColorDefaults = mapOf(
-        LIGHT_KEY_COLOR_GROUP_ID to 0xFFfcfcfe.toInt(),
-        DARK_KEY_COLOR_GROUP_ID to 0xFF707070.toInt()
-    )
 
     private val xposedPrefsLock = Any()
     private var remotePrefs: SharedPreferences? = null
@@ -1037,6 +1022,8 @@ object WeTypeSettings {
             DARK_KEY_COLOR_GROUP_ID,
             LIGHT_FUNCTION_KEY_COLOR_GROUP_ID,
             DARK_FUNCTION_KEY_COLOR_GROUP_ID,
+            LIGHT_SEARCH_KEY_COLOR_GROUP_ID,
+            DARK_SEARCH_KEY_COLOR_GROUP_ID,
             LIGHT_SEND_KEY_COLOR_GROUP_ID,
             DARK_SEND_KEY_COLOR_GROUP_ID
         )
@@ -1251,14 +1238,24 @@ object WeTypeSettings {
                 KEY_UI_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK,
                 normalCandidateBackgroundColorDark
             ),
-            candidateTextColorLight = color(KEY_CANDIDATE_TEXT_COLOR_LIGHT, candidateTextColorLight),
-            candidateTextColorDark = color(KEY_CANDIDATE_TEXT_COLOR_DARK, candidateTextColorDark),
+            candidateTextColorLight = color(
+                KEY_CANDIDATE_TEXT_COLOR_LIGHT,
+                KEY_UI_CANDIDATE_TEXT_COLOR_LIGHT,
+                candidateTextColorLight
+            ),
+            candidateTextColorDark = color(
+                KEY_CANDIDATE_TEXT_COLOR_DARK,
+                KEY_UI_CANDIDATE_TEXT_COLOR_DARK,
+                candidateTextColorDark
+            ),
             normalCandidateTextColorLight = color(
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+                KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
                 normalCandidateTextColorLight
             ),
             normalCandidateTextColorDark = color(
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
+                KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
                 normalCandidateTextColorDark
             ),
             expandedCandidateStyle = resolveExpandedCandidateExpressions(resources, prefs),
@@ -1659,8 +1656,6 @@ object WeTypeSettings {
             .putString(KEY_CUSTOM_FONT_NAME, customFontName)
             .putInt(KEY_TEXT_OFFSET_X, textOffsetX.coerceIn(-20, 20))
             .putInt(KEY_TEXT_OFFSET_Y, textOffsetY.coerceIn(-20, 20))
-            .putBoolean(KEY_KEY_OPACITY_MIGRATED, true)
-            .remove(KEY_KEY_OPACITY)
         WeTypeAppearanceColorGroups.groups.forEach { group ->
             editor.putInt(
                 "$KEY_APPEARANCE_COLOR_PREFIX${group.id}",
@@ -1794,13 +1789,6 @@ object WeTypeSettings {
             return runCatching { getFloat(key, fallback) }
                 .getOrElse { runCatching { getInt(key, fallback.toInt()).toFloat() }.getOrDefault(fallback) }
         }
-        val shouldMigrateLegacyKeyOpacity = contains(KEY_KEY_OPACITY) &&
-            !getBoolean(KEY_KEY_OPACITY_MIGRATED, false)
-        val legacyKeyOpacity = if (shouldMigrateLegacyKeyOpacity) {
-            getInt(KEY_KEY_OPACITY, 255).coerceIn(0, 255)
-        } else {
-            null
-        }
         return Snapshot(
             appearanceEnabled = getBoolean(KEY_APPEARANCE_ENABLED, true),
             lightColor = getInt(KEY_LIGHT_COLOR, DEFAULT_LIGHT_COLOR),
@@ -1904,21 +1892,33 @@ object WeTypeSettings {
                     DEFAULT_NORMAL_CANDIDATE_BACKGROUND_COLOR_DARK
                 )
             ),
-            candidateTextColorLight = getInt(
+            candidateTextColorLight = intSetting(
                 KEY_CANDIDATE_TEXT_COLOR_LIGHT,
+                KEY_UI_CANDIDATE_TEXT_COLOR_LIGHT,
                 DEFAULT_CANDIDATE_TEXT_COLOR_LIGHT
             ),
-            candidateTextColorDark = getInt(
+            candidateTextColorDark = intSetting(
                 KEY_CANDIDATE_TEXT_COLOR_DARK,
+                KEY_UI_CANDIDATE_TEXT_COLOR_DARK,
                 DEFAULT_CANDIDATE_TEXT_COLOR_DARK
             ),
-            normalCandidateTextColorLight = getInt(
+            normalCandidateTextColorLight = intSetting(
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
-                getInt(KEY_CANDIDATE_TEXT_COLOR_LIGHT, DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT)
+                KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT,
+                intSetting(
+                    KEY_CANDIDATE_TEXT_COLOR_LIGHT,
+                    KEY_UI_CANDIDATE_TEXT_COLOR_LIGHT,
+                    DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_LIGHT
+                )
             ),
-            normalCandidateTextColorDark = getInt(
+            normalCandidateTextColorDark = intSetting(
                 KEY_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
-                getInt(KEY_CANDIDATE_TEXT_COLOR_DARK, DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK)
+                KEY_UI_NORMAL_CANDIDATE_TEXT_COLOR_DARK,
+                intSetting(
+                    KEY_CANDIDATE_TEXT_COLOR_DARK,
+                    KEY_UI_CANDIDATE_TEXT_COLOR_DARK,
+                    DEFAULT_NORMAL_CANDIDATE_TEXT_COLOR_DARK
+                )
             ),
             candidateBackgroundCorner = floatSetting(
                 KEY_CANDIDATE_BACKGROUND_CORNER,
@@ -1964,13 +1964,7 @@ object WeTypeSettings {
             toolbarIconBgOpacity = getInt(KEY_TOOLBAR_ICON_BG_OPACITY, DEFAULT_TOOLBAR_ICON_BG_OPACITY).coerceIn(0, 255),
             appearanceColors = WeTypeAppearanceColorGroups.groups.associate { group ->
                 val key = "$KEY_APPEARANCE_COLOR_PREFIX${group.id}"
-                val fallbackColor = if (legacyKeyOpacity != null) {
-                    legacyKeyColorDefaults[group.id] ?: group.defaultColor
-                } else {
-                    group.defaultColor
-                }
-                val color = getInt(key, fallbackColor)
-                group.id to migrateLegacyKeyOpacity(group, color, legacyKeyOpacity)
+                group.id to getInt(key, group.defaultColor)
             },
             disableHotUpdate = getBoolean(KEY_DISABLE_HOT_UPDATE, DEFAULT_DISABLE_HOT_UPDATE),
             logoEnabled = getBoolean(KEY_LOGO_ENABLED, DEFAULT_LOGO_ENABLED),
@@ -2072,17 +2066,6 @@ object WeTypeSettings {
         )
     }
 
-    private fun migrateLegacyKeyOpacity(
-        group: WeTypeAppearanceColorGroup,
-        color: Int,
-        legacyKeyOpacity: Int?
-    ): Int {
-        if (!group.isKeyColorGroup || legacyKeyOpacity == null || Color.alpha(color) != 0xFF) {
-            return color
-        }
-        return (legacyKeyOpacity shl 24) or (color and 0x00FFFFFF)
-    }
-
     private fun SharedPreferences.toSnapshotOrNull(): Snapshot? {
         if (!containsAnyPersistedSetting()) return null
         return toSnapshot()
@@ -2104,45 +2087,20 @@ object WeTypeSettings {
             val current = snapshot.appearanceColors[group.id] ?: group.defaultColor
             val hostColor = when (group.id) {
                 "theme_color" -> host.appearanceColors[group.id] ?: current
+                LIGHT_SEARCH_KEY_COLOR_GROUP_ID,
+                DARK_SEARCH_KEY_COLOR_GROUP_ID,
                 LIGHT_SEND_KEY_COLOR_GROUP_ID,
                 DARK_SEND_KEY_COLOR_GROUP_ID -> host.appearanceColors[group.id] ?: group.defaultColor
                 else -> host.appearanceColors[group.id] ?: current
             }
-            val defaultColors = buildList {
-                add(group.defaultColor)
-                legacyKeyColorDefaults[group.id]?.let { add(it) }
-                when (group.id) {
-                    "theme_color" -> {
-                        add(SYNC_DEFAULT_BRAND_COLOR)
-                        add(0xFF07C160.toInt())
-                        add(0xFF23C891.toInt())
-                    }
-                    LIGHT_KEY_COLOR_GROUP_ID -> add(SYNC_DEFAULT_LIGHT_KEY_COLOR)
-                    DARK_KEY_COLOR_GROUP_ID -> add(SYNC_DEFAULT_DARK_KEY_COLOR)
-                    LIGHT_FUNCTION_KEY_COLOR_GROUP_ID -> add(SYNC_DEFAULT_LIGHT_KEY_COLOR)
-                    DARK_FUNCTION_KEY_COLOR_GROUP_ID -> add(SYNC_DEFAULT_DARK_KEY_COLOR)
-                    LIGHT_SEND_KEY_COLOR_GROUP_ID,
-                    DARK_SEND_KEY_COLOR_GROUP_ID -> {
-                        add(SYNC_DEFAULT_SEND_KEY_COLOR)
-                        add(SYNC_DEFAULT_SEND_KEY_COLOR_2)
-                        add(0xFF00878D.toInt())
-                        add(0xFF07C160.toInt())
-                    }
-                    LIGHT_KEY_BORDER_COLOR_GROUP_ID,
-                    DARK_KEY_BORDER_COLOR_GROUP_ID,
-                    LIGHT_KEY_SHADOW_COLOR_GROUP_ID,
-                    DARK_KEY_SHADOW_COLOR_GROUP_ID,
-                    LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID,
-                    DARK_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID,
-                    LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID,
-                    DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID -> add(0x00000000)
-                }
-            }
+            val defaultColors = listOf(group.defaultColor)
             val merged = if (group.id in setOf(
                     LIGHT_KEY_COLOR_GROUP_ID,
                     DARK_KEY_COLOR_GROUP_ID,
                     LIGHT_FUNCTION_KEY_COLOR_GROUP_ID,
                     DARK_FUNCTION_KEY_COLOR_GROUP_ID,
+                    LIGHT_SEARCH_KEY_COLOR_GROUP_ID,
+                    DARK_SEARCH_KEY_COLOR_GROUP_ID,
                     LIGHT_SEND_KEY_COLOR_GROUP_ID,
                     DARK_SEND_KEY_COLOR_GROUP_ID
                 )
@@ -2160,44 +2118,32 @@ object WeTypeSettings {
             lightColor = replaceIfDefault(
                 snapshot.lightColor,
                 host.lightColor,
-                DEFAULT_LIGHT_COLOR,
-                LEGACY_DEFAULT_LIGHT_COLOR,
-                SYNC_DEFAULT_LIGHT_COLOR
+                DEFAULT_LIGHT_COLOR
             ),
             darkColor = replaceIfDefault(
                 snapshot.darkColor,
                 host.darkColor,
-                DEFAULT_DARK_COLOR,
-                LEGACY_DEFAULT_DARK_COLOR,
-                SYNC_DEFAULT_DARK_COLOR
+                DEFAULT_DARK_COLOR
             ),
             lightColor2 = replaceIfDefault(
                 snapshot.lightColor2,
                 host.lightColor2,
-                DEFAULT_LIGHT_COLOR,
-                LEGACY_DEFAULT_LIGHT_COLOR,
-                SYNC_DEFAULT_LIGHT_COLOR
+                DEFAULT_LIGHT_COLOR
             ),
             lightColor3 = replaceIfDefault(
                 snapshot.lightColor3,
                 host.lightColor3,
-                DEFAULT_LIGHT_COLOR,
-                LEGACY_DEFAULT_LIGHT_COLOR,
-                SYNC_DEFAULT_LIGHT_COLOR
+                DEFAULT_LIGHT_COLOR
             ),
             darkColor2 = replaceIfDefault(
                 snapshot.darkColor2,
                 host.darkColor2,
-                DEFAULT_DARK_COLOR,
-                LEGACY_DEFAULT_DARK_COLOR,
-                SYNC_DEFAULT_DARK_COLOR
+                DEFAULT_DARK_COLOR
             ),
             darkColor3 = replaceIfDefault(
                 snapshot.darkColor3,
                 host.darkColor3,
-                DEFAULT_DARK_COLOR,
-                LEGACY_DEFAULT_DARK_COLOR,
-                SYNC_DEFAULT_DARK_COLOR
+                DEFAULT_DARK_COLOR
             ),
             candidateBackgroundAlpha = snapshot.candidateBackgroundAlpha,
             candidateBackgroundAlphaLight = snapshot.candidateBackgroundAlphaLight,
@@ -2225,8 +2171,10 @@ object WeTypeSettings {
         val darkKeyboard = resolveHostColorForMode(context, DEFAULT_DARK_COLOR, true, "ime_color_15_dark")
         val lightCandidate = resolveHostColorForMode(context, lightKeyboard, false, "ime_color_15_light")
         val darkCandidate = resolveHostColorForMode(context, darkKeyboard, true, "ime_color_15_dark")
-        val lightKey = resolveHostColorForMode(context, SYNC_DEFAULT_LIGHT_KEY_COLOR, false, "ime_color_12_light")
-        val darkKey = resolveHostColorForMode(context, SYNC_DEFAULT_DARK_KEY_COLOR, true, "ime_color_12_dark")
+        val lightKeyFallback = WeTypeAppearanceColorGroups.findById(LIGHT_KEY_COLOR_GROUP_ID)?.defaultColor ?: 0xABFFFFFF.toInt()
+        val darkKeyFallback = WeTypeAppearanceColorGroups.findById(DARK_KEY_COLOR_GROUP_ID)?.defaultColor ?: 0x2BEDEDED
+        val lightKey = resolveHostColorForMode(context, lightKeyFallback, false, "ime_color_12_light")
+        val darkKey = resolveHostColorForMode(context, darkKeyFallback, true, "ime_color_12_dark")
         val lightFunctionKey = resolveHostColorForMode(context, lightKey, false, "ime_color_13_light")
         val darkFunctionKey = resolveHostColorForMode(context, darkKey, true, "ime_color_13_dark")
         val lightSendKey = resolveHostColorForMode(context, brand, false, "ime_color_14_light", "Brand")
@@ -2237,6 +2185,8 @@ object WeTypeSettings {
             DARK_KEY_COLOR_GROUP_ID to darkKey,
             LIGHT_FUNCTION_KEY_COLOR_GROUP_ID to lightFunctionKey,
             DARK_FUNCTION_KEY_COLOR_GROUP_ID to darkFunctionKey,
+            LIGHT_SEARCH_KEY_COLOR_GROUP_ID to lightSendKey,
+            DARK_SEARCH_KEY_COLOR_GROUP_ID to darkSendKey,
             LIGHT_SEND_KEY_COLOR_GROUP_ID to lightSendKey,
             DARK_SEND_KEY_COLOR_GROUP_ID to darkSendKey,
             LIGHT_KEY_BORDER_COLOR_GROUP_ID to 0x00000000,
@@ -2245,6 +2195,8 @@ object WeTypeSettings {
             DARK_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
             LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
             DARK_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
+            LIGHT_SEARCH_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
+            DARK_SEARCH_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
             LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000,
             DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID to 0x00000000
         )
@@ -2399,7 +2351,6 @@ object WeTypeSettings {
             contains(KEY_KEY_CORNER_RADIUS) ||
             contains(KEY_EDGE_HIGHLIGHT_ENABLED) ||
             contains(KEY_EDGE_HIGHLIGHT_INTENSITY) ||
-            contains(KEY_KEY_OPACITY) ||
             contains(KEY_CANDIDATE_BACKGROUND_ALPHA) ||
             contains(KEY_CANDIDATE_BACKGROUND_ALPHA_LIGHT) ||
             contains(KEY_CANDIDATE_BACKGROUND_ALPHA_DARK) ||

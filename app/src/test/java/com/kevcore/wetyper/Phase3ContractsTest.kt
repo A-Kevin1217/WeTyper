@@ -214,18 +214,18 @@ class Phase3CConfigContractTest {
         assertEquals(42, merged.getInt("missing", 42))
     }
     @Test fun hookRuntimeDirectPrefsPrecedeModuleFallback() {
-        fun assertDirectBeforeModule(method: String) {
+        fun assertUsesRawPresence(method: String) {
             val start = actionConfig.indexOf("static $method")
             assertTrue("missing method $method", start >= 0)
             val body = actionConfig.substring(start, actionConfig.indexOf("\n    static", start + 1).let { if (it < 0) actionConfig.length else it })
             assertTrue(
-                "$method must consult Direct Boot/runtime prefs before module fallback",
-                body.indexOf("hasDirectHookConfig") in 0 until body.indexOf("hasModuleConfigForHook")
+                "$method must preserve explicit false/default runtime values",
+                body.contains("hasRawHookConfig(key)")
             )
         }
-        assertDirectBeforeModule("boolean getBooleanForHook")
-        assertDirectBeforeModule("int getIntForHook")
-        assertDirectBeforeModule("String getStringForHook")
+        assertUsesRawPresence("boolean getBooleanForHook")
+        assertUsesRawPresence("int getIntForHook")
+        assertUsesRawPresence("String getStringForHook")
     }
     @Test fun deviceProtectedClearRemovesCredentialFallbackToo() {
         assertTrue(actionConfig.contains("static void clearNamedPrefs"))

@@ -13,11 +13,21 @@ import android.os.Looper
 import com.xposed.wetypehook.wetype.settings.DARK_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_KEY_BORDER_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEARCH_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEARCH_KEY_PRESSED_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEARCH_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_PRESSED_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_BORDER_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEARCH_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEARCH_KEY_PRESSED_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEARCH_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_PRESSED_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -29,7 +39,7 @@ import kotlin.math.roundToInt
 internal object HostRuntimeDefaultsProtocol {
     const val ACTION_REQUEST = "com.kevcore.wetyper.action.REQUEST_HOST_RUNTIME_DEFAULTS"
     const val PERMISSION = WeTypeClipboardHistoryProtocol.PERMISSION_REQUEST
-    const val HOST_PACKAGE = "com.tencent.wetype"
+    const val HOST_PACKAGE = WeTypeRuntimeIdentity.CANONICAL_PACKAGE
     const val EXTRA_VERSION = "protocol_version"
     const val EXTRA_REQUEST_ID = "request_id"
     const val EXTRA_REPLY = "reply"
@@ -67,11 +77,14 @@ internal object HostRuntimeDefaultsClient {
             PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_MUTABLE
         )
         val request = Intent(HostRuntimeDefaultsProtocol.ACTION_REQUEST)
-            .setPackage(HostRuntimeDefaultsProtocol.HOST_PACKAGE)
             .putExtra(HostRuntimeDefaultsProtocol.EXTRA_VERSION, HostRuntimeDefaultsProtocol.VERSION)
             .putExtra(HostRuntimeDefaultsProtocol.EXTRA_REQUEST_ID, requestId)
             .putExtra(HostRuntimeDefaultsProtocol.EXTRA_REPLY, callback)
-        runCatching { appContext.sendBroadcast(request) }
+        runCatching {
+            ReloadTargetPackages.resolve(appContext).forEach { hostPackage ->
+                appContext.sendBroadcast(Intent(request).setPackage(hostPackage))
+            }
+        }
             .onFailure { finish(HostRuntimeDefaultsResult.Failure("无法请求当前微信输入法运行时默认参数")) }
         handler.postDelayed({
             pending[requestId]?.invoke(HostRuntimeDefaultsResult.Failure("读取当前微信输入法运行时默认参数超时"))
@@ -101,7 +114,7 @@ internal object HostRuntimeDefaultsHostBridge {
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     fun install(context: Context) {
-        if (installed || context.packageName != HostRuntimeDefaultsProtocol.HOST_PACKAGE) return
+        if (installed || !WeTypeRuntimeIdentity.isRuntimeContext(context)) return
         synchronized(this) {
             if (installed) return
             val receiver = object : BroadcastReceiver() {
@@ -168,9 +181,25 @@ internal object HostRuntimeDefaultsHostBridge {
         putInt(ActionConfig.KEY_UI_DARK_KEY_COLOR, appearanceColors[DARK_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_KEY_COLOR)
         putInt(ActionConfig.KEY_UI_LIGHT_FUNCTION_KEY_COLOR, appearanceColors[LIGHT_FUNCTION_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_FUNCTION_KEY_COLOR)
         putInt(ActionConfig.KEY_UI_DARK_FUNCTION_KEY_COLOR, appearanceColors[DARK_FUNCTION_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_FUNCTION_KEY_COLOR)
-        putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, appearanceColors[LIGHT_SEND_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR)
-        putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, appearanceColors[DARK_SEND_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR)
+        val lightActionKeyColor = appearanceColors[LIGHT_SEND_KEY_COLOR_GROUP_ID] ?: appearanceColors[LIGHT_SEARCH_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_COLOR
+        val darkActionKeyColor = appearanceColors[DARK_SEND_KEY_COLOR_GROUP_ID] ?: appearanceColors[DARK_SEARCH_KEY_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_SEND_KEY_COLOR
+        val lightActionKeyPressedColor = appearanceColors[LIGHT_SEND_KEY_PRESSED_COLOR_GROUP_ID] ?: appearanceColors[LIGHT_SEARCH_KEY_PRESSED_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_PRESSED_COLOR
+        val darkActionKeyPressedColor = appearanceColors[DARK_SEND_KEY_PRESSED_COLOR_GROUP_ID] ?: appearanceColors[DARK_SEARCH_KEY_PRESSED_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_SEND_KEY_PRESSED_COLOR
+        putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_COLOR, lightActionKeyColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_COLOR, darkActionKeyColor)
+        putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_COLOR, lightActionKeyColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_COLOR, darkActionKeyColor)
+        putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_PRESSED_COLOR, lightActionKeyPressedColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_PRESSED_COLOR, darkActionKeyPressedColor)
+        putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_PRESSED_COLOR, lightActionKeyPressedColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_PRESSED_COLOR, darkActionKeyPressedColor)
         putInt(ActionConfig.KEY_UI_LIGHT_KEY_BORDER_COLOR, appearanceColors[LIGHT_KEY_BORDER_COLOR_GROUP_ID] ?: 0)
         putInt(ActionConfig.KEY_UI_DARK_KEY_BORDER_COLOR, appearanceColors[DARK_KEY_BORDER_COLOR_GROUP_ID] ?: 0)
+        val lightActionKeyShadowColor = appearanceColors[LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID] ?: appearanceColors[LIGHT_SEARCH_KEY_SHADOW_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_LIGHT_SEND_KEY_SHADOW_COLOR
+        val darkActionKeyShadowColor = appearanceColors[DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID] ?: appearanceColors[DARK_SEARCH_KEY_SHADOW_COLOR_GROUP_ID] ?: ActionConfig.DEFAULT_UI_DARK_SEND_KEY_SHADOW_COLOR
+        putInt(ActionConfig.KEY_UI_LIGHT_SEARCH_KEY_SHADOW_COLOR, lightActionKeyShadowColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEARCH_KEY_SHADOW_COLOR, darkActionKeyShadowColor)
+        putInt(ActionConfig.KEY_UI_LIGHT_SEND_KEY_SHADOW_COLOR, lightActionKeyShadowColor)
+        putInt(ActionConfig.KEY_UI_DARK_SEND_KEY_SHADOW_COLOR, darkActionKeyShadowColor)
     }
 }

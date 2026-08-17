@@ -28,6 +28,8 @@ import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.util.Base64
+import android.util.LruCache
 import android.util.TypedValue
 import android.util.Xml
 import android.view.InflateException
@@ -41,6 +43,8 @@ import com.kevcore.wetyper.ModernActionSettings
 import com.kevcore.wetyper.FontLayoutCoveragePolicy
 import com.kevcore.wetyper.ImeActionKeyColorRuntime
 import com.kevcore.wetyper.ImeActionKeyRolePolicy
+import com.kevcore.wetyper.KeyDisplayCustomizationPolicy
+import com.kevcore.wetyper.KeyLayoutCustomizationPolicy
 import com.kevcore.wetyper.KeySurfaceOwnershipPolicy
 import com.kevcore.wetyper.HostKeyThemeAttrPolicy
 import com.kevcore.wetyper.KeyBorderSeparatorPolicy
@@ -50,6 +54,7 @@ import com.kevcore.wetyper.ModernSwipeHooks
 import com.kevcore.wetyper.NpResourceLifecyclePolicy
 import com.kevcore.wetyper.NumberSwitchIdentityPolicy
 import com.kevcore.wetyper.QwertyUpSymbolScopePolicy
+import com.kevcore.wetyper.SwipeImageCache
 import com.kevcore.wetyper.ToolbarHostLogoPolicy
 import com.xposed.wetypehook.xposed.HookEnvironment
 import com.xposed.wetypehook.xposed.HookParam
@@ -69,7 +74,6 @@ import com.xposed.wetypehook.xposed.hookReturnConstant
 import com.xposed.wetypehook.xposed.invokeMethodAs
 import com.xposed.wetypehook.xposed.loadClassOrNull
 import com.xposed.wetypehook.xposed.setBooleanField
-import com.xposed.wetypehook.xposed.setFloatField
 import com.xposed.wetypehook.xposed.setObjectField
 import dalvik.system.DexFile
 import com.xposed.wetypehook.wetype.settings.WeTypeAppearanceColorGroup
@@ -82,12 +86,12 @@ import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_BORDER_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_KEY_BORDER_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID
-import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.DARK_SEARCH_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_SEND_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.DARK_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_FUNCTION_KEY_SHADOW_COLOR_GROUP_ID
-import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_COLOR_GROUP_ID
+import com.xposed.wetypehook.wetype.settings.LIGHT_SEARCH_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_SEND_KEY_SHADOW_COLOR_GROUP_ID
 import com.xposed.wetypehook.wetype.settings.LIGHT_KEY_SHADOW_COLOR_GROUP_ID
 import java.io.ByteArrayInputStream
@@ -156,6 +160,8 @@ internal object WeTypeResourceHooks {
     private val resourcePackageCache = Collections.synchronizedMap(
         WeakHashMap<Resources, MutableMap<Int, Boolean>>()
     )
+    @Volatile
+    private var hostRuntimeResourcesCache: Resources? = null
     private val candidatePinyinMarginListeners = Collections.synchronizedMap(
         WeakHashMap<View, View.OnLayoutChangeListener>()
     )
@@ -192,6 +198,7 @@ internal object WeTypeResourceHooks {
     private data class CandidateBackgroundStyle(
         val firstCandidate: Boolean,
         val darkMode: Boolean,
+        val observedHostColor: Int?,
         val settingsRevision: Long,
         val color: Int,
         val corner: Int
@@ -213,6 +220,9 @@ internal object WeTypeResourceHooks {
     )
     private val candidateBoundItemPositions = Collections.synchronizedMap(
         WeakHashMap<Any, Int>()
+    )
+    private val candidateFallbackFirstState = Collections.synchronizedMap(
+        WeakHashMap<Any, Boolean>()
     )
     private val candidateOriginalCorners = Collections.synchronizedMap(
         WeakHashMap<Any, Int>()
@@ -254,8 +264,6 @@ internal object WeTypeResourceHooks {
     @Volatile
     private var resolvedCandidateBindingDescriptor: CandidateBindingDescriptor? = null
     @Volatile
-    private var resolvedFloatViewOutlineOwnerClass: Class<*>? = null
-    @Volatile
     private var candidateBindingHookInstalled = false
     private val customLogoSetDepth = object : ThreadLocal<Boolean>() {
         override fun initialValue(): Boolean = false
@@ -294,24 +302,26 @@ internal object WeTypeResourceHooks {
     @Volatile
     private var toolbarItemContainerId: Int = View.NO_ID
     private val hostDexClassNamesCache = ConcurrentHashMap<String, Set<String>>()
+    private val shortNamedFeatureClassCache = ConcurrentHashMap<String, String>()
+    private val floatViewOutlineOwnerClassCache = ConcurrentHashMap<String, String>()
+    private val hoverSymbolSelectionMethodsCache =
+        ConcurrentHashMap<String, List<HoverSymbolSelectionCandidate>>()
     private val t9SymbolDividerSemanticDrawerClassNamesBySource =
         ConcurrentHashMap<String, Set<String>>()
     @Volatile
     private var hostResourceClassCandidatesCache: List<Class<*>>? = null
     private val hostResourceFieldIdCache = ConcurrentHashMap<String, Int>()
-    @Volatile
-    private var customLogoProviderRetryAfterUptimeMs: Long = 0L
+    private val customLogoProviderRetryAfterByIdentity = ConcurrentHashMap<String, Long>()
     private val firstCandidateTextDrawDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
     private val selfDrawTextDepth = object : ThreadLocal<Int>() {
         override fun initialValue(): Int = 0
     }
-    private val numberSwitchDrawDepth = object : ThreadLocal<Int>() {
-        override fun initialValue(): Int = 0
-    }
     @Volatile
     private var numberSwitchCanvasTypefaceHookInstalled = false
+    @Volatile
+    private var punctuationOffsetCanvasHookInstalled = false
     @Volatile
     private var numberSwitchTextDrawerHookInstalled = false
     @Volatile
@@ -357,6 +367,8 @@ internal object WeTypeResourceHooks {
     private val numberSwitchJsonAssetDiagnosticLogged = Collections.synchronizedSet(mutableSetOf<String>())
     private val selfDrawTypefaceDrawMethodDiagnosticLogged = Collections.synchronizedSet(mutableSetOf<String>())
     private val selfDrawTypefacePaintFieldsByClass = ConcurrentHashMap<Class<*>, List<Field>>()
+    private val numberSwitchPaintTargets =
+        Collections.synchronizedMap(WeakHashMap<Any, List<Paint>>())
     private val t9SymbolDividerPaintFieldsByClass = ConcurrentHashMap<Class<*>, List<Field>>()
     private val selfDrawDrawerTypeMethodByClass = ConcurrentHashMap<Class<*>, Method>()
     private val selfDrawDrawerTypeMethodMisses = Collections.synchronizedSet(mutableSetOf<Class<*>>())
@@ -384,25 +396,61 @@ internal object WeTypeResourceHooks {
     @Volatile
     private var upperSlidePreviewTextFallbackLogged = false
     @Volatile
+    private var imeButtonFloatTextPersistenceLogged = false
+    @Volatile
     private var floatviewMethodDiagnosticCount = 0
     private val floatviewMethodDiagnosticSignatures = Collections.synchronizedSet(mutableSetOf<String>())
     private val originalFloatTextsByKey = Collections.synchronizedMap(mutableMapOf<String, Set<String>>())
     private data class ImeButtonMainTextSnapshot(val keyId: String?, val text: String)
     private data class ImeButtonFloatTextSnapshot(val keyId: String, val text: String)
+    private data class ImeButtonFillSnapshot(val role: KeyAttrRole?, val keyId: String?)
     private val imeButtonMainTextCache =
         Collections.synchronizedMap(WeakHashMap<Any, ImeButtonMainTextSnapshot>())
     private val imeButtonFloatTextCache =
         Collections.synchronizedMap(WeakHashMap<Any, ImeButtonFloatTextSnapshot>())
+    private val imeButtonFloatTextLayoutGuards =
+        Collections.synchronizedMap(WeakHashMap<View, View.OnLayoutChangeListener>())
     private val imeButtonLastKeyIds =
         Collections.synchronizedMap(WeakHashMap<Any, String>())
-    private data class ImeButtonFillRoleSnapshot(val role: KeyAttrRole)
+    private data class KeyDisplayIconConfig(
+        val keyId: String,
+        val path: String,
+        val type: String,
+        val resourceName: String,
+        val resourceRef: String,
+        val resourceId: Int
+    )
+    private val keyDisplayIconConfigCache = ConcurrentHashMap<String, KeyDisplayIconConfig>()
+    private val keyDisplayIconByNormalizedKey = ConcurrentHashMap<String, KeyDisplayIconConfig>()
+    private val keyDisplayVirtualIconByName = ConcurrentHashMap<String, KeyDisplayIconConfig>()
+    private val keyDisplayVirtualIconByResId = ConcurrentHashMap<Int, KeyDisplayIconConfig>()
+    private data class KeyDisplayButtonIconSnapshot(val keyId: String, val icon: KeyDisplayIconConfig)
+    private val keyDisplayIconByButton =
+        Collections.synchronizedMap(WeakHashMap<Any, KeyDisplayButtonIconSnapshot>())
+    private val keyDisplayDrawableCache = object : LruCache<String, Drawable>(64) {
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: Drawable, newValue: Drawable?) {
+            if (newValue == null) SwipeImageCache.stop(oldValue)
+        }
+    }
+    @Volatile
+    private var keyDisplayVirtualIconSnapshotSignature: String? = null
+    @Volatile
+    private var keyDisplayJsonPatchLogged = false
+    @Volatile
+    private var keyLayoutJsonPatchLogged = false
+    private val keyDisplayIconResolvedLogs = AtomicInteger(0)
+    private val keyDisplayIconRuntimeHitLogs = AtomicInteger(0)
+    @Volatile
+    private var keyDisplayDrawableResourceHookInstalled = false
     private val imeButtonFillRoleCache =
-        Collections.synchronizedMap(WeakHashMap<Any, ImeButtonFillRoleSnapshot>())
+        Collections.synchronizedMap(WeakHashMap<Any, ImeButtonFillSnapshot>())
     private val imeButtonFillDiagnosticKeys = Collections.synchronizedSet(mutableSetOf<String>())
     private val t9SymbolRailButtonCache =
         Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     @Volatile
     private var cachedKeyboardKeyCornerPx = UNRESOLVED_KEY_CORNER_PX
+    @Volatile
+    private var cachedKeyboardKeyVisualCornerPx = UNRESOLVED_KEY_CORNER_PX
     private data class HoverSymbolSelectedStyle(val text: String, val radius: Float)
     private val hoverSymbolSelectedStyleCache = Collections.synchronizedMap(WeakHashMap<View, HoverSymbolSelectedStyle>())
     private val desiredMoreSymbolHighlightByList =
@@ -644,6 +692,7 @@ internal object WeTypeResourceHooks {
         cachedAppearanceColors = null
         cachedAppearanceColorParams = emptyMap()
         cachedKeyboardKeyCornerPx = UNRESOLVED_KEY_CORNER_PX
+        cachedKeyboardKeyVisualCornerPx = UNRESOLVED_KEY_CORNER_PX
         invalidateResolvedFontTypeface()
         originalFloatTextsByKey.clear()
         imeButtonMainTextCache.clear()
@@ -664,6 +713,7 @@ internal object WeTypeResourceHooks {
         cachedAppearanceColors = null
         cachedAppearanceColorParams = emptyMap()
         cachedKeyboardKeyCornerPx = UNRESOLVED_KEY_CORNER_PX
+        cachedKeyboardKeyVisualCornerPx = UNRESOLVED_KEY_CORNER_PX
         imeButtonFillRoleCache.clear()
         if (ModernActionSettings.isCandidateAppearanceEnabled()) {
             candidateItemRootAppliedLeftPaddingPx.clear()
@@ -672,6 +722,7 @@ internal object WeTypeResourceHooks {
             candidateBackgroundStyles.clear()
             candidateTextStyles.clear()
             candidateStyleResources.clear()
+            candidateFallbackFirstState.clear()
             refreshBoundCandidateItems()
             refreshCandidatePinyinMargins()
         } else {
@@ -767,9 +818,9 @@ internal object WeTypeResourceHooks {
                 method.isAccessible = true
                 method.hookAfter { param ->
                     val assetPath = param.args.getOrNull(0) as? String ?: return@hookAfter
-                    if (!shouldPatchNumberSwitchKeyboardAsset(assetPath)) return@hookAfter
+                    if (!shouldPatchKeyboardJsonAsset(assetPath)) return@hookAfter
                     val source = param.result as? InputStream ?: return@hookAfter
-                    param.result = patchNumberSwitchKeyboardJson(assetPath, source)
+                    param.result = patchKeyboardJsonAsset(assetPath, source)
                 }
             }
             Log.i("Success: Hook reference num/123 keyboard JSON resource")
@@ -778,6 +829,166 @@ internal object WeTypeResourceHooks {
             Log.i("Failed: Hook reference num/123 keyboard JSON resource")
             Log.i(it)
         }
+    }
+
+    fun hookKeyDisplayCustomizationResources() {
+        if (keyDisplayDrawableResourceHookInstalled) return
+        keyDisplayDrawableResourceHookInstalled = true
+        runCatching {
+            refreshKeyDisplayVirtualIconRegistry()
+            Resources::class.java.getMethod(
+                "getIdentifier",
+                String::class.java,
+                String::class.java,
+                String::class.java
+            ).hookBefore { param ->
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return@hookBefore
+                ensureKeyDisplayVirtualIconRegistryFresh()
+                val name = (param.args.getOrNull(0) as? String)
+                    ?.let(::normalizeKeyDisplayVirtualResourceLookupName)
+                    ?: return@hookBefore
+                val type = param.args.getOrNull(1) as? String
+                if (type != null && !type.equals("drawable", ignoreCase = true)) return@hookBefore
+                val config = keyDisplayVirtualIconByName[name] ?: return@hookBefore
+                param.result = config.resourceId
+            }
+
+            fun replaceDrawable(param: HookParam) {
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return
+                val resId = param.args.getOrNull(0) as? Int ?: return
+                val config = keyDisplayVirtualIconByResId[resId] ?: return
+                resolveKeyDisplayVirtualDrawable(config)?.let { param.result = it }
+            }
+
+            Resources::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType)
+                .hookBefore(::replaceDrawable)
+            Resources::class.java.getMethod(
+                "getDrawable",
+                Int::class.javaPrimitiveType,
+                Resources.Theme::class.java
+            ).hookBefore(::replaceDrawable)
+            runCatching {
+                Resources::class.java.getMethod(
+                    "getDrawableForDensity",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                ).hookBefore(::replaceDrawable)
+            }
+            runCatching {
+                Resources::class.java.getMethod(
+                    "getDrawableForDensity",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Resources.Theme::class.java
+                ).hookBefore(::replaceDrawable)
+            }
+            TypedArray::class.java.getMethod("getDrawable", Int::class.javaPrimitiveType)
+                .hookBefore { param ->
+                    if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return@hookBefore
+                    val typedArray = param.thisObject as? TypedArray ?: return@hookBefore
+                    val index = param.args.getOrNull(0) as? Int ?: return@hookBefore
+                    val resId = typedArray.getResourceId(index, 0)
+                    val config = keyDisplayVirtualIconByResId[resId] ?: return@hookBefore
+                    resolveKeyDisplayVirtualDrawable(config)?.let { param.result = it }
+                }
+            Log.i("Success: Hook key display virtual drawable resources")
+        }.onFailure {
+            keyDisplayDrawableResourceHookInstalled = false
+            Log.i("Failed: Hook key display virtual drawable resources")
+            Log.i(it)
+        }
+    }
+
+    fun clearKeyDisplayRuntimeCaches() {
+        keyDisplayIconConfigCache.clear()
+        keyDisplayIconByNormalizedKey.clear()
+        keyDisplayVirtualIconByName.clear()
+        keyDisplayVirtualIconByResId.clear()
+        keyDisplayVirtualIconSnapshotSignature = null
+        keyDisplayDrawableCache.evictAll()
+        synchronized(keyDisplayIconByButton) { keyDisplayIconByButton.clear() }
+        synchronized(imeButtonLastKeyIds) { imeButtonLastKeyIds.clear() }
+        synchronized(imeButtonMainTextCache) { imeButtonMainTextCache.clear() }
+    }
+
+    fun clearLightweightRuntimeCaches() {
+        clearKeyDisplayRuntimeCaches()
+        synchronized(numberSwitchPaintTargets) { numberSwitchPaintTargets.clear() }
+    }
+
+    private fun refreshKeyDisplayVirtualIconRegistry() {
+        val replacements = ModernActionSettings.keyDisplayReplacementSnapshot()
+        val signature = keyDisplayVirtualIconRegistrySignature(replacements)
+        if (signature == keyDisplayVirtualIconSnapshotSignature) return
+        keyDisplayIconByNormalizedKey.clear()
+        keyDisplayVirtualIconByName.clear()
+        keyDisplayVirtualIconByResId.clear()
+        replacements.values.forEach { replacement ->
+            if (replacement.hasCustomIcon) resolveCustomKeyDisplayIconConfig(replacement)
+        }
+        keyDisplayVirtualIconSnapshotSignature = signature
+    }
+
+    private fun ensureKeyDisplayVirtualIconRegistryFresh() {
+        val signature = keyDisplayVirtualIconRegistrySignature(ModernActionSettings.keyDisplayReplacementSnapshot())
+        if (signature == keyDisplayVirtualIconSnapshotSignature) return
+        refreshKeyDisplayVirtualIconRegistry()
+    }
+
+    private fun keyDisplayVirtualIconRegistrySignature(
+        replacements: Map<String, KeyDisplayCustomizationPolicy.Replacement>
+    ): String = replacements.values.asSequence()
+        .filter { it.hasCustomIcon }
+        .joinToString("|") { replacement ->
+            buildString {
+                append(replacement.keyId)
+                append(':')
+                append(replacement.customIconPath)
+                append(':')
+                append(replacement.customIconExtension)
+                append(':')
+                append(keyDisplayIconDataSignature(replacement.customIconData))
+            }
+        }
+
+    private fun normalizeKeyDisplayVirtualResourceLookupName(value: String): String {
+        var normalized = value.trim()
+        if (normalized.startsWith("@", ignoreCase = true)) {
+            normalized = normalized.substringAfter('/', normalized.removePrefix("@"))
+        }
+        normalized = normalized.substringAfterLast(':')
+        normalized = normalized.substringAfterLast('/')
+        return normalized.substringBefore('.')
+    }
+
+    private fun resolveKeyDisplayVirtualDrawable(config: KeyDisplayIconConfig): Drawable? {
+        val file = File(config.path)
+        val mtime = runCatching { file.lastModified() }.getOrDefault(0L)
+        if (!file.isFile || mtime <= 0L) return null
+        val cacheKey = listOf(config.resourceName, file.absolutePath, mtime, config.type).joinToString("|")
+        keyDisplayDrawableCache.get(cacheKey)?.let { return it.constantState?.newDrawable()?.mutate() ?: it.mutate() }
+        val context = currentApplicationContext() ?: keyDisplayDrawableDecodeContext() ?: return null
+        val result = SwipeImageCache.getOrDecode(
+            context,
+            SwipeImageCache.Request(config.keyId, false, config.path, config.type, 96, 96)
+        ) ?: return null
+        if (result.animated) {
+            SwipeImageCache.stop(result.drawable)
+            return null
+        }
+        val drawable = result.drawable.constantState?.newDrawable(context.resources)?.mutate()
+            ?: result.drawable.mutate()
+        keyDisplayDrawableCache.put(cacheKey, drawable)
+        return drawable.constantState?.newDrawable(context.resources)?.mutate() ?: drawable.mutate()
+    }
+
+    private fun shouldPatchKeyboardJsonAsset(assetPath: String): Boolean {
+        if (!assetPath.startsWith("keyboard/output/", ignoreCase = true)) return false
+        if (!assetPath.endsWith(".json", ignoreCase = true)) return false
+        return shouldPatchNumberSwitchKeyboardAsset(assetPath) ||
+            (ModernActionSettings.hasConfiguredQwertyUpSymbols() &&
+                shouldPatchConfiguredUpSymbolAsset(assetPath)) ||
+            ModernActionSettings.hasKeyboardJsonPatchActive()
     }
 
     private fun shouldPatchNumberSwitchKeyboardAsset(assetPath: String): Boolean {
@@ -793,42 +1004,476 @@ internal object WeTypeResourceHooks {
         return true
     }
 
-    private fun patchNumberSwitchKeyboardJson(
+    private fun shouldPatchConfiguredUpSymbolAsset(assetPath: String): Boolean =
+        assetPath.contains("S2ChineseQwerty") ||
+            assetPath.contains("S3EnglishQwerty") ||
+            assetPath.contains("S9DoublePinQwerty") ||
+            assetPath.contains("S17WuBiQwerty")
+
+    private fun patchKeyboardJsonAsset(
         assetPath: String,
         source: InputStream
     ): InputStream {
         val original = runCatching { source.use(InputStream::readBytes) }
             .getOrElse {
-                Log.i("Failed: Read num/123 keyboard JSON asset=$assetPath")
+                Log.i("Failed: Read keyboard JSON asset=$assetPath")
                 Log.i(it)
                 return source
             }
         return runCatching {
             val text = String(original, StandardCharsets.UTF_8)
-            val patched = text
-                .replace(NUMBER_SWITCH_IMAGE_78, NUMBER_SWITCH_FLOAT_TEXT)
-                .replace(NUMBER_SWITCH_IMAGE_68, NUMBER_SWITCH_FLOAT_TEXT)
-            if (patched != text && !numberSwitchJsonPatchLogged) {
-                numberSwitchJsonPatchLogged = true
-                Log.i("Success: Apply exact tutorial num/123 JSON patch asset=$assetPath")
+            val patchNumberSwitch = shouldPatchNumberSwitchKeyboardAsset(assetPath)
+            val patchUpSymbols = ModernActionSettings.hasConfiguredQwertyUpSymbols() &&
+                shouldPatchConfiguredUpSymbolAsset(assetPath)
+            val patchKeyDisplay = ModernActionSettings.isKeyDisplayCustomizationActive() ||
+                ModernActionSettings.isKeyDisplayColorActive()
+            val patchKeyTextStyle = ModernActionSettings.isKeyTextStyleActive()
+            val patchLayout = ModernActionSettings.isKeyLayoutCustomizationActive()
+            var patched = if (patchNumberSwitch) {
+                patchNumberSwitchKeyboardJson(assetPath, text)
+            } else {
+                text
+            }
+            if (patchUpSymbols) {
+                patched = patchConfiguredUpSymbolJson(assetPath, patched)
+            }
+            if (patchKeyDisplay) {
+                patched = patchKeyDisplayCustomizationJson(assetPath, patched)
+            }
+            if (patchKeyTextStyle) {
+                patched = patchKeyTextStyleJson(assetPath, patched)
+            }
+            if (patchLayout) {
+                patched = patchKeyLayoutCustomizationJson(assetPath, patched)
             }
             if (patched == text) ByteArrayInputStream(original)
             else ByteArrayInputStream(patched.toByteArray(StandardCharsets.UTF_8))
         }.getOrElse {
-            Log.i("Failed: Apply reference num/123 JSON patch asset=$assetPath")
+            Log.i("Failed: Apply keyboard JSON patch asset=$assetPath")
             Log.i(it)
             ByteArrayInputStream(original)
         }
     }
 
+    private fun patchNumberSwitchKeyboardJson(assetPath: String, text: String): String {
+        val patched = text
+            .replace(NUMBER_SWITCH_IMAGE_78, NUMBER_SWITCH_FLOAT_TEXT)
+            .replace(NUMBER_SWITCH_IMAGE_68, NUMBER_SWITCH_FLOAT_TEXT)
+        if (patched != text && !numberSwitchJsonPatchLogged) {
+            numberSwitchJsonPatchLogged = true
+            Log.i("Success: Apply exact tutorial num/123 JSON patch asset=$assetPath")
+        }
+        return patched
+    }
+
+    private fun patchKeyDisplayCustomizationJson(assetPath: String, text: String): String {
+        val replacements = ModernActionSettings.keyDisplayReplacementSnapshot()
+        val colorOverrides = ModernActionSettings.keyDisplayColorSnapshot()
+        if (replacements.isEmpty() && colorOverrides.isEmpty()) return text
+        if (!assetPath.startsWith("keyboard/output/", ignoreCase = true) ||
+            !assetPath.endsWith(".json", ignoreCase = true)
+        ) return text
+        ensureKeyDisplayVirtualIconRegistryFresh()
+        val root = JSONObject(text)
+        var patchedCount = 0
+
+        fun patchNode(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val keyId = normalizedKeyboardJsonKeyId(node, assetPath)
+                    if (keyId != null && !isKeyboardJsonRailOrContainerKeyId(keyId)) {
+                        val replacement = replacements[keyId]
+                        val colorOnly = replacement == null && colorOverrides.containsKey(keyId)
+                        if (replacement != null && applyKeyDisplayReplacementToNode(node, replacement)) {
+                            patchedCount++
+                        } else if (colorOnly) {
+                            applyKeyDisplayColorToNode(node, keyId)
+                            patchedCount++
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) patchNode(node.opt(keys.next()))
+                }
+                is JSONArray -> {
+                    for (index in 0 until node.length()) patchNode(node.opt(index))
+                }
+            }
+        }
+
+        patchNode(root)
+        if (patchedCount == 0) return text
+        if (!keyDisplayJsonPatchLogged) {
+            keyDisplayJsonPatchLogged = true
+            Log.i("Success: Apply key display JSON patch asset=$assetPath keys=$patchedCount")
+        }
+        return root.toString()
+    }
+
+    private fun patchKeyTextStyleJson(assetPath: String, text: String): String {
+        if (!ModernActionSettings.isKeyTextStyleActive()) return text
+        if (!assetPath.startsWith("keyboard/output/", ignoreCase = true) ||
+            !assetPath.endsWith(".json", ignoreCase = true)
+        ) return text
+        val sizePercent = ModernActionSettings.keyTextSizePercent()
+        val weight = ModernActionSettings.keyTextWeight()
+        val patchSize = ModernActionSettings.isKeyTextSizeOverrideActive()
+        val patchWeight = ModernActionSettings.isKeyTextWeightOverrideActive()
+        if (!patchSize && !patchWeight) return text
+        val root = JSONObject(text)
+        var patchedCount = 0
+
+        fun patchNode(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val keyId = normalizedKeyboardJsonKeyId(node, assetPath)
+                    if (keyId != null && !isKeyboardJsonRailOrContainerKeyId(keyId)) {
+                        var changed = false
+                        if (patchSize) {
+                            if (scaleRepeatedNumberArray(node, "mainTextSize", sizePercent)) changed = true
+                            if (scaleRepeatedNumberArray(node, "mainTextSizeUpperCase", sizePercent)) changed = true
+                        }
+                        if (patchWeight) {
+                            if (putRepeatedBoolean(node, "isTextBold", weight >= 600)) changed = true
+                        }
+                        if (changed) patchedCount++
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) patchNode(node.opt(keys.next()))
+                }
+                is JSONArray -> {
+                    for (index in 0 until node.length()) patchNode(node.opt(index))
+                }
+            }
+        }
+
+        patchNode(root)
+        if (patchedCount == 0) return text
+        Log.i("Success: Apply key text style JSON patch asset=$assetPath keys=$patchedCount")
+        return root.toString()
+    }
+
+    private fun scaleRepeatedNumberArray(node: JSONObject, name: String, percent: Int): Boolean {
+        val values = node.optJSONArray(name) ?: return false
+        var changed = false
+        for (index in 0 until values.length()) {
+            val original = values.optDouble(index, Double.NaN)
+            if (original.isNaN() || original <= 0.0) continue
+            val next = (original * percent / 100.0).roundToInt().coerceIn(16, 96)
+            if (values.optInt(index) != next) {
+                values.put(index, next)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun putRepeatedBoolean(node: JSONObject, name: String, value: Boolean): Boolean {
+        val length = node.optJSONArray(name)?.length()
+            ?: node.optJSONArray("id")?.length()
+            ?: 3
+        var unchanged = true
+        node.optJSONArray(name)?.let { current ->
+            if (current.length() == length.coerceAtLeast(1)) {
+                for (index in 0 until current.length()) {
+                    if (current.optBoolean(index) != value) {
+                        unchanged = false
+                        break
+                    }
+                }
+            } else {
+                unchanged = false
+            }
+        } ?: run { unchanged = false }
+        if (unchanged) return false
+        val values = JSONArray()
+        repeat(length.coerceAtLeast(1)) { values.put(value) }
+        node.put(name, values)
+        return true
+    }
+
+    private fun isKeyboardJsonRailOrContainerKeyId(keyId: String): Boolean =
+        keyId.equals("S1_recycleview", ignoreCase = true) ||
+            keyId.equals("S7_recycleview", ignoreCase = true)
+
+    private fun normalizedKeyboardJsonKeyId(node: JSONObject, assetPath: String): String? {
+        val ids = node.optJSONArray("id") ?: return null
+        for (index in 0 until ids.length()) {
+            val raw = ids.optString(index).takeIf { it.isNotBlank() } ?: continue
+            normalizeKeyboardJsonKeyId(raw, assetPath)?.let { return it }
+        }
+        return null
+    }
+
+    private fun normalizeKeyboardJsonKeyId(rawKeyId: String, assetPath: String): String? {
+        val hostKeyId = when {
+            rawKeyId.equals("S1_recycleview", ignoreCase = true) -> "S1_recycleview"
+            rawKeyId.equals("S7_recycleview", ignoreCase = true) -> "S7_recycleview"
+            rawKeyId.equals("abc", ignoreCase = true) -> "S7_key_abc"
+            rawKeyId.equals("num", ignoreCase = true) -> "S2_key_num"
+            rawKeyId.equals("delete", ignoreCase = true) -> "S2_key_delete"
+            rawKeyId.equals("space", ignoreCase = true) -> "S2_key_space"
+            rawKeyId.equals("enter", ignoreCase = true) -> "S2_key_enter"
+            rawKeyId.equals("newline_clear", ignoreCase = true) -> "S2_key_enter"
+            rawKeyId.equals("search", ignoreCase = true) -> "S2_key_search"
+            rawKeyId.equals("send", ignoreCase = true) -> "S2_key_send"
+            rawKeyId.equals("done", ignoreCase = true) -> "S2_key_done"
+            rawKeyId.equals("confirm", ignoreCase = true) -> "S2_key_confirm"
+            rawKeyId.equals("return", ignoreCase = true) -> "S2_key_return"
+            assetPath.contains("S7StrokeT9") && rawKeyId.startsWith("S1_key_") -> when (rawKeyId) {
+                "S1_key_1" -> "S7_key_1"
+                "S1_key_2" -> "S7_key_2"
+                "S1_key_3" -> "S7_key_3"
+                "S1_key_4" -> "S7_key_4"
+                "S1_key_5" -> "S7_key_5"
+                "S1_key_6" -> "S7_key_star"
+                "S1_key_7" -> "S7_key_symbol"
+                "S1_key_8" -> "S7_key_comma"
+                "S1_key_9", "S1_key_0" -> "S7_key_abc"
+                else -> rawKeyId
+            }
+            else -> rawKeyId
+        }
+        return normalizeHostConfiguredKeyId(hostKeyId)
+    }
+
+    private fun normalizedKeyboardJsonLayoutKeyId(node: JSONObject, assetPath: String): String? {
+        val ids = node.optJSONArray("id") ?: return null
+        for (index in 0 until ids.length()) {
+            val raw = ids.optString(index).takeIf { it.isNotBlank() } ?: continue
+            normalizeKeyboardJsonLayoutKeyId(raw, assetPath)?.let { return it }
+        }
+        return null
+    }
+
+    private fun normalizeKeyboardJsonLayoutKeyId(rawKeyId: String, assetPath: String): String? {
+        val value = rawKeyId.trim()
+        val hostKeyId = when {
+            value.equals("S1_recycleview", ignoreCase = true) -> "S1_recycleview"
+            value.equals("S7_recycleview", ignoreCase = true) -> "S7_recycleview"
+            assetPath.contains("S7StrokeT9", ignoreCase = true) &&
+                value.startsWith("S1_key_", ignoreCase = true) -> when (value) {
+                    "S1_key_1" -> "S7_key_1"
+                    "S1_key_2" -> "S7_key_2"
+                    "S1_key_3" -> "S7_key_3"
+                    "S1_key_4" -> "S7_key_4"
+                    "S1_key_5" -> "S7_key_5"
+                    "S1_key_6" -> "S7_key_star"
+                    "S1_key_7" -> "S7_key_symbol"
+                    "S1_key_8" -> "S7_key_comma"
+                    "S1_key_9", "S1_key_0" -> "S7_key_abc"
+                    else -> value
+                }
+            assetPath.contains("S8DoublePinT9", ignoreCase = true) &&
+                value.startsWith("S1_key_", ignoreCase = true) ->
+                value.replaceFirst("S1_key_", "S8_key_", ignoreCase = true)
+            assetPath.contains("S26PureNumber", ignoreCase = true) &&
+                value.startsWith("S4_key_", ignoreCase = true) ->
+                value.replaceFirst("S4_key_", "S26_key_", ignoreCase = true)
+            assetPath.contains("S27HandwriteFindWordT9", ignoreCase = true) &&
+                value.startsWith("S1_key_", ignoreCase = true) ->
+                value.replaceFirst("S1_key_", "S27_key_", ignoreCase = true)
+            assetPath.contains("S28HandwriteFindWordT26", ignoreCase = true) &&
+                (value.startsWith("S2_key_", ignoreCase = true) ||
+                    value.startsWith("S3_key_", ignoreCase = true)) -> {
+                val suffix = value.substringAfter("_key_")
+                "S28_key_$suffix"
+            }
+            else -> value
+        }
+        return KeyLayoutCustomizationPolicy.normalizeKeyIdForLayout(hostKeyId)
+    }
+
+    private fun patchKeyLayoutCustomizationJson(assetPath: String, text: String): String {
+        val patchSet = ModernActionSettings.keyLayoutPatchSnapshot() ?: return text
+        if (!assetPath.startsWith("keyboard/output/", ignoreCase = true) ||
+            !assetPath.endsWith(".json", ignoreCase = true)
+        ) return text
+        val root = JSONObject(text)
+        var patchedCount = 0
+        val nodesByKey = LinkedHashMap<String, JSONObject>()
+
+        fun collectNodes(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val keyId = normalizedKeyboardJsonLayoutKeyId(node, assetPath)
+                    val lookupKey = KeyLayoutCustomizationPolicy.normalizeKeyIdForLayout(keyId)
+                    if (lookupKey != null && !nodesByKey.containsKey(lookupKey)) {
+                        nodesByKey[lookupKey] = node
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) collectNodes(node.opt(keys.next()))
+                }
+                is JSONArray -> {
+                    for (index in 0 until node.length()) collectNodes(node.opt(index))
+                }
+            }
+        }
+
+        collectNodes(root)
+
+        patchSet.swapsFor(assetPath).forEach { pair ->
+            val firstNode = nodesByKey[pair.first] ?: return@forEach
+            val secondNode = nodesByKey[pair.second] ?: return@forEach
+            if (swapKeyLayoutSlots(firstNode, secondNode)) {
+                patchedCount += 2
+            }
+        }
+
+        fun patchNode(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val keyId = normalizedKeyboardJsonLayoutKeyId(node, assetPath)
+                    val patch = patchSet.patchFor(assetPath, keyId)
+                    if (patch != null && patch.applyTo(node)) {
+                        patchedCount++
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) patchNode(node.opt(keys.next()))
+                }
+                is JSONArray -> {
+                    for (index in 0 until node.length()) patchNode(node.opt(index))
+                }
+            }
+        }
+
+        patchNode(root)
+        if (patchedCount == 0) return text
+        if (!keyLayoutJsonPatchLogged) {
+            keyLayoutJsonPatchLogged = true
+            Log.i("Success: Apply key layout JSON patch asset=$assetPath keys=$patchedCount")
+        }
+        return root.toString()
+    }
+
+    private fun swapKeyLayoutSlots(first: JSONObject, second: JSONObject): Boolean {
+        var changed = false
+        KeyLayoutCustomizationPolicy.layoutSlotFields().forEach { field ->
+            val firstHas = first.has(field)
+            val secondHas = second.has(field)
+            if (!firstHas && !secondHas) return@forEach
+            val firstValue = if (firstHas) cloneJsonValue(first.opt(field)) else null
+            val secondValue = if (secondHas) cloneJsonValue(second.opt(field)) else null
+            if (secondHas) first.put(field, secondValue) else first.remove(field)
+            if (firstHas) second.put(field, firstValue) else second.remove(field)
+            changed = true
+        }
+        return changed
+    }
+
+    private fun cloneJsonValue(value: Any?): Any? = when (value) {
+        is JSONObject -> JSONObject(value.toString())
+        is JSONArray -> JSONArray(value.toString())
+        else -> value
+    }
+
+    private fun applyKeyDisplayReplacementToNode(
+        node: JSONObject,
+        replacement: KeyDisplayCustomizationPolicy.Replacement
+    ): Boolean {
+        applyKeyDisplayColorToNode(node, replacement.keyId)
+        val iconConfig = if (replacement.hasCustomIcon) {
+            resolveCustomKeyDisplayIconConfig(replacement)
+        } else {
+            null
+        }
+        return if (iconConfig != null) {
+            putRepeatedString(node, "drawerType", "imageType")
+            putRepeatedString(node, "imgSrc", iconConfig.resourceRef)
+            putRepeatedString(node, "imgSrcPressed", iconConfig.resourceRef)
+            putRepeatedString(node, "imgSrcName", iconConfig.resourceName)
+            putRepeatedString(node, "imgSrcPath", iconConfig.path)
+            putRepeatedInt(node, "imgSrcResId", iconConfig.resourceId)
+            putRepeatedInt(node, "iconWidth", keyDisplayIconSizePx(node, 64))
+            putRepeatedInt(node, "iconHeight", keyDisplayIconSizePx(node, 64))
+            putRepeatedString(node, "mainText", "")
+            true
+        } else {
+            val textValue = replacement.text.ifBlank { "▣" }
+            putRepeatedString(node, "drawerType", "normalType")
+            putRepeatedString(node, "mainText", textValue)
+            if (textValue.length > 1) adaptMainTextMetrics(node, textValue)
+            true
+        }
+    }
+
+    private fun applyKeyDisplayColorToNode(node: JSONObject, keyId: String) {
+        val resources = currentHostResources()
+        val dark = resources?.let(::isDarkMode) ?: false
+        val colors = ModernActionSettings.keyDisplayColors(keyId) ?: return
+        colors.background(dark)?.let { color ->
+            val value = formatKeyDisplayColor(color)
+            putRepeatedString(node, "bgColor", value)
+            putRepeatedString(node, "initialColor", value)
+        }
+        colors.pressed(dark)?.let { color ->
+            val value = formatKeyDisplayColor(color)
+            putRepeatedString(node, "pressedColor", value)
+            putRepeatedString(node, "pressColor", value)
+            putRepeatedString(node, "bgPressedColor", value)
+        }
+        colors.text(dark)?.let { color ->
+            val value = formatKeyDisplayColor(color)
+            putRepeatedString(node, "mainTextColor", value)
+            putRepeatedString(node, "textColor", value)
+            putRepeatedString(node, "fontColor", value)
+        }
+    }
+
+    private fun formatKeyDisplayColor(color: Int): String =
+        "#${color.toUInt().toString(16).padStart(8, '0').uppercase(Locale.ROOT)}"
+
+    private fun putRepeatedString(node: JSONObject, name: String, value: String) {
+        val length = node.optJSONArray(name)?.length()
+            ?: node.optJSONArray("id")?.length()
+            ?: 3
+        val values = JSONArray()
+        repeat(length.coerceAtLeast(1)) { values.put(value) }
+        node.put(name, values)
+    }
+
+    private fun putRepeatedInt(node: JSONObject, name: String, value: Int) {
+        val length = node.optJSONArray(name)?.length()
+            ?: node.optJSONArray("id")?.length()
+            ?: 3
+        val values = JSONArray()
+        repeat(length.coerceAtLeast(1)) { values.put(value) }
+        node.put(name, values)
+    }
+
+    private fun keyDisplayIconSizePx(node: JSONObject, fallback: Int): Int {
+        val width = node.optJSONArray("width")?.let { widths ->
+            (0 until widths.length()).mapNotNull { index ->
+                widths.optDouble(index, Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+            }.minOrNull()
+        }
+        return ((width ?: fallback.toDouble()) * 0.62).roundToInt().coerceIn(36, 88)
+    }
+
+    private fun adaptMainTextMetrics(node: JSONObject, text: String) {
+        val sizes = node.optJSONArray("mainTextSize") ?: return
+        val measurePaint = Paint()
+        for (index in 0 until sizes.length()) {
+            val original = sizes.optDouble(index, Double.NaN)
+            if (original.isNaN()) continue
+            measurePaint.textSize = original.toFloat()
+            val measured = measurePaint.measureText(text).toDouble().coerceAtLeast(1.0)
+            val available = node.optJSONArray("width")?.optDouble(index, Double.NaN)
+                ?.takeIf { !it.isNaN() && it > 0.0 }
+                ?.times(0.72)
+                ?: 82.0
+            val fitted = if (measured <= available) {
+                original.roundToInt()
+            } else {
+                (original * available / measured).roundToInt()
+                    .coerceAtLeast((original * 0.66).roundToInt().coerceAtLeast(18))
+            }.coerceAtMost(original.roundToInt())
+            sizes.put(index, fitted)
+        }
+    }
+
     private fun patchConfiguredUpSymbolJson(assetPath: String, text: String): String {
-        if (!assetPath.contains("S1ChineseT9") &&
-            !assetPath.contains("S2ChineseQwerty") &&
-            !assetPath.contains("S3EnglishQwerty") &&
-            !assetPath.contains("S7StrokeT9") &&
-            !assetPath.contains("S8DoublePinT9") &&
-            !assetPath.contains("S9DoublePinQwerty") &&
-            !assetPath.contains("S17WuBiQwerty")
+        if (!ModernActionSettings.hasConfiguredQwertyUpSymbols() ||
+            !shouldPatchConfiguredUpSymbolAsset(assetPath)
         ) return text
         val root = JSONObject(text)
         var patchedCount = 0
@@ -972,23 +1617,6 @@ internal object WeTypeResourceHooks {
         if (zeroResourceIdColorFallbackInstalled) return
         zeroResourceIdColorFallbackInstalled = true
 
-        fun isWxImeUiOptionalColorLookup(): Boolean {
-            var hasResourceHelper = false
-            var hasWxImeUiUtil = false
-            Throwable().stackTrace.forEach { frame ->
-                when {
-                    frame.className == "b7.e" && frame.methodName == "d" -> {
-                        hasResourceHelper = true
-                    }
-                    frame.className == "com.tencent.wetype.plugin.hld.utils.l1\$f" &&
-                        frame.methodName == "h" -> {
-                        hasWxImeUiUtil = true
-                    }
-                }
-            }
-            return hasResourceHelper && hasWxImeUiUtil
-        }
-
         val methods = listOf(
             Resources::class.java.getMethod("getColor", Int::class.javaPrimitiveType),
             Resources::class.java.getMethod(
@@ -1000,18 +1628,27 @@ internal object WeTypeResourceHooks {
         methods.forEach { method ->
             method.hookBefore { param ->
                 if ((param.args.firstOrNull() as? Int) != 0) return@hookBefore
-                if (!isWxImeUiOptionalColorLookup()) return@hookBefore
+                val resources = param.thisObject as? Resources ?: return@hookBefore
+                if (!isLikelyHostRuntimeResources(resources)) return@hookBefore
                 param.result = Color.TRANSPARENT
                 if (!zeroResourceIdColorFallbackLogged) {
                     zeroResourceIdColorFallbackLogged = true
                     Log.i(
-                        "Success: Return transparent for WxImeUIUtil optional getColor(0) " +
+                        "Success: Return transparent for host optional getColor(0) " +
                             "signature=${method.parameterTypes.size}"
                     )
                 }
             }
         }
         Log.i("Success: Hook scoped zero color resource fallback count=${methods.size}")
+    }
+
+    private fun isLikelyHostRuntimeResources(resources: Resources): Boolean {
+        if (resources === Resources.getSystem()) return false
+        val host = hostRuntimeResourcesCache ?: currentHostResources()?.also {
+            hostRuntimeResourcesCache = it
+        } ?: return true
+        return resources === host || resources.assets === host.assets
     }
 
     fun hookFailedAsyncKeyboardPreloadFastFail() {
@@ -1196,13 +1833,16 @@ internal object WeTypeResourceHooks {
                 if (!ModernVoiceUiHooks.isVoiceUiVisible() || !isReliableNumberSwitch(button)) return@hookBefore
                 val count = numberSwitchDrawHits.incrementAndGet()
                 if (count <= 3) Log.i("Diagnostic: voiceNumberSwitchDrawActualHit count=$count")
-                numberSwitchDrawDepth.set((numberSwitchDrawDepth.get() ?: 0) + 1)
+                val alphaStates = suppressSelfDrawPaintsForNumberSwitch(button)
+                param.setObjectExtra("wetyper_number_switch_alpha_states", alphaStates)
                 param.setObjectExtra("wetyper_number_switch_draw", true)
             }
             method.hookAfter { param ->
                 if (param.getObjectExtra("wetyper_number_switch_draw") != true) return@hookAfter
-                val next = ((numberSwitchDrawDepth.get() ?: 1) - 1).coerceAtLeast(0)
-                if (next == 0) numberSwitchDrawDepth.remove() else numberSwitchDrawDepth.set(next)
+                @Suppress("UNCHECKED_CAST")
+                val alphaStates = param.getObjectExtra("wetyper_number_switch_alpha_states")
+                    as? List<PaintAlphaState>
+                restorePaintAlphaStates(alphaStates)
             }
         }
         installNumberSwitchCanvasTypefaceHook()
@@ -1210,28 +1850,59 @@ internal object WeTypeResourceHooks {
     }
 
     private fun installNumberSwitchCanvasTypefaceHook() {
+        // Canvas.drawText/drawTextRun is a process-wide hot path. Number-switch suppression now
+        // mutates only the reliable button's own Paint fields during its local draw callback.
         if (numberSwitchCanvasTypefaceHookInstalled) return
         numberSwitchCanvasTypefaceHookInstalled = true
-        Canvas::class.java.declaredMethods.filter(::isCanvasTextDrawMethod).forEach { method ->
-            method.isAccessible = true
-            method.hookBefore { param ->
-                if ((numberSwitchDrawDepth.get() ?: 0) <= 0) return@hookBefore
-                val paint = findPaintArg(param.args) ?: return@hookBefore
-                param.setObjectExtra("wetyper_number_switch_typeface_set", true)
-                param.setObjectExtra("wetyper_number_switch_typeface", paint.typeface)
-                param.setObjectExtra("wetyper_number_switch_alpha", paint.alpha)
-                paint.typeface = currentFontTypeface()
-                paint.alpha = 0
+        Log.i("Diagnostic: scoped 123 Canvas text typeface disabled for keyboard frame performance")
+    }
+
+    private data class PaintAlphaState(val paint: Paint, val alpha: Int)
+
+    private fun suppressSelfDrawPaintsForNumberSwitch(target: Any): List<PaintAlphaState> {
+        val paints = numberSwitchPaintTargets[target].takeUnless { it.isNullOrEmpty() }
+            ?: collectSelfDrawPaints(target).also { collected ->
+                if (collected.isNotEmpty()) numberSwitchPaintTargets[target] = collected
             }
-            method.hookAfter { param ->
-                if (param.getObjectExtra("wetyper_number_switch_typeface_set") != true) return@hookAfter
-                findPaintArg(param.args)?.let { paint ->
-                    paint.typeface = param.getObjectExtra("wetyper_number_switch_typeface") as? Typeface
-                    paint.alpha = param.getObjectExtra("wetyper_number_switch_alpha") as? Int ?: paint.alpha
+        val states = paints.map { paint -> PaintAlphaState(paint, paint.alpha) }
+        states.forEach { state ->
+            state.paint.typeface = currentFontTypeface()
+            state.paint.alpha = 0
+        }
+        return states
+    }
+
+    private fun restorePaintAlphaStates(states: List<PaintAlphaState>?) {
+        states?.forEach { state ->
+            state.paint.alpha = state.alpha
+        }
+    }
+
+    private fun collectSelfDrawPaints(target: Any): List<Paint> {
+        val paints = ArrayList<Paint>(4)
+        collectSelfDrawPaints(target, paints)
+        return paints.distinct()
+    }
+
+    private fun collectSelfDrawPaints(target: Any, out: MutableList<Paint>, depth: Int = 0) {
+        if (depth > 4) return
+        var currentClass: Class<*>? = target.javaClass
+        while (currentClass != null && currentClass != Any::class.java) {
+            currentClass.declaredFields.forEach { field ->
+                if (Modifier.isStatic(field.modifiers)) return@forEach
+                val value = runCatching {
+                    field.isAccessible = true
+                    field.get(target)
+                }.getOrNull() ?: return@forEach
+                when (value) {
+                    is Paint -> out += value
+                    else -> if (value.javaClass.name.startsWith("com.tencent.wetype.plugin.hld.keyboard.selfdraw")) {
+                        collectSelfDrawPaints(value, out, depth + 1)
+                    }
                 }
             }
+            currentClass = currentClass.superclass
         }
-        Log.i("Success: Hook scoped 123 Canvas text typeface")
     }
 
     private fun applyTypefaceToSelfDrawPaints(target: Any, replacement: Typeface, depth: Int = 0) {
@@ -1541,6 +2212,7 @@ internal object WeTypeResourceHooks {
             if (resolved.isEmpty()) return@runCatching
 
             fun replace(param: HookParam) {
+                if (!shouldReplaceKeyboardBackgroundDrawable()) return
                 val resources = when (val owner = param.thisObject) {
                     is Resources -> owner
                     is TypedArray -> owner.resources
@@ -1699,8 +2371,8 @@ internal object WeTypeResourceHooks {
                 .hookAfter { param ->
                     val colorResId = param.args[0] as? Int ?: return@hookAfter
                     val resources = param.thisObject as? Resources ?: return@hookAfter
-                    if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                     if (!shouldReplaceColor(resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                    if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                     param.result = replaceColor(colorResId, param.result as Int, resolvedStatic, resolvedDynamic)
                 }
             Resources::class.java.getMethod(
@@ -1710,16 +2382,16 @@ internal object WeTypeResourceHooks {
             ).hookAfter { param ->
                 val colorResId = param.args[0] as? Int ?: return@hookAfter
                 val resources = param.thisObject as? Resources ?: return@hookAfter
-                if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                 if (!shouldReplaceColor(resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                 param.result = replaceColor(colorResId, param.result as Int, resolvedStatic, resolvedDynamic)
             }
             Resources::class.java.getMethod("getColorStateList", Int::class.javaPrimitiveType)
                 .hookAfter { param ->
                     val colorResId = param.args[0] as? Int ?: return@hookAfter
                     val resources = param.thisObject as? Resources ?: return@hookAfter
-                    if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                     if (!shouldReplaceColor(resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                    if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                     param.result = replaceColorStateList(
                         colorResId,
                         param.result as ColorStateList,
@@ -1734,8 +2406,8 @@ internal object WeTypeResourceHooks {
             ).hookAfter { param ->
                 val colorResId = param.args[0] as? Int ?: return@hookAfter
                 val resources = param.thisObject as? Resources ?: return@hookAfter
-                if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                 if (!shouldReplaceColor(resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                if (shouldPreserveFloatingPopupTextColorResource(resources, colorResId)) return@hookAfter
                 param.result = replaceColorStateList(
                     colorResId,
                     param.result as ColorStateList,
@@ -1752,8 +2424,8 @@ internal object WeTypeResourceHooks {
                 val index = param.args[0] as? Int ?: return@hookAfter
                 val colorResId = typedArray.getResourceId(index, 0)
                 if (colorResId != 0) {
-                    if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, colorResId)) return@hookAfter
                     if (!shouldReplaceColor(typedArray.resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                    if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, colorResId)) return@hookAfter
                     param.result = replaceColor(
                         colorResId,
                         param.result as Int,
@@ -1777,8 +2449,8 @@ internal object WeTypeResourceHooks {
                     val colorResId = typedArray.getResourceId(index, 0)
                     val colorStateList = param.result as? ColorStateList ?: return@hookAfter
                     if (colorResId != 0) {
-                        if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, colorResId)) return@hookAfter
                         if (!shouldReplaceColor(typedArray.resources, colorResId, resolvedStatic, resolvedDynamic)) return@hookAfter
+                        if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, colorResId)) return@hookAfter
                         param.result = replaceColorStateList(
                             colorResId,
                             colorStateList,
@@ -1816,8 +2488,8 @@ internal object WeTypeResourceHooks {
         ).hookAfter { param ->
             val resources = param.thisObject as? Resources ?: return@hookAfter
             val outValue = param.args[1] as? TypedValue ?: return@hookAfter
-            if (shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId)) return@hookAfter
             if (!shouldReplaceTypedValue(resources, outValue, resolvedStatic, resolvedDynamic)) return@hookAfter
+            if (shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId)) return@hookAfter
             replaceTypedValue(outValue, resolvedStatic, resolvedDynamic)
         }
         runCatching {
@@ -1830,8 +2502,8 @@ internal object WeTypeResourceHooks {
             ).hookAfter { param ->
                 val resources = param.thisObject as? Resources ?: return@hookAfter
                 val outValue = param.args[2] as? TypedValue ?: return@hookAfter
-                if (shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId)) return@hookAfter
                 if (!shouldReplaceTypedValue(resources, outValue, resolvedStatic, resolvedDynamic)) return@hookAfter
+                if (shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId)) return@hookAfter
                 replaceTypedValue(outValue, resolvedStatic, resolvedDynamic)
             }
         }
@@ -1843,16 +2515,16 @@ internal object WeTypeResourceHooks {
             if (param.result != true) return@hookAfter
             val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
             val outValue = param.args[1] as? TypedValue ?: return@hookAfter
-            if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, outValue.resourceId)) return@hookAfter
             if (!shouldReplaceTypedValue(typedArray.resources, outValue, resolvedStatic, resolvedDynamic)) return@hookAfter
+            if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, outValue.resourceId)) return@hookAfter
             replaceTypedValue(outValue, resolvedStatic, resolvedDynamic)
         }
         TypedArray::class.java.getMethod("peekValue", Int::class.javaPrimitiveType)
             .hookAfter { param ->
                 val typedArray = param.thisObject as? TypedArray ?: return@hookAfter
                 val outValue = param.result as? TypedValue ?: return@hookAfter
-                if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, outValue.resourceId)) return@hookAfter
                 if (!shouldReplaceTypedValue(typedArray.resources, outValue, resolvedStatic, resolvedDynamic)) return@hookAfter
+                if (shouldPreserveFloatingPopupTextColorResource(typedArray.resources, outValue.resourceId)) return@hookAfter
                 replaceTypedValue(outValue, resolvedStatic, resolvedDynamic)
             }
         runCatching {
@@ -1867,14 +2539,15 @@ internal object WeTypeResourceHooks {
                 val resources = theme.resources
                 val outValue = param.args[1] as? TypedValue ?: return@hookAfter
                 val attrResId = param.args[0] as Int
-                if (
-                    shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId) ||
-                    shouldPreserveFloatingPopupTextColorAttribute(resources, attrResId)
-                ) return@hookAfter
-                if (
-                    !isTargetWeTypeTypedValue(resources, outValue, resolvedStatic, resolvedDynamic) &&
-                    !isTargetWeTypeThemeAttr(resources, attrResId, resolvedThemeAttrs)
-                ) return@hookAfter
+                val targetValue = isTargetWeTypeTypedValue(resources, outValue, resolvedStatic, resolvedDynamic)
+                val targetAttr = isTargetWeTypeThemeAttr(resources, attrResId, resolvedThemeAttrs)
+                if (!targetValue && !targetAttr) return@hookAfter
+                if (targetValue && shouldPreserveFloatingPopupTextColorResource(resources, outValue.resourceId)) {
+                    return@hookAfter
+                }
+                if (targetAttr && shouldPreserveFloatingPopupTextColorAttribute(resources, attrResId)) {
+                    return@hookAfter
+                }
                 if (replaceTypedValue(outValue, resolvedStatic, resolvedDynamic)) {
                     return@hookAfter
                 }
@@ -1910,11 +2583,11 @@ internal object WeTypeResourceHooks {
                     // Resources.Theme.resolveAttribute.
                     "ime_color_btn_white_bg" to KeyAttrRole.NormalFill,
                     "ime_color_btn_grey_bg" to KeyAttrRole.FunctionFill,
-                    "ime_color_btn_green_bg" to KeyAttrRole.SendFill,
-                    "ime_color_btn_brand_bg" to KeyAttrRole.SendFill,
-                    "ime_color_btn_theme_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_green_bg" to KeyAttrRole.ActionFill,
+                    "ime_color_btn_brand_bg" to KeyAttrRole.ActionFill,
+                    "ime_color_btn_theme_bg" to KeyAttrRole.ActionFill,
                     "ime_color_btn_enter_bg" to KeyAttrRole.ActionFill,
-                    "ime_color_btn_send_bg" to KeyAttrRole.SendFill,
+                    "ime_color_btn_send_bg" to KeyAttrRole.ActionFill,
                     "ime_color_btn_white_press" to KeyAttrRole.NormalPressed,
                     "ime_color_btn_grey_press" to KeyAttrRole.FunctionPressed,
                     "ime_color_btn_green_press" to KeyAttrRole.ActionPressed,
@@ -1931,11 +2604,11 @@ internal object WeTypeResourceHooks {
                     "ime_key_send_pressed_mask_color" to KeyAttrRole.ActionPressed,
                     "ime_color_btn_white_shadow" to KeyAttrRole.NormalShadow,
                     "ime_color_btn_grey_shadow" to KeyAttrRole.FunctionShadow,
-                    "ime_color_btn_green_shadow" to KeyAttrRole.SendShadow,
-                    "ime_color_btn_brand_shadow" to KeyAttrRole.SendShadow,
-                    "ime_color_btn_theme_shadow" to KeyAttrRole.SendShadow,
+                    "ime_color_btn_green_shadow" to KeyAttrRole.ActionShadow,
+                    "ime_color_btn_brand_shadow" to KeyAttrRole.ActionShadow,
+                    "ime_color_btn_theme_shadow" to KeyAttrRole.ActionShadow,
                     "ime_color_btn_enter_shadow" to KeyAttrRole.ActionShadow,
-                    "ime_color_btn_send_shadow" to KeyAttrRole.SendShadow,
+                    "ime_color_btn_send_shadow" to KeyAttrRole.ActionShadow,
                     // Dark-mode key shadow: the layout color arrays use this shared black-50%
                     // attribute as their dark slot for both white and grey keys. It is referenced
                     // exclusively by key shadowColor entries (verified: no code/other-resource use),
@@ -1952,11 +2625,11 @@ internal object WeTypeResourceHooks {
                     // key colors directly instead of from the layout JSON.
                     "ime_key_white_color" to KeyAttrRole.NormalFill,
                     "ime_key_grey_color" to KeyAttrRole.FunctionFill,
-                    "ime_key_green_color" to KeyAttrRole.SendFill,
-                    "ime_key_brand_color" to KeyAttrRole.SendFill,
-                    "ime_key_theme_color" to KeyAttrRole.SendFill,
+                    "ime_key_green_color" to KeyAttrRole.ActionFill,
+                    "ime_key_brand_color" to KeyAttrRole.ActionFill,
+                    "ime_key_theme_color" to KeyAttrRole.ActionFill,
                     "ime_key_enter_color" to KeyAttrRole.ActionFill,
-                    "ime_key_send_color" to KeyAttrRole.SendFill,
+                    "ime_key_send_color" to KeyAttrRole.ActionFill,
                     "ime_key_white_press_color" to KeyAttrRole.NormalPressed,
                     "ime_key_grey_press_color" to KeyAttrRole.FunctionPressed,
                     "ime_key_green_press_color" to KeyAttrRole.ActionPressed,
@@ -1973,11 +2646,11 @@ internal object WeTypeResourceHooks {
                     "ime_key_send_pressed_color" to KeyAttrRole.ActionPressed,
                     "ime_key_white_shadow_color" to KeyAttrRole.NormalShadow,
                     "ime_key_grey_shadow_color" to KeyAttrRole.FunctionShadow,
-                    "ime_key_green_shadow_color" to KeyAttrRole.SendShadow,
-                    "ime_key_brand_shadow_color" to KeyAttrRole.SendShadow,
-                    "ime_key_theme_shadow_color" to KeyAttrRole.SendShadow,
+                    "ime_key_green_shadow_color" to KeyAttrRole.ActionShadow,
+                    "ime_key_brand_shadow_color" to KeyAttrRole.ActionShadow,
+                    "ime_key_theme_shadow_color" to KeyAttrRole.ActionShadow,
                     "ime_key_enter_shadow_color" to KeyAttrRole.ActionShadow,
-                    "ime_key_send_shadow_color" to KeyAttrRole.SendShadow,
+                    "ime_key_send_shadow_color" to KeyAttrRole.ActionShadow,
                     "ime_key_white_border_color" to KeyAttrRole.Border,
                     "ime_key_grey_border_color" to KeyAttrRole.Border,
                     "ime_key_green_border_color" to KeyAttrRole.Border,
@@ -2005,13 +2678,13 @@ internal object WeTypeResourceHooks {
                 TypedValue::class.java,
                 Boolean::class.javaPrimitiveType
             ).hookAfter { param ->
-                if (param.result != true) return@hookAfter
-                if (isFloatingPopupTextOrSymbolStack()) return@hookAfter
                 val attrResId = param.args[0] as? Int ?: return@hookAfter
                 val role = keyAttrRoles[attrResId] ?: return@hookAfter
+                if (isFloatingPopupTextOrSymbolStack()) return@hookAfter
+                if (param.result != true) return@hookAfter
                 val outValue = param.args[1] as? TypedValue ?: return@hookAfter
                 val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
-                if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+                if (!ModernActionSettings.isAppearanceEnabled() ||
                     !WeTypeSettings.isAppearanceEnabledXposed()
                 ) return@hookAfter
                 val replacement = resolveKeyReplacement(theme.resources, role) ?: return@hookAfter
@@ -2072,11 +2745,11 @@ internal object WeTypeResourceHooks {
         )
             .forEach { it.isAccessible = true }
         bgColorSetter?.hookAfter { param ->
-            if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+            if (!ModernActionSettings.isAppearanceEnabled() ||
                 !WeTypeSettings.isAppearanceEnabledXposed()
             ) return@hookAfter
             val button = param.thisObject ?: return@hookAfter
-            refreshImeButtonFillRole(
+            refreshImeButtonFillSnapshot(
                 button,
                 keyDataGetter,
                 keyDataBgColorGetter,
@@ -2084,26 +2757,39 @@ internal object WeTypeResourceHooks {
             )
         }
         bgColorGetter.hookAfter { param ->
-            if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
+            if (!ModernActionSettings.isAppearanceEnabled() ||
                 !WeTypeSettings.isAppearanceEnabledXposed()
             ) return@hookAfter
             val button = param.thisObject ?: return@hookAfter
             val originalColor = param.result as? Int ?: return@hookAfter
             if (originalColor == Color.TRANSPARENT) return@hookAfter
-            val role = synchronized(imeButtonFillRoleCache) {
-                imeButtonFillRoleCache[button]?.role
-            } ?: refreshImeButtonFillRole(
-                button,
-                keyDataGetter,
-                keyDataBgColorGetter,
-                keyDataInitialColorGetter
-            ) ?: run {
-                recordImeButtonFillDiagnostic(button, keyDataGetter, null, originalColor, null)
-                return@hookAfter
+            val cachedRole = synchronized(imeButtonFillRoleCache) {
+                imeButtonFillRoleCache[button]
             }
+            val snapshot = if (cachedRole != null) {
+                cachedRole
+            } else {
+                refreshImeButtonFillSnapshot(
+                    button,
+                    keyDataGetter,
+                    keyDataBgColorGetter,
+                    keyDataInitialColorGetter
+                ) ?: run {
+                    recordImeButtonFillDiagnostic(button, keyDataGetter, null, originalColor, null)
+                    return@hookAfter
+                }
+            }
+            val role = snapshot.role ?: return@hookAfter
             val resources = (button as? View)?.resources
                 ?: runCatching { parentGetter?.invoke(button) as? View }.getOrNull()?.resources
                 ?: currentHostResources() ?: return@hookAfter
+            snapshot.keyId
+                ?.let { resolveKeyDisplayFillReplacement(resources, it) }
+                ?.let { replacement ->
+                    param.result = replacement
+                    recordImeButtonFillDiagnostic(button, keyDataGetter, role, originalColor, replacement)
+                    return@hookAfter
+                }
             resolveKeyReplacement(resources, role)?.let { replacement ->
                 param.result = replacement
                 recordImeButtonFillDiagnostic(button, keyDataGetter, role, originalColor, replacement)
@@ -2116,31 +2802,33 @@ internal object WeTypeResourceHooks {
         )
     }
 
-    private fun refreshImeButtonFillRole(
+    private fun refreshImeButtonFillSnapshot(
         button: Any,
         keyDataGetter: Method,
         bgColorGetter: Method,
         initialColorGetter: Method?
-    ): KeyAttrRole? {
-        val role = resolveImeButtonFillRole(button, keyDataGetter, bgColorGetter, initialColorGetter)
+    ): ImeButtonFillSnapshot? {
+        val snapshot = resolveImeButtonFillSnapshot(button, keyDataGetter, bgColorGetter, initialColorGetter)
             ?: return null
         synchronized(imeButtonFillRoleCache) {
-            imeButtonFillRoleCache[button] = ImeButtonFillRoleSnapshot(role)
+            imeButtonFillRoleCache[button] = snapshot
         }
-        return role
+        return snapshot
     }
 
-    private fun resolveImeButtonFillRole(
+    private fun resolveImeButtonFillSnapshot(
         button: Any,
         keyDataGetter: Method,
         bgColorGetter: Method,
         initialColorGetter: Method?
-    ): KeyAttrRole? {
+    ): ImeButtonFillSnapshot? {
         val keyData = runCatching { keyDataGetter.invoke(button) }.getOrNull() ?: return null
         val bgColor = runCatching { bgColorGetter.invoke(keyData) as? String }.getOrNull()
         val initialColor = initialColorGetter?.let { runCatching { it.invoke(keyData) as? String }.getOrNull() }
-        return classifyImeButtonFillRole(bgColor)
+        val keyId = readKeyDataIdForDisplayColor(keyData)
+        val role = classifyImeButtonFillRole(bgColor)
             ?: classifyImeButtonFillRole(initialColor)
+        return ImeButtonFillSnapshot(role, keyId)
     }
 
     private fun classifyImeButtonFillRole(colorReference: String?): KeyAttrRole? {
@@ -2149,9 +2837,30 @@ internal object WeTypeResourceHooks {
         return when {
             "white" in semantic -> KeyAttrRole.NormalFill
             "grey" in semantic || "gray" in semantic -> KeyAttrRole.FunctionFill
-            listOf("green", "brand", "theme", "send").any(semantic::contains) -> KeyAttrRole.SendFill
+            "search" in semantic -> KeyAttrRole.ActionFill
+            "send" in semantic -> KeyAttrRole.ActionFill
+            listOf("green", "brand", "theme").any(semantic::contains) -> KeyAttrRole.ActionFill
             else -> null
         }
+    }
+
+    private fun readKeyDataIdForDisplayColor(keyData: Any): String? =
+        listOf("getId", "getKeyId").firstNotNullOfOrNull { name ->
+            keyData.javaClass.methods.firstOrNull { method ->
+                method.name == name &&
+                    method.parameterTypes.isEmpty() &&
+                    method.returnType == String::class.java
+            }?.let { getter ->
+                runCatching { getter.invoke(keyData) as? String }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            }
+        }
+
+    private fun resolveKeyDisplayFillReplacement(resources: Resources, keyId: String): Int? {
+        val dark = isDarkMode(resources)
+        return ModernActionSettings.keyDisplayColors(keyId)
+            ?.background(dark)
+            ?.let(ImeActionKeyColorRuntime::applyConfiguredFillAlpha)
     }
 
     private fun recordImeButtonFillDiagnostic(
@@ -2213,7 +2922,6 @@ internal object WeTypeResourceHooks {
      */
     private fun hookScopedT9SymbolDividerPaint() {
         if (t9SymbolDividerPaintHookInstalled) return
-        t9SymbolDividerPaintHookInstalled = true
         runCatching {
             val drawMethodPackage = "$WETYPE_KEYBOARD_SELFDRAW_PREFIX$DRAWMETHOD_PACKAGE_SUFFIX"
             val classLoader = HookEnvironment.resolveClassLoader(null) ?: run {
@@ -2221,19 +2929,31 @@ internal object WeTypeResourceHooks {
                 return@runCatching
             }
             val semanticClassNames = scopedT9SymbolDividerDrawerClassNames(drawMethodPackage, classLoader)
-            val candidateClassNames = semanticClassNames.takeIf { it.isNotEmpty() }
-                ?: hostDexClassNames(drawMethodPackage)
-            var drawerClasses = candidateClassNames
+            var drawerClasses = t9SymbolDividerCandidateClassNames(
+                drawMethodPackage,
+                classLoader,
+                semanticClassNames,
+                includeStructuralFallback = semanticClassNames.isEmpty()
+            )
                 .asSequence()
                 .mapNotNull { loadClassOrNull(it, classLoader) }
-                .filter(::isPotentialSemanticDividerDrawerClass)
+                .filter { clazz ->
+                    clazz.name in semanticClassNames || isPotentialSemanticDividerDrawerClass(clazz)
+                }
                 .distinctBy { it.name }
                 .toList()
             if (drawerClasses.isEmpty() && semanticClassNames.isNotEmpty()) {
-                drawerClasses = hostDexClassNames(drawMethodPackage)
+                drawerClasses = t9SymbolDividerCandidateClassNames(
+                    drawMethodPackage,
+                    classLoader,
+                    semanticClassNames,
+                    includeStructuralFallback = true
+                )
                     .asSequence()
                     .mapNotNull { loadClassOrNull(it, classLoader) }
-                    .filter(::isPotentialSemanticDividerDrawerClass)
+                    .filter { clazz ->
+                        clazz.name in semanticClassNames || isPotentialSemanticDividerDrawerClass(clazz)
+                    }
                     .distinctBy { it.name }
                     .toList()
             }
@@ -2253,18 +2973,32 @@ internal object WeTypeResourceHooks {
                             it.name.startsWith("$WETYPE_KEYBOARD_SELFDRAW_PREFIX$DRAWMETHOD_PACKAGE_SUFFIX")
                     }
                     .flatMap { it.declaredMethods.asSequence() }
+                    .sortedByDescending(::isSelfDrawDrawerButtonDrawMethod)
                     .filter(::isSelfDrawDrawerPaintRefreshMethod)
                     .filter(hookedPaintRefreshMethods::add)
                     .forEach { method ->
-                        method.isAccessible = true
-                        method.hookBefore { param ->
-                            applyT9SymbolDividerPaintColor(param.thisObject ?: return@hookBefore)
+                        runCatching {
+                            method.isAccessible = true
+                            method.hookBefore { param ->
+                                val drawer = param.thisObject ?: return@hookBefore
+                                applyT9SymbolDividerPaintColor(
+                                    drawer,
+                                    resolveT9SymbolDividerKeyboardHint(param.args)
+                                )
+                            }
+                            drawHooks++
+                        }.onFailure {
+                            Log.i("Diagnostic: skip T9 symbol divider draw hook method=${method.declaringClass.name}.${method.name}")
+                            Log.i(it)
                         }
-                        drawHooks++
                     }
             }
+            val hookCount = constructorHooks + drawHooks
+            if (hookCount > 0) {
+                t9SymbolDividerPaintHookInstalled = true
+            }
             Log.i(
-                "Success: Hook scoped T9 symbol divider paint classes=${drawerClasses.size} " +
+                "Success: Hook scoped T9 symbol divider paint installed=${hookCount > 0} classes=${drawerClasses.size} " +
                     "semanticClasses=${semanticClassNames.size} constructors=$constructorHooks " +
                     "drawMethods=$drawHooks"
             )
@@ -2272,6 +3006,27 @@ internal object WeTypeResourceHooks {
             Log.i("Failed: Hook scoped T9 symbol divider paint")
             Log.i(it)
         }
+    }
+
+    private fun t9SymbolDividerCandidateClassNames(
+        drawMethodPackage: String,
+        classLoader: ClassLoader,
+        semanticClassNames: Set<String>,
+        includeStructuralFallback: Boolean
+    ): Set<String> {
+        val names = linkedSetOf<String>()
+        names += semanticClassNames
+        if (!includeStructuralFallback) return names
+        names += hostDexClassNames(drawMethodPackage)
+        names += generatedShortDrawMethodClassNames(drawMethodPackage)
+            .filter { loadClassOrNull(it, classLoader) != null }
+        return names
+    }
+
+    private fun generatedShortDrawMethodClassNames(drawMethodPackage: String): Sequence<String> = sequence {
+        val chars = ('a'..'z').map(Char::toString) + ('0'..'9').map(Char::toString)
+        chars.forEach { yield(drawMethodPackage + it) }
+        chars.forEach { first -> chars.forEach { second -> yield(drawMethodPackage + first + second) } }
     }
 
     private fun scopedT9SymbolDividerDrawerClassNames(
@@ -2367,8 +3122,19 @@ internal object WeTypeResourceHooks {
     }
 
     private fun isSelfDrawDrawerPaintRefreshMethod(method: Method): Boolean =
+        !Modifier.isAbstract(method.modifiers) &&
+            !Modifier.isStatic(method.modifiers) &&
         method.returnType == Void.TYPE &&
             method.parameterTypes.any { it == Canvas::class.java }
+
+    private fun isSelfDrawDrawerButtonDrawMethod(method: Method): Boolean =
+        !Modifier.isAbstract(method.modifiers) &&
+            !Modifier.isStatic(method.modifiers) &&
+            method.returnType == Void.TYPE &&
+            method.parameterTypes.firstOrNull() == Canvas::class.java &&
+            method.parameterTypes.drop(1).any { type ->
+                type.name == KEY_DATA_CLASS || type.name.contains("selfdraw.bean.KeyData")
+            }
 
     private fun applyT9SymbolDividerPaintColor(drawer: Any, keyboardHint: View? = null) {
         if (!ModernActionSettings.isColorBorderAppearanceEnabled() ||
@@ -2395,6 +3161,14 @@ internal object WeTypeResourceHooks {
             }
         }
         if (applied) recordKeyThemeActualHit(KeyAttrRole.Divider, 0)
+    }
+
+    private fun resolveT9SymbolDividerKeyboardHint(args: List<Any?>): View? {
+        args.firstOrNull { it is View }?.let { return it as View }
+        return args.asSequence()
+            .filterNotNull()
+            .mapNotNull(::findT9SymbolRailOwner)
+            .firstOrNull()
     }
 
     private fun selfDrawDrawerType(drawer: Any): String? {
@@ -2467,15 +3241,12 @@ internal object WeTypeResourceHooks {
     private enum class KeyAttrRole {
         NormalFill,
         FunctionFill,
-        SendFill,
         ActionFill,
         NormalPressed,
         FunctionPressed,
-        SendPressed,
         ActionPressed,
         NormalShadow,
         FunctionShadow,
-        SendShadow,
         ActionShadow,
         Border,
         Divider
@@ -2567,15 +3338,7 @@ internal object WeTypeResourceHooks {
     }
 
     private fun isFloatingPopupTextOrSymbolStack(): Boolean {
-        if (floatingPopupDrawContext.get() != null || floatViewOutlineDrawScope.get() != null) return true
-        return Thread.currentThread().stackTrace.any { frame ->
-            val name = frame.className
-            name.startsWith("com.tencent.wetype.plugin.hld.floatview.") ||
-                name.startsWith("com.tencent.wetype.plugin.hld.popup.") ||
-                name.contains("MoreSymbol", ignoreCase = true) ||
-                name.contains("HoverSymbol", ignoreCase = true) ||
-                name.contains("FloatView", ignoreCase = true)
-        }
+        return floatingPopupDrawContext.get() != null || floatViewOutlineDrawScope.get() != null
     }
 
     private fun shouldPreserveFloatingPopupTextColorResource(resources: Resources?, resId: Int): Boolean {
@@ -2623,7 +3386,8 @@ internal object WeTypeResourceHooks {
                 ?: error("Failed to resolve KeyData.bgCorner getter")
             bgCornerGetter.hookAfter { param ->
                 if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
-                    !WeTypeSettings.isAppearanceEnabledXposed()
+                    !WeTypeSettings.isAppearanceEnabledXposed() ||
+                    !ModernActionSettings.hasKeyCornerOverride()
                 ) return@hookAfter
                 param.result = resolveKeyboardKeyCornerDesignRadius().toFloat()
             }
@@ -2667,9 +3431,9 @@ internal object WeTypeResourceHooks {
     }
 
     /**
-     * The S1/S7 symbol rail can retain the converted corner cached by ImeButton before the
-     * KeyData getter hook runs. Override only its final int getter so normal and pressed draws use
-     * the same configured radius without widening the hook to unrelated keys or Canvas calls.
+     * ImeButton can retain the converted corner cached before the KeyData getter hook runs. Keep the
+     * final per-button pixel getter tied to the same source as KeyData.bgCorner so every layout,
+     * pressed state and popup cover follows one radius chain.
      */
     private fun hookT9SymbolRailFinalCorner() {
         val buttonClass = resolveSelfDrawButtonClass() ?: return
@@ -2685,10 +3449,10 @@ internal object WeTypeResourceHooks {
         cornerGetter.isAccessible = true
         cornerGetter.hookAfter { param ->
             if (!ModernActionSettings.isKeyToolbarAppearanceEnabled() ||
-                !WeTypeSettings.isAppearanceEnabledXposed()
+                !WeTypeSettings.isAppearanceEnabledXposed() ||
+                !ModernActionSettings.hasKeyCornerOverride()
             ) return@hookAfter
-            if (!isT9SymbolRailButton(param.thisObject ?: return@hookAfter)) return@hookAfter
-            param.result = resolveKeyboardKeyCornerPx()
+            param.result = resolveKeyboardKeyVisualCornerPx()
         }
     }
 
@@ -2706,10 +3470,6 @@ internal object WeTypeResourceHooks {
     }
 
     private fun findT9SymbolRailOwner(button: Any): View? {
-        val id = runCatching { button.invokeMethodAs<Any>("K") as? String }.getOrNull()
-            ?: runCatching { button.invokeMethodAs<Any>("getId") as? String }.getOrNull()
-            ?: return null
-        if (id != "symbol") return null
         var owner = runCatching { button.invokeMethodAs<Any>("W") as? View }.getOrNull()
             ?: runCatching { button.invokeMethodAs<Any>("getParent") as? View }.getOrNull()
             ?: return null
@@ -2717,8 +3477,72 @@ internal object WeTypeResourceHooks {
         while (!KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(owner.javaClass.name) && depth++ < 2) {
             owner = owner.parent as? View ?: return null
         }
-        return owner.takeIf { KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(it.javaClass.name) }
+        val t9Owner = owner.takeIf {
+            KeyBorderSeparatorPolicy.isT9SymbolDividerKeyboardClass(it.javaClass.name)
+        } ?: return null
+        if (!isT9SymbolRailButton(button, t9Owner)) return null
+        return t9Owner
     }
+
+    private fun isT9SymbolRailButton(button: Any, owner: View): Boolean {
+        val main = resolveImeButtonMainTextPreferred(button)
+        if (isT9SymbolRailMainText(main)) return true
+        if (configuredKeyIdForMainText(main.orEmpty()) == "S1_key_7") return false
+        resolveImeButtonSemanticKeyIdPreferred(button)?.let { semantic ->
+            if (isT9SymbolRailSemanticId(semantic)) return true
+            if (isOrdinaryT9SevenKeyId(semantic)) return false
+        }
+        val fallback = resolveImeButtonObfuscatedKeyIdFallback(button)
+        return isT9SymbolRailFallbackId(fallback, owner)
+    }
+
+    private fun resolveImeButtonMainTextPreferred(button: Any): String? {
+        val cached = imeButtonMainTextCache[button]?.text
+        if (!cached.isNullOrBlank()) return cached
+        return runCatching { button.invokeMethodAs<Any>("getMainText") as? String }.getOrNull()
+            ?: runCatching { button.invokeMethodAs<Any>("R") as? String }.getOrNull()
+    }
+
+    private fun resolveImeButtonSemanticKeyIdPreferred(button: Any): String? {
+        val cached = imeButtonLastKeyIds[button]
+        if (!cached.isNullOrBlank()) return cached
+        val publicRaw = runCatching { button.invokeMethodAs<Any>("getKeyId") as? String }.getOrNull()
+            ?: runCatching { button.invokeMethodAs<Any>("getId") as? String }.getOrNull()
+        return publicRaw?.let(::normalizeHostConfiguredKeyId) ?: publicRaw
+    }
+
+    private fun resolveImeButtonObfuscatedKeyIdFallback(button: Any): String? {
+        val raw = runCatching { button.invokeMethodAs<Any>("K") as? String }.getOrNull()
+        return raw?.let(::normalizeHostConfiguredKeyId) ?: raw
+    }
+
+    private fun isT9SymbolRailMainText(value: String?): Boolean {
+        val normalized = value?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return normalized == "@#" || normalized == "符"
+    }
+
+    private fun isT9SymbolRailSemanticId(value: String?): Boolean {
+        val normalized = value?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return normalized == "symbol" ||
+            normalized == "symbols" ||
+            normalized == "s1_recycleview" ||
+            normalized == "s7_key_symbol"
+    }
+
+    private fun isT9SymbolRailFallbackId(value: String?, owner: View): Boolean {
+        val normalized = value?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalized == "symbol" ||
+            normalized == "symbols" ||
+            normalized == "s1_recycleview" ||
+            normalized == "s7_key_symbol"
+        ) return true
+        if (!isOrdinaryT9SevenKeyId(value)) return false
+        return owner.javaClass.name.contains("StrokeT9Keyboard") ||
+            owner.javaClass.name.contains("S7StrokeT9Keyboard")
+    }
+
+    private fun isOrdinaryT9SevenKeyId(value: String?): Boolean =
+        value?.trim()?.equals("S1_key_7", ignoreCase = true) == true
 
     /**
      * Applies the configured key radius to the pressed-key / long-press popup background.
@@ -2807,8 +3631,20 @@ internal object WeTypeResourceHooks {
     }
 
     private fun resolveFloatViewOutlineOwnerClass(classLoader: ClassLoader): Class<*> {
-        resolvedFloatViewOutlineOwnerClass?.let { return it }
         val packagePrefix = WETYPE_FLOAT_KEY_OUTLINE_CLASS.substringBeforeLast('.') + "."
+        val cacheKey = "${hostLookupIdentity()}|$packagePrefix"
+        floatViewOutlineOwnerClassCache[cacheKey]?.let { cachedName ->
+            val cached = loadClassOrNull(cachedName, classLoader)
+            if (cached != null && View::class.java.isAssignableFrom(cached) &&
+                cached.declaredMethods.any { method ->
+                    method.name == "onDraw" && method.returnType == Void.TYPE &&
+                        method.parameterTypes.contentEquals(arrayOf(Canvas::class.java))
+                }
+            ) {
+                return cached
+            }
+            floatViewOutlineOwnerClassCache.remove(cacheKey)
+        }
         val knownName = "${packagePrefix}u"
         val candidates = (sequenceOf(knownName) + hostDexClassNames(packagePrefix).asSequence())
             .distinct()
@@ -2859,7 +3695,7 @@ internal object WeTypeResourceHooks {
                 candidates.take(3).joinToString { "${it.first.name}:${it.third}" }
         }
         return best.first.also { owner ->
-            resolvedFloatViewOutlineOwnerClass = owner
+            floatViewOutlineOwnerClassCache[cacheKey] = owner.name
             Log.i("Diagnostic: FloatView outline owner score=${best.third} class=${owner.name}")
         }
     }
@@ -2899,23 +3735,47 @@ internal object WeTypeResourceHooks {
             val floatField = buttonClass.declaredFields.firstOrNull {
                 it.type == String::class.java && (it.name == "v" || it.name.equals("floatText", true))
             }?.apply { isAccessible = true }
+            val getterReadDepth = object : ThreadLocal<Int>() {
+                override fun initialValue(): Int = 0
+            }
 
-            fun rawKeyId(button: Any): String? = keyGetter?.let { getter ->
-                runCatching { getter.invoke(button) as? String }.getOrNull()
-            }?.let(::normalizeHostConfiguredKeyId)
+            fun <T> guardedGetterRead(block: () -> T?): T? {
+                if ((getterReadDepth.get() ?: 0) > 0) return null
+                getterReadDepth.set((getterReadDepth.get() ?: 0) + 1)
+                return try {
+                    block()
+                } finally {
+                    val depth = (getterReadDepth.get() ?: 1) - 1
+                    if (depth <= 0) getterReadDepth.remove() else getterReadDepth.set(depth)
+                }
+            }
+
+            fun rawKeyId(button: Any): String? =
+                guardedGetterRead {
+                    keyGetter?.let { getter ->
+                        runCatching { getter.invoke(button) as? String }.getOrNull()
+                    }
+                }?.let(::normalizeHostConfiguredKeyId)
 
             fun mainText(button: Any): String? {
                 val currentKeyId = rawKeyId(button)
                 val cached = imeButtonMainTextCache[button]
                 if (currentKeyId != null && cached?.keyId == currentKeyId) return cached.text
-                return runCatching { mainGetter.invoke(button) as? String }.getOrNull()?.also {
-                    imeButtonMainTextCache[button] = ImeButtonMainTextSnapshot(currentKeyId, it)
-                }
+                return guardedGetterRead {
+                    runCatching { mainGetter.invoke(button) as? String }.getOrNull()?.also {
+                        imeButtonMainTextCache[button] = ImeButtonMainTextSnapshot(currentKeyId, it)
+                    }
+                } ?: cached?.text
             }
 
             fun keyId(button: Any): String? {
                 val raw = rawKeyId(button)
-                val main = mainText(button)
+                val cached = imeButtonMainTextCache[button]
+                val main = when {
+                    raw != null && cached?.keyId == raw -> cached.text
+                    raw == null -> cached?.text ?: mainText(button)
+                    else -> null
+                }
                 val className = button.javaClass.name
                 // Emoji/function keys can transiently share the number drawer's text fields while
                 // the host rebinds layouts. Never infer a numeric key from "123" when the concrete
@@ -2944,16 +3804,185 @@ internal object WeTypeResourceHooks {
                 return null
             }
 
+            fun configuredFloatText(button: Any, keyId: String): String? =
+                ModernActionSettings.upBubbleTextInScope(
+                    keyId,
+                    keyboardClass(button),
+                    "ime-button-persist",
+                    QwertyUpSymbolScopePolicy.normalizedRoleForKeyId(keyId)
+                )
+
+            fun installFloatTextGuard(view: View, keyIdHint: String, provider: () -> String?) {
+                if (imeButtonFloatTextLayoutGuards.containsKey(view)) return
+                val listener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    val button = v ?: return@OnLayoutChangeListener
+                    val keyId = imeButtonLastKeyIds[button] ?: keyIdHint
+                    val custom = provider()?.takeIf { it.isNotEmpty() } ?: return@OnLayoutChangeListener
+                    val current = floatField?.let { field ->
+                        runCatching { field.get(button) as? String }.getOrNull()
+                    }
+                    if (current == null || current == custom) return@OnLayoutChangeListener
+                    runCatching { floatField.set(button, custom) }
+                    imeButtonFloatTextCache[button] = ImeButtonFloatTextSnapshot(keyId, custom)
+                    button.invalidate()
+                }
+                imeButtonFloatTextLayoutGuards[view] = listener
+                view.addOnLayoutChangeListener(listener)
+                view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+                    override fun onViewDetachedFromWindow(v: View) {
+                        imeButtonFloatTextLayoutGuards.remove(v)?.let(v::removeOnLayoutChangeListener)
+                        v.removeOnAttachStateChangeListener(this)
+                    }
+                })
+            }
+
+            fun persistFloatText(button: Any, keyId: String, custom: String): Boolean {
+                if (custom.isEmpty()) return false
+                var changed = false
+                val current = floatField?.let { field ->
+                    runCatching { field.get(button) as? String }.getOrNull()
+                }
+                if (current != custom) {
+                    if (floatField != null) {
+                        runCatching {
+                            if (floatField.get(button) != custom) {
+                                floatField.set(button, custom)
+                                changed = true
+                            }
+                        }
+                    }
+                    imeButtonFloatTextCache[button] = ImeButtonFloatTextSnapshot(keyId, custom)
+                }
+                if (button is View) {
+                    installFloatTextGuard(button, keyId) {
+                        cachedFloatText(button, keyId) ?: configuredFloatText(button, keyId)
+                    }
+                    if (changed) button.invalidate()
+                }
+                if (changed && !imeButtonFloatTextPersistenceLogged) {
+                    imeButtonFloatTextPersistenceLogged = true
+                    Log.i("Success: Persist ImeButton floatText key=$keyId value=$custom")
+                }
+                return changed
+            }
+
+            fun replacementForButton(button: Any): KeyDisplayCustomizationPolicy.Replacement? {
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return null
+                val keyId = rawKeyId(button) ?: imeButtonLastKeyIds[button] ?: return null
+                return ModernActionSettings.keyDisplayReplacement(keyId)
+            }
+
+            fun cachedCustomKeyDisplayIconConfig(keyId: String?): KeyDisplayIconConfig? {
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return null
+                ensureKeyDisplayVirtualIconRegistryFresh()
+                return keyDisplayIconByNormalizedKey[normalizeKeyDisplayRuntimeKeyId(keyId)]
+            }
+
+            fun customIconForButton(button: Any): KeyDisplayIconConfig? {
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return null
+                ensureKeyDisplayVirtualIconRegistryFresh()
+                val keyId = rawKeyId(button) ?: imeButtonLastKeyIds[button] ?: return null
+                val cacheKey = normalizeKeyDisplayRuntimeKeyId(keyId)
+                keyDisplayIconByButton[button]?.let { cached ->
+                    if (cached.keyId == cacheKey) return cached.icon
+                    keyDisplayIconByButton.remove(button)
+                }
+                val iconConfig = keyDisplayIconByNormalizedKey[cacheKey] ?: return null
+                keyDisplayIconByButton[button] = KeyDisplayButtonIconSnapshot(cacheKey, iconConfig)
+                if (keyDisplayIconRuntimeHitLogs.getAndIncrement() < 3) {
+                    Log.i(
+                        "Success: Runtime key display custom icon key=$cacheKey " +
+                            "type=${iconConfig.type} ref=${iconConfig.resourceRef}"
+                    )
+                }
+                return iconConfig
+            }
+
+            val knownUtilityGetters = setOf(
+                mainGetter,
+                keyGetter,
+                floatGetter
+            ).filterNotNull().toSet()
+
+            fun semanticGetterScore(method: Method, semanticName: String): Int {
+                val name = method.name
+                if (name.equals(semanticName, ignoreCase = true)) return 100
+                val lower = name.lowercase(Locale.ROOT)
+                val semantic = semanticName.lowercase(Locale.ROOT)
+                if (lower.contains(semantic.removePrefix("get"))) return 80
+                return when (name) {
+                    "u", "L", "M", "N", "J", "H" -> 20
+                    else -> 0
+                }
+            }
+
+            fun Method.isKeyDisplayAccessorCandidate(): Boolean =
+                !Modifier.isStatic(modifiers) &&
+                    !Modifier.isAbstract(modifiers) &&
+                    !Modifier.isNative(modifiers) &&
+                    !isSynthetic &&
+                    this !in knownUtilityGetters &&
+                    parameterTypes.isEmpty()
+
+            val imageSourceGetters = buttonClass.declaredMethods.filter { method ->
+                method.isKeyDisplayAccessorCandidate() &&
+                    (method.returnType == String::class.java ||
+                        method.returnType == Int::class.javaPrimitiveType ||
+                        method.returnType == java.lang.Integer::class.java) &&
+                    (
+                        method.name.equals("getImgSrc", ignoreCase = true) ||
+                            method.name.equals("getImgSrcPressed", ignoreCase = true) ||
+                            method.name in setOf("L", "M", "N")
+                        )
+            }
+                .sortedByDescending { method ->
+                    maxOf(
+                        semanticGetterScore(method, "getImgSrc"),
+                        semanticGetterScore(method, "getImgSrcPressed")
+                    )
+                }
+                .take(6)
+                .onEach { it.isAccessible = true }
+            val drawerTypeGetters = buttonClass.declaredMethods.filter { method ->
+                method.isKeyDisplayAccessorCandidate() &&
+                    method !in imageSourceGetters &&
+                    method.returnType == String::class.java &&
+                    (
+                        method.name.equals("getDrawerType", ignoreCase = true) ||
+                            method.name in setOf("u")
+                        )
+            }
+                .sortedByDescending { method -> semanticGetterScore(method, "getDrawerType") }
+                .take(3)
+                .onEach { it.isAccessible = true }
+            val iconWidthGetters = buttonClass.declaredMethods.filter { method ->
+                method.isKeyDisplayAccessorCandidate() &&
+                    (method.returnType == Int::class.javaPrimitiveType ||
+                        method.returnType == java.lang.Integer::class.java) &&
+                    (method.name.equals("getIconWidth", ignoreCase = true) || method.name == "J")
+            }
+                .sortedByDescending { method -> semanticGetterScore(method, "getIconWidth") }
+                .onEach { it.isAccessible = true }
+            val iconHeightGetters = buttonClass.declaredMethods.filter { method ->
+                method.isKeyDisplayAccessorCandidate() &&
+                    (method.returnType == Int::class.javaPrimitiveType ||
+                        method.returnType == java.lang.Integer::class.java) &&
+                    (method.name.equals("getIconHeight", ignoreCase = true) || method.name == "H")
+            }
+                .sortedByDescending { method -> semanticGetterScore(method, "getIconHeight") }
+                .onEach { it.isAccessible = true }
+
             floatSetter.hookBeforeAfter(
                 before = { param ->
                     val button = param.thisObject ?: return@hookBeforeAfter
-                    val original = param.args.firstOrNull() as? String ?: return@hookBeforeAfter
+                    val original = param.args.firstOrNull() as? String
                     val keyId = keyId(button) ?: return@hookBeforeAfter
-                    if (original.isNotEmpty()) {
+                    if (!original.isNullOrEmpty()) {
                         originalFloatTextsByKey[keyId] =
                             originalFloatTextsByKey[keyId].orEmpty() + original
                     }
-                    val custom = ModernActionSettings.upBubbleTextInScope(keyId, keyboardClass(button), "ime-button-set", QwertyUpSymbolScopePolicy.normalizedRoleForKeyId(keyId))
+                    val custom = configuredFloatText(button, keyId)
                     if (custom == null) {
                         imeButtonFloatTextCache.remove(button)
                         return@hookBeforeAfter
@@ -2970,28 +3999,85 @@ internal object WeTypeResourceHooks {
                     val button = param.thisObject ?: return@hookBeforeAfter
                     val keyId = keyId(button) ?: return@hookBeforeAfter
                     val custom = cachedFloatText(button, keyId) ?: return@hookBeforeAfter
-                    if (floatField != null) runCatching { floatField.set(button, custom) }
+                    persistFloatText(button, keyId, custom)
                 }
             )
             floatGetter.hookAfter { param ->
                 val button = param.thisObject ?: return@hookAfter
                 val keyId = keyId(button) ?: return@hookAfter
                 val custom = cachedFloatText(button, keyId)
-                    ?: ModernActionSettings.upBubbleTextInScope(keyId, keyboardClass(button), "ime-button-get", QwertyUpSymbolScopePolicy.normalizedRoleForKeyId(keyId))?.also {
+                    ?: configuredFloatText(button, keyId)?.also {
                         imeButtonFloatTextCache[button] = ImeButtonFloatTextSnapshot(keyId, it)
                     }
                 if (custom == null) {
                     imeButtonFloatTextCache.remove(button)
                     return@hookAfter
                 }
+                persistFloatText(button, keyId, custom)
                 param.result = custom
             }
-
+            mainGetter.hookAfter { param ->
+                val button = param.thisObject ?: return@hookAfter
+                val visibleText = param.result as? String
+                val internalGetterRead = (getterReadDepth.get() ?: 0) > 0
+                val raw = rawKeyId(button)
+                val className = button.javaClass.name
+                if (EmojiKeyIdentityPolicy.isEmoji(null, raw, className) ||
+                    EmojiKeyIdentityPolicy.isEmoji(null, visibleText, className)
+                ) {
+                    imeButtonLastKeyIds.remove(button)
+                    return@hookAfter
+                }
+                val keyId = raw
+                    ?: visibleText?.let(::configuredKeyIdForMainText)
+                    ?: imeButtonLastKeyIds[button]
+                    ?: return@hookAfter
+                imeButtonLastKeyIds[button] = keyId
+                if (visibleText != null) {
+                    imeButtonMainTextCache[button] = ImeButtonMainTextSnapshot(keyId, visibleText)
+                }
+                if (internalGetterRead) return@hookAfter
+                if (!ModernActionSettings.isKeyDisplayCustomizationActive()) return@hookAfter
+                val replacement = ModernActionSettings.keyDisplayReplacement(keyId)
+                    ?: return@hookAfter
+                param.result = if (replacement.hasCustomIcon && cachedCustomKeyDisplayIconConfig(keyId) != null) {
+                    ""
+                } else {
+                    replacement.text
+                }
+            }
+            drawerTypeGetters.forEach { getter ->
+                getter.hookAfter { param ->
+                    val button = param.thisObject ?: return@hookAfter
+                    val keyId = rawKeyId(button) ?: imeButtonLastKeyIds[button] ?: return@hookAfter
+                    param.result = if (cachedCustomKeyDisplayIconConfig(keyId) != null) "imageType" else "normalType"
+                }
+            }
+            imageSourceGetters.forEach { getter ->
+                getter.hookAfter { param ->
+                    val button = param.thisObject ?: return@hookAfter
+                    val iconConfig = customIconForButton(button) ?: return@hookAfter
+                    param.result = if (getter.returnType == String::class.java) {
+                        keyDisplayIconSourceForGetter(getter, iconConfig)
+                    } else {
+                        iconConfig.resourceId
+                    }
+                }
+            }
+            (iconWidthGetters + iconHeightGetters).distinct().forEach { getter ->
+                getter.hookAfter { param ->
+                    val button = param.thisObject ?: return@hookAfter
+                    customIconForButton(button) ?: return@hookAfter
+                    val original = (param.result as? Int)?.takeIf { it > 0 } ?: 64
+                    param.result = original.coerceIn(32, 128)
+                }
+            }
             hookMoreSymbolUtilByFeature(classLoader, buttonClass, ::mainText, ::keyId)
             Log.i(
                 "Success: Hook ImeButton floatText class=${buttonClass.name} " +
                     "id=${keyGetter?.name ?: "none"} main=${mainGetter.name} set=${floatSetter.name} get=${floatGetter.name} " +
-                    "field=${floatField?.name ?: "none"}"
+                    "field=${floatField?.name ?: "none"} keyDisplayDrawable=" +
+                    "${drawerTypeGetters.size}/${imageSourceGetters.size}/${iconWidthGetters.size}/${iconHeightGetters.size}"
             )
         }.onFailure {
             Log.i("Failed: Hook ImeButton floatText and long press by feature")
@@ -3008,6 +4094,7 @@ internal object WeTypeResourceHooks {
         val utilClass = findShortNamedClassByFeature(
             classLoader,
             "com.tencent.wetype.plugin.hld.utils",
+            featureKey = "more_symbol_util",
             knownNames = listOf(
                 "com.tencent.wetype.plugin.hld.utils.j0",
                 "com.tencent.wetype.plugin.hld.utils.a",
@@ -3040,6 +4127,7 @@ internal object WeTypeResourceHooks {
         val symbolClass = findShortNamedClassByFeature(
             classLoader,
             "com.tencent.wetype.plugin.hld.floatview",
+            featureKey = "symbol_float_data",
             knownNames = listOf(
                 "com.tencent.wetype.plugin.hld.floatview.C",
                 "com.tencent.wetype.plugin.hld.floatview.a",
@@ -3190,11 +4278,126 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun resolveCustomKeyDisplayIconConfig(
+        replacement: KeyDisplayCustomizationPolicy.Replacement
+    ): KeyDisplayIconConfig? {
+        val cacheKey = buildString {
+            append(replacement.keyId)
+            append('|')
+            append(replacement.customIconPath)
+            append('|')
+            append(replacement.customIconExtension)
+            append('|')
+            append(keyDisplayIconDataSignature(replacement.customIconData))
+        }
+        keyDisplayIconConfigCache[cacheKey]?.let { return it }
+        val path = resolveReadableCustomKeyDisplayIconPath(replacement) ?: return null
+        val type = replacement.customIconExtension.ifBlank {
+            path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        }.takeIf { it in setOf("svg", "xml", "png", "webp") } ?: return null
+        val resourceName = keyDisplayVirtualResourceName(replacement.keyId)
+        val resourceId = keyDisplayVirtualResourceId(resourceName)
+        return KeyDisplayIconConfig(
+            keyId = replacement.keyId,
+            path = path,
+            type = type,
+            resourceName = resourceName,
+            resourceRef = "@drawable/$resourceName",
+            resourceId = resourceId
+        ).also {
+            keyDisplayIconConfigCache[cacheKey] = it
+            keyDisplayIconByNormalizedKey[normalizeKeyDisplayRuntimeKeyId(replacement.keyId)] = it
+            keyDisplayVirtualIconByName[resourceName] = it
+            keyDisplayVirtualIconByResId[resourceId] = it
+            if (keyDisplayIconResolvedLogs.getAndIncrement() < 3) {
+                Log.i(
+                    "Success: Resolve custom key display icon key=${replacement.keyId} " +
+                        "type=$type path=${File(path).name} ref=@drawable/$resourceName"
+                )
+            }
+        }
+    }
+
+    private fun keyDisplayIconSourceForGetter(getter: Method, iconConfig: KeyDisplayIconConfig): String {
+        val name = getter.name.lowercase(Locale.ROOT)
+        return when {
+            "path" in name || "file" in name || name == "n" -> iconConfig.path
+            "name" in name || name == "m" -> iconConfig.resourceName
+            else -> iconConfig.resourceRef
+        }
+    }
+
+    private fun keyDisplayVirtualResourceName(keyId: String): String {
+        val safeKeyId = keyId.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_")
+        return "wetyper_key_display_$safeKeyId"
+    }
+
+    private fun keyDisplayVirtualResourceId(resourceName: String): Int =
+        0x7f7a0000.toInt() or (resourceName.hashCode() and 0x0000ffff)
+
+    private fun keyDisplayIconDataSignature(data: String): String {
+        if (data.isBlank()) return ""
+        val length = data.length
+        val head = data.take(16)
+        val tail = data.takeLast(16)
+        return "$length:$head:$tail"
+    }
+
+    private fun resolveReadableCustomKeyDisplayIconPath(
+        replacement: KeyDisplayCustomizationPolicy.Replacement
+    ): String? {
+        replacement.customIconPath.takeIf { it.isNotBlank() }?.let { path ->
+            if (File(path).isFile) return path
+        }
+        val data = replacement.customIconData.takeIf { it.isNotBlank() } ?: return null
+        val extension = replacement.customIconExtension.ifBlank {
+            replacement.customIconPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        }.takeIf { it in setOf("svg", "xml", "png", "webp") } ?: return null
+        val context = currentApplicationContext() ?: return null
+        val safeKeyId = replacement.keyId.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_")
+        val output = File(
+            File(context.filesDir, "key_display_icons").apply { if (!exists()) mkdirs() },
+            "key_display_${safeKeyId}_${keyDisplayIconDataSignature(data).hashCode().toUInt().toString(16)}.$extension"
+        )
+        if (output.isFile && output.length() > 0L) return output.absolutePath
+        return runCatching {
+            val bytes = Base64.decode(data, Base64.DEFAULT)
+            if (bytes.isEmpty() || bytes.size > 128 * 1024) return@runCatching null
+            FileOutputStream(output, false).use { it.write(bytes) }
+            output.parentFile?.listFiles()?.forEach { file ->
+                if (file != output && file.name.startsWith("key_display_${safeKeyId}_")) {
+                    runCatching { file.delete() }
+                }
+            }
+            output.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+        }.onFailure {
+            Log.e("Failed: materialize custom key icon key=${replacement.keyId} error=${it.message}")
+        }.getOrNull()
+    }
+
+    private fun currentApplicationContext(): Context? = runCatching {
+        val activityThread = Class.forName("android.app.ActivityThread")
+        (activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application)
+            ?.applicationContext
+    }.getOrNull()
+
+    private fun keyDisplayDrawableDecodeContext(): Context? {
+        val resources = currentHostResources() ?: return null
+        return runCatching {
+            object : android.content.ContextWrapper(null) {
+                override fun getResources(): Resources = resources
+                override fun getApplicationContext(): Context = this
+            }
+        }.getOrNull()
+    }
+
     private fun normalizeHostConfiguredKeyId(value: String): String? = when {
-        value == "abc" -> "S7_key_abc"
-        value == "S7_key_6" -> "S7_key_star"
-        value == "S7_key_7" -> "S7_key_symbol"
-        value == "S7_key_8" -> "S7_key_comma"
+        value.equals("abc", ignoreCase = true) -> "S7_key_abc"
+        value.equals("S1_recycleview", ignoreCase = true) -> "S1_recycleview"
+        value.equals("S7_recycleview", ignoreCase = true) -> "S7_recycleview"
+        value.equals("S7_key_6", ignoreCase = true) -> "S7_key_star"
+        value.equals("S7_key_7", ignoreCase = true) -> "S7_key_symbol"
+        value.equals("S7_key_8", ignoreCase = true) -> "S7_key_comma"
         value.startsWith("S7_key_") -> normalizeConfiguredKeyId(value)
         else -> normalizeConfiguredKeyId(value)
     }
@@ -3203,6 +4406,18 @@ internal object WeTypeResourceHooks {
         val value = mainText.trim()
         if (value.length == 1 && value[0].isLetter()) {
             return "S2_key_${value.lowercase()}"
+        }
+        value.lowercase(Locale.ROOT).let { lower ->
+            when (lower) {
+                "⌫", "删除", "删除键", "delete", "del", "backspace" -> return "S2_key_delete"
+                "↩", "返回", "返回键", "return", "back", "re_enter" -> return "S2_key_return"
+                "⌕", "🔍", "搜索", "搜索键", "search" -> return "S2_key_search"
+                "发送", "发送键", "send" -> return "S2_key_send"
+                "完成", "完成键", "done" -> return "S2_key_done"
+                "确认", "确认键", "confirm" -> return "S2_key_confirm"
+                "↵", "回车", "回车键", "换行", "enter" -> return "S2_key_enter"
+                "space", "空格", "空格键" -> return "S2_key_space"
+            }
         }
         return when (value) {
             "一" -> "S7_key_1"
@@ -3228,11 +4443,21 @@ internal object WeTypeResourceHooks {
     private fun findShortNamedClassByFeature(
         classLoader: ClassLoader,
         packagePrefix: String,
+        featureKey: String,
         knownNames: List<String>,
         feature: (Class<*>) -> Boolean
     ): Class<*>? {
+        val cacheKey = "${hostLookupIdentity()}|$packagePrefix|$featureKey|${knownNames.joinToString(",")}"
+        shortNamedFeatureClassCache[cacheKey]?.let { cachedName ->
+            val cached = loadClassOrNull(cachedName, classLoader)
+            if (cached != null && feature(cached)) return cached
+            shortNamedFeatureClassCache.remove(cacheKey)
+        }
         knownNames.forEach { name ->
-            loadClassOrNull(name, classLoader)?.takeIf(feature)?.let { return it }
+            loadClassOrNull(name, classLoader)?.takeIf(feature)?.let { clazz ->
+                shortNamedFeatureClassCache[cacheKey] = clazz.name
+                return clazz
+            }
         }
         val chars = ('a'..'z').map(Char::toString) + ('0'..'9').map(Char::toString)
         val names = sequence {
@@ -3240,22 +4465,52 @@ internal object WeTypeResourceHooks {
             chars.forEach { first -> chars.forEach { second -> yield(first + second) } }
         }
         names.forEach { shortName ->
-            loadClassOrNull("$packagePrefix.$shortName", classLoader)?.takeIf(feature)?.let { return it }
+            loadClassOrNull("$packagePrefix.$shortName", classLoader)?.takeIf(feature)?.let { clazz ->
+                shortNamedFeatureClassCache[cacheKey] = clazz.name
+                return clazz
+            }
         }
         return null
     }
 
     private fun normalizeConfiguredKeyId(value: String): String? {
-        if (value == "abc") return "S7_key_abc"
-        if (value == "S7_key_6") return "S7_key_star"
-        if (value == "S7_key_7") return "S7_key_symbol"
-        if (value == "S7_key_8") return "S7_key_comma"
+        if (value.equals("abc", ignoreCase = true)) return "S7_key_abc"
+        if (value.equals("S1_recycleview", ignoreCase = true)) return "S1_recycleview"
+        if (value.equals("S7_recycleview", ignoreCase = true)) return "S7_recycleview"
+        if (value.equals("S7_key_6", ignoreCase = true)) return "S7_key_star"
+        if (value.equals("S7_key_7", ignoreCase = true)) return "S7_key_symbol"
+        if (value.equals("S7_key_8", ignoreCase = true)) return "S7_key_comma"
         if (value.startsWith("S2_key_") || value.startsWith("S3_key_") || value.startsWith("S1_key_") ||
             value.startsWith("S7_key_")
         ) return value
         if (value.startsWith("S9_key_")) return value.replaceFirst("S9_key_", "S2_key_")
         if (value.startsWith("S17_key_")) return value.replaceFirst("S17_key_", "S2_key_")
         return null
+    }
+
+    private fun normalizeKeyDisplayRuntimeKeyId(value: String?): String {
+        val keyId = value?.trim().orEmpty()
+        if (keyId.equals("S1_recycleview", ignoreCase = true)) return "S1_recycleview"
+        val normalized = normalizeConfiguredKeyId(keyId) ?: return keyId
+        val marker = normalized.indexOf("_key_")
+        if (marker >= 0) {
+            when (normalized.substring(marker + 5).lowercase(Locale.ROOT)) {
+                "delete", "backspace", "del" -> return "S2_key_delete"
+                "return", "back", "re_enter" -> return "S2_key_return"
+                "search" -> return "S2_key_search"
+                "enter", "newline", "newline_clear" -> return "S2_key_enter"
+                "send" -> return "S2_key_send"
+                "done" -> return "S2_key_done"
+                "confirm" -> return "S2_key_confirm"
+                "space", "spacebar" -> return "S2_key_space"
+            }
+        }
+        return when {
+            normalized.startsWith("S3_key_") -> normalized.replaceFirst("S3_key_", "S2_key_")
+            normalized.startsWith("S9_key_") -> normalized.replaceFirst("S9_key_", "S2_key_")
+            normalized.startsWith("S17_key_") -> normalized.replaceFirst("S17_key_", "S2_key_")
+            else -> normalized
+        }
     }
 
     private fun hookFloatviewRuntimeBindingByFeature() {
@@ -3363,17 +4618,18 @@ internal object WeTypeResourceHooks {
     )
 
     private fun resolveHoverSymbolSelectionMethods(): List<HoverSymbolSelectionCandidate> {
-        val classNames = linkedSetOf<String>()
-        val appInfo = runCatching {
-            val activityThread = Class.forName("android.app.ActivityThread")
-            val application = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
-            application?.applicationInfo
-        }.getOrNull()
-        val paths = buildList {
-            appInfo?.sourceDir?.let(::add)
-            appInfo?.splitSourceDirs?.let(::addAll)
+        val cacheKey = hostLookupIdentity()
+        hoverSymbolSelectionMethodsCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { cached ->
+            if (cached.all { candidate ->
+                    !Modifier.isAbstract(candidate.method.modifiers) &&
+                        !Modifier.isNative(candidate.method.modifiers) &&
+                        View::class.java.isAssignableFrom(candidate.viewGetter.returnType)
+                }
+            ) return cached
+            hoverSymbolSelectionMethodsCache.remove(cacheKey)
         }
-        paths.forEach { path ->
+        val classNames = linkedSetOf<String>()
+        hostDexSourcePaths().forEach { path ->
             runCatching {
                 val dex = DexFile(path)
                 try {
@@ -3394,7 +4650,12 @@ internal object WeTypeResourceHooks {
             .flatMap { owner ->
                 owner.declaredMethods.mapNotNull { method ->
                     val params = method.parameterTypes
-                    if (Modifier.isStatic(method.modifiers) || method.returnType != Void.TYPE ||
+                    if (Modifier.isStatic(method.modifiers) ||
+                        Modifier.isAbstract(method.modifiers) ||
+                        Modifier.isNative(method.modifiers) ||
+                        method.isBridge ||
+                        method.isSynthetic ||
+                        method.returnType != Void.TYPE ||
                         params.size != 3 || params[1] != Int::class.javaPrimitiveType ||
                         params[2] != Boolean::class.javaPrimitiveType || params[0].isPrimitive
                     ) return@mapNotNull null
@@ -3410,6 +4671,7 @@ internal object WeTypeResourceHooks {
                 }
             }
             .distinctBy { it.method.declaringClass.name + "#" + it.method.toGenericString() }
+            .also { hoverSymbolSelectionMethodsCache[cacheKey] = it }
     }
 
     private fun syncHoverSymbolHolderData(holder: Any, viewGetter: Method) {
@@ -3695,6 +4957,7 @@ internal object WeTypeResourceHooks {
             val previewClass = findShortNamedClassByFeature(
                 classLoader,
                 "com.tencent.wetype.plugin.hld.floatview",
+                featureKey = "upper_slide_preview_exact",
                 knownNames = listOf(
                     "com.tencent.wetype.plugin.hld.floatview.u",
                     "com.tencent.wetype.plugin.hld.floatview.v",
@@ -3706,6 +4969,7 @@ internal object WeTypeResourceHooks {
             } ?: findShortNamedClassByFeature(
                 classLoader,
                 "com.tencent.wetype.plugin.hld.floatview",
+                featureKey = "upper_slide_preview_fallback",
                 knownNames = listOf(
                     "com.tencent.wetype.plugin.hld.floatview.u",
                     "com.tencent.wetype.plugin.hld.floatview.v",
@@ -4128,6 +5392,7 @@ internal object WeTypeResourceHooks {
                 ?: error("Failed to load float view dimen config")
             val outlineClass = loadClassOrNull(WETYPE_FLOAT_KEY_OUTLINE_CLASS)
                 ?: error("Failed to load float view outline")
+            val cornerFields = floatingKeyPopupBottomCornerFields(configClass)
             val constructors = outlineClass.declaredConstructors.filter { constructor ->
                 constructor.parameterTypes.any { configClass.isAssignableFrom(it) }
             }
@@ -4139,7 +5404,8 @@ internal object WeTypeResourceHooks {
                     val anchor = param.args.firstOrNull { it is Rect } as? Rect
                     applyFloatingKeyPopupCornerFields(
                         config,
-                        maxSmallRadiusPx = anchor?.width()?.takeIf { it > 0 }?.div(2f)
+                        maxSmallRadiusPx = anchor?.width()?.takeIf { it > 0 }?.div(2f),
+                        cornerFields = cornerFields
                     )
                 }
             }
@@ -4152,13 +5418,13 @@ internal object WeTypeResourceHooks {
 
     private fun applyFloatingKeyPopupCornerFields(
         config: Any,
-        maxSmallRadiusPx: Float? = null
+        maxSmallRadiusPx: Float? = null,
+        cornerFields: List<Field> = floatingKeyPopupBottomCornerFields(config.javaClass)
     ) {
         runCatching {
             val requestedRadius = resolveFloatingKeyPopupBottomCornerPx()
             val smallRadius = clampFloatingKeyPopupCornerPx(requestedRadius, maxSmallRadiusPx)
-            // `d` controls the lower cover. Preserve `c` (body) and `e` (selected layer).
-            config.setFloatField("d", smallRadius)
+            cornerFields.forEach { field -> field.setFloat(config, smallRadius) }
         }.onFailure {
             Log.i("Failed: Apply preview radius fields")
             Log.i(it)
@@ -4169,20 +5435,11 @@ internal object WeTypeResourceHooks {
         runCatching {
             val configClass = loadClassOrNull(WETYPE_FLOAT_KEY_DIMEN_CONFIG_CLASS)
                 ?: error("Failed to load float view dimen config")
-            val coverCornerGetters = configClass.declaredMethods.filter { method ->
-                method.parameterTypes.isEmpty() &&
-                    method.returnType == Float::class.javaPrimitiveType &&
-                    method.name == "i"
-            }
-            val cornerFields = arrayOf("d")
-            val fieldsAvailable = cornerFields.all { fieldName ->
-                runCatching {
-                    configClass.getDeclaredField(fieldName).type == Float::class.javaPrimitiveType
-                }.getOrDefault(false)
-            }
-            if (fieldsAvailable) {
+            val coverCornerGetters = floatingKeyPopupBottomCornerGetters(configClass)
+            val cornerFields = floatingKeyPopupBottomCornerFields(configClass)
+            if (cornerFields.isNotEmpty()) {
                 hookAllConstructors(configClass) { param ->
-                    param.thisObject?.let(::applyFloatingKeyPopupCornerFields)
+                    param.thisObject?.let { applyFloatingKeyPopupCornerFields(it, cornerFields = cornerFields) }
                 }
                 // Some host builds recalculate the lower-cover radius lazily from i() after the
                 // constructor/outline boundary. Keep the verified getter tied to the same key
@@ -4190,12 +5447,17 @@ internal object WeTypeResourceHooks {
                 coverCornerGetters.forEach { method ->
                     method.hookAfter { it.result = clampFloatingKeyPopupCornerPx(resolveFloatingKeyPopupBottomCornerPx()) }
                 }
-                Log.i("Success: Hook FloatViewDimenConfig cover field=d getters=${coverCornerGetters.size}; preserve c/e")
+                Log.i(
+                    "Success: Hook FloatViewDimenConfig semanticFields=" +
+                        "${floatingKeyPopupSemanticBottomCornerFields(configClass).size} " +
+                        "fallbackFields=${floatingKeyPopupObfuscatedBottomCornerFallbackFields(configClass).size} " +
+                        "getters=${coverCornerGetters.size}; preserve c"
+                )
             } else {
                 var getterCount = 0
                 coverCornerGetters.forEach { method ->
-                        method.hookAfter { it.result = clampFloatingKeyPopupCornerPx(resolveFloatingKeyPopupBottomCornerPx()) }
-                        getterCount++
+                    method.hookAfter { it.result = clampFloatingKeyPopupCornerPx(resolveFloatingKeyPopupBottomCornerPx()) }
+                    getterCount++
                 }
                 check(getterCount > 0) { "FloatViewDimenConfig cover corner field not found" }
                 Log.i("Success: Hook FloatViewDimenConfig getter compatibility count=$getterCount")
@@ -4206,6 +5468,59 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun floatingKeyPopupBottomCornerFields(configClass: Class<*>): List<Field> {
+        return floatingKeyPopupSemanticBottomCornerFields(configClass).ifEmpty {
+            floatingKeyPopupObfuscatedBottomCornerFallbackFields(configClass)
+        }
+    }
+
+    private fun floatingKeyPopupSemanticBottomCornerFields(configClass: Class<*>): List<Field> {
+        val roleSignals = listOf("bottom", "lower", "cover", "selected", "small")
+        val geometrySignals = listOf("corner", "radius")
+        return configClass.declaredFields.filter { field ->
+            field.type == Float::class.javaPrimitiveType &&
+                geometrySignals.any { signal -> field.name.contains(signal, ignoreCase = true) } &&
+                roleSignals.any { signal -> field.name.contains(signal, ignoreCase = true) }
+        }.onEach { it.isAccessible = true }
+    }
+
+    private fun floatingKeyPopupObfuscatedBottomCornerFallbackFields(configClass: Class<*>): List<Field> {
+        val fallbackNames = setOf("d", "e")
+        return configClass.declaredFields.filter { field ->
+            field.type == Float::class.javaPrimitiveType && field.name in fallbackNames
+        }.onEach { it.isAccessible = true }
+    }
+
+    private fun floatingKeyPopupBottomCornerGetters(configClass: Class<*>): List<Method> {
+        return floatingKeyPopupSemanticBottomCornerGetters(configClass).ifEmpty {
+            floatingKeyPopupObfuscatedBottomCornerFallbackGetters(configClass)
+        }
+    }
+
+    private fun floatingKeyPopupSemanticBottomCornerGetters(configClass: Class<*>): List<Method> {
+        val names = setOf(
+            "getCoverCorner",
+            "getBottomCorner",
+            "getLowerCorner",
+            "getSelectedCorner",
+            "getSmallCorner"
+        )
+        return configClass.declaredMethods.filter { method ->
+            method.parameterTypes.isEmpty() &&
+            method.returnType == Float::class.javaPrimitiveType &&
+                method.name in names
+        }.onEach { it.isAccessible = true }
+    }
+
+    private fun floatingKeyPopupObfuscatedBottomCornerFallbackGetters(configClass: Class<*>): List<Method> {
+        val names = setOf("i")
+        return configClass.declaredMethods.filter { method ->
+            method.parameterTypes.isEmpty() &&
+                method.returnType == Float::class.javaPrimitiveType &&
+                method.name in names
+        }.onEach { it.isAccessible = true }
+    }
+
     private fun clampFloatingKeyPopupCornerPx(requestedRadius: Float, maxSmallRadiusPx: Float? = null): Float {
         val maxRadius = maxSmallRadiusPx
             ?.let { (it - FLOAT_POPUP_CORNER_SAFE_INSET_PX).coerceAtLeast(0f) }
@@ -4214,7 +5529,7 @@ internal object WeTypeResourceHooks {
     }
 
     private fun resolveFloatingKeyPopupBottomCornerPx(): Float {
-        return resolveKeyboardKeyCornerPx().toFloat()
+        return resolveKeyboardKeyVisualCornerPx().toFloat()
     }
 
     private fun resolveKeyboardKeyCornerPx(): Int {
@@ -4222,6 +5537,20 @@ internal object WeTypeResourceHooks {
         // KeyData.bgCorner is a 1080-wide design coordinate. The final ImeButton getter and popup
         // outline both consume pixels, so convert once through the host utility and share it.
         val designRadius = resolveKeyboardKeyCornerDesignRadius()
+        return convertKeyboardDesignCornerToPx(designRadius).also { cachedKeyboardKeyCornerPx = it }
+    }
+
+    private fun resolveKeyboardKeyCornerDesignRadius(): Int =
+        WeTypeSettings.getKeyCornerRadiusXposed() + KEY_CORNER_BGCORNER_OFFSET
+
+    private fun resolveKeyboardKeyVisualCornerPx(): Int {
+        cachedKeyboardKeyVisualCornerPx.takeIf { it != UNRESOLVED_KEY_CORNER_PX }?.let { return it }
+        return convertKeyboardDesignCornerToPx(WeTypeSettings.getKeyCornerRadiusXposed()).also {
+            cachedKeyboardKeyVisualCornerPx = it
+        }
+    }
+
+    private fun convertKeyboardDesignCornerToPx(designRadius: Int): Int {
         return runCatching {
             val utilClass = loadClassOrNull("com.tencent.wetype.plugin.hld.utils.l1")
                 ?: error("Failed to load WxImeUIUtil")
@@ -4231,15 +5560,15 @@ internal object WeTypeResourceHooks {
             // Raw design units are a safer fallback than density conversion because the keyboard
             // itself also treats this setting as a design-space value.
             designRadius
-        }.also { cachedKeyboardKeyCornerPx = it }
+        }
     }
 
-    private fun resolveKeyboardKeyCornerDesignRadius(): Int =
-        WeTypeSettings.getKeyCornerRadiusXposed() + KEY_CORNER_BGCORNER_OFFSET
-
     fun hookCanvasTextOffset() {
-        // Global Canvas drawText hook removed in v79 for performance.
-        // Text offset feature temporarily disabled.
+        // Canvas.drawText is a global hot path in the IME process. Keep this API as a
+        // compatibility no-op and prefer JSON/key-level adaptations for punctuation layout.
+        if (punctuationOffsetCanvasHookInstalled) return
+        punctuationOffsetCanvasHookInstalled = true
+        Log.i("Diagnostic: punctuation Canvas text offset disabled for keyboard frame performance")
     }
 
     private fun enumerateHostKeyThemeAttrs(): Map<Int, KeyAttrRole> {
@@ -4255,13 +5584,18 @@ internal object WeTypeResourceHooks {
                 val role = when (semantic) {
                     HostKeyThemeAttrPolicy.Role.NormalFill -> KeyAttrRole.NormalFill
                     HostKeyThemeAttrPolicy.Role.FunctionFill -> KeyAttrRole.FunctionFill
-                    HostKeyThemeAttrPolicy.Role.SendFill -> KeyAttrRole.SendFill
+                    HostKeyThemeAttrPolicy.Role.SearchFill,
+                    HostKeyThemeAttrPolicy.Role.SendFill -> KeyAttrRole.ActionFill
                     HostKeyThemeAttrPolicy.Role.ActionFill -> KeyAttrRole.ActionFill
                     HostKeyThemeAttrPolicy.Role.NormalPressed -> KeyAttrRole.NormalPressed
                     HostKeyThemeAttrPolicy.Role.FunctionPressed -> KeyAttrRole.FunctionPressed
+                    HostKeyThemeAttrPolicy.Role.SearchPressed,
+                    HostKeyThemeAttrPolicy.Role.SendPressed -> KeyAttrRole.ActionPressed
                     HostKeyThemeAttrPolicy.Role.ActionPressed -> KeyAttrRole.ActionPressed
                     HostKeyThemeAttrPolicy.Role.NormalShadow -> KeyAttrRole.NormalShadow
                     HostKeyThemeAttrPolicy.Role.FunctionShadow -> KeyAttrRole.FunctionShadow
+                    HostKeyThemeAttrPolicy.Role.SearchShadow,
+                    HostKeyThemeAttrPolicy.Role.SendShadow -> KeyAttrRole.ActionShadow
                     HostKeyThemeAttrPolicy.Role.ActionShadow -> KeyAttrRole.ActionShadow
                     HostKeyThemeAttrPolicy.Role.Border -> KeyAttrRole.Border
                     HostKeyThemeAttrPolicy.Role.Divider -> KeyAttrRole.Divider
@@ -4292,23 +5626,19 @@ internal object WeTypeResourceHooks {
         val groupId = when (role) {
             KeyAttrRole.NormalFill -> if (isDarkMode) DARK_KEY_COLOR_GROUP_ID else LIGHT_KEY_COLOR_GROUP_ID
             KeyAttrRole.FunctionFill -> if (isDarkMode) DARK_FUNCTION_KEY_COLOR_GROUP_ID else LIGHT_FUNCTION_KEY_COLOR_GROUP_ID
-            KeyAttrRole.SendFill -> if (isDarkMode) DARK_SEND_KEY_COLOR_GROUP_ID else LIGHT_SEND_KEY_COLOR_GROUP_ID
             KeyAttrRole.ActionFill -> return ImeActionKeyColorRuntime.colors(resources).normal
             KeyAttrRole.NormalPressed -> return resolvePressedKeyFillColor(resources, normal = true)
             KeyAttrRole.FunctionPressed -> return resolvePressedKeyFillColor(resources, normal = false)
-            KeyAttrRole.SendPressed -> return resolveSendKeyPressedColor(resources)
             KeyAttrRole.ActionPressed -> return ImeActionKeyColorRuntime.colors(resources).pressed
             KeyAttrRole.ActionShadow -> return resolveKeyShadowColor(resources, role)
             KeyAttrRole.NormalShadow,
             KeyAttrRole.FunctionShadow,
-            KeyAttrRole.SendShadow,
             KeyAttrRole.Border,
             KeyAttrRole.Divider -> if (isDarkMode) DARK_KEY_COLOR_GROUP_ID else LIGHT_KEY_COLOR_GROUP_ID
         }
         val resolved = WeTypeSettings.getAppearanceColorXposed(groupId, resources)
         return if (role == KeyAttrRole.NormalFill ||
-            role == KeyAttrRole.FunctionFill ||
-            role == KeyAttrRole.SendFill
+            role == KeyAttrRole.FunctionFill
         ) {
             ImeActionKeyColorRuntime.applyConfiguredFillAlpha(resolved)
         } else {
@@ -4325,9 +5655,6 @@ internal object WeTypeResourceHooks {
         }
     }
 
-    private fun resolveSendKeyPressedColor(resources: Resources): Int =
-        ImeActionKeyColorRuntime.sendKeyPressedColor(isDarkMode(resources), resources)
-
     private fun resolveKeyShadowColor(resources: Resources, role: KeyAttrRole): Int {
         val isDarkMode = resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -4336,11 +5663,6 @@ internal object WeTypeResourceHooks {
             KeyAttrRole.FunctionShadow -> ImeActionKeyColorRuntime.keyShadowColor(
                 isDarkMode,
                 ImeActionKeyRolePolicy.Role.FUNCTION,
-                resources
-            )
-            KeyAttrRole.SendShadow -> ImeActionKeyColorRuntime.keyShadowColor(
-                isDarkMode,
-                ImeActionKeyRolePolicy.Role.SEND,
                 resources
             )
             KeyAttrRole.ActionShadow -> ImeActionKeyColorRuntime.colors(resources).shadow
@@ -4371,23 +5693,23 @@ internal object WeTypeResourceHooks {
     }
 
     private fun resolveKeyReplacement(resources: Resources, role: KeyAttrRole): Int? {
-        if (!ModernActionSettings.isColorBorderAppearanceEnabled()) return null
         val layer = when (role) {
             KeyAttrRole.NormalFill,
             KeyAttrRole.FunctionFill,
-            KeyAttrRole.SendFill,
             KeyAttrRole.ActionFill -> KeySurfaceOwnershipPolicy.Layer.Fill
             KeyAttrRole.NormalPressed,
             KeyAttrRole.FunctionPressed,
-            KeyAttrRole.SendPressed,
             KeyAttrRole.ActionPressed -> KeySurfaceOwnershipPolicy.Layer.PressedFill
             KeyAttrRole.NormalShadow,
             KeyAttrRole.FunctionShadow,
-            KeyAttrRole.SendShadow,
             KeyAttrRole.ActionShadow -> KeySurfaceOwnershipPolicy.Layer.Shadow
             KeyAttrRole.Border,
             KeyAttrRole.Divider -> KeySurfaceOwnershipPolicy.Layer.Border
         }
+        if (!ModernActionSettings.isAppearanceEnabled() ||
+            !WeTypeSettings.isAppearanceEnabledXposed() ||
+            !isKeyReplacementSectionEnabled(layer)
+        ) return null
         // Replace only colors already requested by the host. No extra background drawable is added,
         // so the host remains the shape/state-list/shadow owner while configured fill alpha works.
         if (!KeySurfaceOwnershipPolicy.shouldOverrideHostColor(layer)) return null
@@ -4399,6 +5721,14 @@ internal object WeTypeResourceHooks {
         return resolved
     }
 
+    private fun isKeyReplacementSectionEnabled(layer: KeySurfaceOwnershipPolicy.Layer): Boolean = when (layer) {
+        KeySurfaceOwnershipPolicy.Layer.Fill,
+        KeySurfaceOwnershipPolicy.Layer.PressedFill,
+        KeySurfaceOwnershipPolicy.Layer.Shadow -> ModernActionSettings.isKeyToolbarAppearanceEnabled()
+        KeySurfaceOwnershipPolicy.Layer.Border -> ModernActionSettings.isColorBorderAppearanceEnabled()
+        KeySurfaceOwnershipPolicy.Layer.Foreground -> false
+    }
+
     private fun isDarkMode(resources: Resources): Boolean =
         resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -4407,25 +5737,7 @@ internal object WeTypeResourceHooks {
     private fun candidateBackgroundDarkMode(
         resources: Resources,
         observedHostColor: Int?
-    ): Boolean {
-        val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val configDark = nightMode == Configuration.UI_MODE_NIGHT_YES
-        if (nightMode == Configuration.UI_MODE_NIGHT_YES ||
-            nightMode == Configuration.UI_MODE_NIGHT_NO
-        ) return configDark
-        val color = observedHostColor ?: return configDark
-        if (Color.alpha(color) == 0 && (color and 0x00FFFFFF) == 0) return configDark
-        val luminance = (
-            0.299f * Color.red(color) +
-                0.587f * Color.green(color) +
-                0.114f * Color.blue(color)
-            ) / 255f
-        return when {
-            luminance >= 0.68f -> false
-            luminance <= 0.32f -> true
-            else -> configDark
-        }
-    }
+    ): Boolean = isDarkMode(resources)
 
     private fun applyColorToTypedValue(outValue: TypedValue, color: Int) {
         outValue.type = if (Color.alpha(color) == 0xFF) {
@@ -4450,7 +5762,7 @@ internal object WeTypeResourceHooks {
             colorGetter.hookAfter { param ->
                 if (!ModernActionSettings.isCandidateAppearanceEnabled()) return@hookAfter
                 if (!textClass.isInstance(param.thisObject)) return@hookAfter
-                if (!isBoundCandidateStyleOwner(
+                if (!ensureCandidateStyleOwner(
                         candidate = param.thisObject,
                         expectedId = descriptor.textId,
                         descriptor = descriptor
@@ -4468,6 +5780,13 @@ internal object WeTypeResourceHooks {
             Log.i(it)
         }
     }
+
+    fun areCandidateAppearanceHooksInstalled(): Boolean =
+        candidateTextColorHookInstalled &&
+            candidateBackgroundAlphaHookInstalled &&
+            candidateBackgroundLeftMarginHookInstalled &&
+            candidateBackgroundCornerHookInstalled &&
+            candidatePinyinLeftMarginHookInstalled
 
     private fun isDarkModeOrSystem(resources: Resources?): Boolean =
         (resources ?: Resources.getSystem()).configuration.uiMode and
@@ -4496,6 +5815,7 @@ internal object WeTypeResourceHooks {
         return CandidateBackgroundStyle(
             firstCandidate = firstCandidate,
             darkMode = darkMode,
+            observedHostColor = observedHostColor,
             settingsRevision = WeTypeSettings.xposedSnapshotRevision(),
             color = withForcedAlpha(
                 WeTypeSettings.getCandidateBackgroundColorXposed(
@@ -4536,11 +5856,28 @@ internal object WeTypeResourceHooks {
         val resources = (owner as? View)?.resources ?: candidateStyleResources[owner]
             ?: return current
         val settingsRevision = WeTypeSettings.xposedSnapshotRevision()
-        val darkMode = candidateBackgroundDarkMode(resources, observedHostColor)
+        val effectiveHostColor = observedHostColor ?: current.observedHostColor
+        val darkMode = candidateBackgroundDarkMode(resources, effectiveHostColor)
         if (current.darkMode == darkMode &&
-            current.settingsRevision == settingsRevision
-        ) return current
-        return createCandidateBackgroundStyle(current.firstCandidate, resources, observedHostColor).also {
+            current.settingsRevision == settingsRevision &&
+            (observedHostColor == null || current.observedHostColor == observedHostColor)
+        ) {
+            val expectedColor = withForcedAlpha(
+                WeTypeSettings.getCandidateBackgroundColorXposed(
+                    darkMode,
+                    current.firstCandidate,
+                    resources
+                ),
+                WeTypeSettings.getCandidateBackgroundAlphaXposed(darkMode, current.firstCandidate)
+            )
+            val expectedCorner = WeTypeSettings
+                .getCandidateBackgroundCornerXposed(current.firstCandidate, resources)
+                .roundToInt()
+            if (current.color == expectedColor && current.corner == expectedCorner) {
+                return current
+            }
+        }
+        return createCandidateBackgroundStyle(current.firstCandidate, resources, effectiveHostColor).also {
             candidateBackgroundStyles[owner] = it
         }
     }
@@ -4555,7 +5892,7 @@ internal object WeTypeResourceHooks {
             if (cornerSetter != null) {
                 val cornerGetter = resolveKotlinPropertyGetter(candidateViewClass, "cornerSize")
                 cornerSetter.hookBefore { param ->
-                    if (!isBoundCandidateStyleOwner(
+                    if (!ensureCandidateStyleOwner(
                         candidate = param.thisObject,
                         expectedId = descriptor.containerId,
                         descriptor = descriptor
@@ -4573,7 +5910,7 @@ internal object WeTypeResourceHooks {
                     candidateAppliedCorners[param.thisObject] = corner
                 }
                 resolveCandidateBackgroundDrawMethod(candidateViewClass).hookBefore { param ->
-                    if (!isBoundCandidateStyleOwner(
+                    if (!ensureCandidateStyleOwner(
                             candidate = param.thisObject,
                             expectedId = descriptor.containerId,
                             descriptor = descriptor
@@ -4595,7 +5932,7 @@ internal object WeTypeResourceHooks {
                     it.isAccessible = true
                 }
                 resolveCandidateBackgroundDrawMethod(candidateViewClass).hookBefore { param ->
-                    if (!isBoundCandidateStyleOwner(
+                    if (!ensureCandidateStyleOwner(
                             candidate = param.thisObject,
                             expectedId = descriptor.containerId,
                             descriptor = descriptor
@@ -4641,7 +5978,7 @@ internal object WeTypeResourceHooks {
             resolvers.forEach { resolver ->
                 resolver.hookAfter { param ->
                     val hostColor = param.result as? Int
-                    if (!isBoundCandidateStyleOwner(
+                    if (!ensureCandidateStyleOwner(
                             candidate = param.thisObject,
                             expectedId = descriptor.containerId,
                             descriptor = descriptor
@@ -5407,7 +6744,8 @@ internal object WeTypeResourceHooks {
             return runCatching { decodeCustomToolbarLogoDrawable(cacheFile, resources) }.getOrNull()
         }
         val now = SystemClock.uptimeMillis()
-        if (!NpResourceLifecyclePolicy.shouldAttemptProvider(now, customLogoProviderRetryAfterUptimeMs, false)) return null
+        val retryAfter = customLogoProviderRetryAfterByIdentity[identity] ?: 0L
+        if (!NpResourceLifecyclePolicy.shouldAttemptProvider(now, retryAfter, false)) return null
         val refreshed = runCatching {
             val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -5417,14 +6755,14 @@ internal object WeTypeResourceHooks {
             if (cacheFile.exists()) cacheFile.delete()
             tempFile.renameTo(cacheFile)
         }.onFailure {
-            customLogoProviderRetryAfterUptimeMs = NpResourceLifecyclePolicy.nextProviderRetryAfterUptime(
+            customLogoProviderRetryAfterByIdentity[identity] = NpResourceLifecyclePolicy.nextProviderRetryAfterUptime(
                 SystemClock.uptimeMillis(),
                 hasUsableCustomToolbarLogoDurableCopy(context, identity)
             )
             Log.i("Failed: Refresh custom toolbar logo from provider; using host cache")
             Log.i(it)
         }.getOrDefault(false)
-        if (refreshed) customLogoProviderRetryAfterUptimeMs = 0L
+        if (refreshed) customLogoProviderRetryAfterByIdentity.remove(identity)
         if (!refreshed && (!cacheFile.isFile || cacheFile.length() <= 0L)) return null
         return runCatching { decodeCustomToolbarLogoDrawable(cacheFile, resources) }.getOrNull()
     }
@@ -6038,7 +7376,7 @@ internal object WeTypeResourceHooks {
             clearCandidateItemStyles(itemRoot, descriptor)
             return
         }
-        if (container !is View || !isInCandidateViewTree(container) ||
+        if (container !is View || !acceptsCandidateStyleView(container) ||
             !isCandidateItemOwnedByScrollView(itemRoot, descriptor) ||
             !isCandidateBoundItemContainer(container, descriptor)
         ) {
@@ -6081,6 +7419,91 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun ensureCandidateStyleOwner(
+        candidate: Any?,
+        expectedId: Int?,
+        descriptor: CandidateBindingDescriptor
+    ): Boolean {
+        if (isBoundCandidateStyleOwner(candidate, expectedId, descriptor)) return true
+        val view = candidate as? View ?: return false
+        if (!descriptor.selfViewBaseClass.isInstance(candidate)) return false
+        if (!isCandidateFallbackSelfDrawOwner(view, expectedId, descriptor)) return false
+        val firstCandidate = candidateFallbackFirstState[view]
+            ?: inferFirstCandidateFromTree(view, descriptor)
+            ?: false
+        val resources = view.resources
+        when (expectedId) {
+            descriptor.containerId -> {
+                val style = createCandidateBackgroundStyle(firstCandidate, resources)
+                candidateBackgroundStyles[view] = style
+                candidateStyleResources[view] = resources
+                if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+                    applyCandidateCorner(view, style.corner, descriptor)
+                }
+            }
+            descriptor.textId -> {
+                if (descriptor.textClass?.isInstance(candidate) != true) return false
+                candidateTextStyles[view] = createCandidateTextStyle(firstCandidate, resources)
+                candidateStyleResources[view] = resources
+            }
+            else -> return false
+        }
+        candidateFallbackFirstState[view] = firstCandidate
+        return true
+    }
+
+    private fun isCandidateFallbackSelfDrawOwner(
+        view: View,
+        expectedId: Int?,
+        descriptor: CandidateBindingDescriptor
+    ): Boolean {
+        if (CandidateAppearanceScopePolicy.rejectsViewHint(view.javaClass.name, resourceEntryName(view))) {
+            return false
+        }
+        if (!isInCandidateViewTree(view)) return false
+        val entryName = resourceEntryName(view)
+        return when (expectedId) {
+            descriptor.containerId -> CandidateAppearanceScopePolicy.acceptsCandidateItemContainerByStructure(
+                idMatches = view.id == descriptor.containerId || entryName == null,
+                resourceEntryName = entryName,
+                isTextView = descriptor.textClass?.isInstance(view) == true,
+                isSelfDrawCandidateView = descriptor.selfViewBaseClass.isInstance(view),
+                verifiedCandidateTree = true
+            )
+            descriptor.textId -> CandidateAppearanceScopePolicy.acceptsCandidateItemText(
+                idMatches = view.id == descriptor.textId,
+                resourceEntryName = entryName,
+                isTextView = descriptor.textClass?.isInstance(view) == true
+            )
+            else -> false
+        }
+    }
+
+    private fun inferFirstCandidateFromTree(
+        view: View,
+        descriptor: CandidateBindingDescriptor
+    ): Boolean? {
+        generateSequence(view) { it.parent as? View }
+            .take(6)
+            .forEach { owner ->
+                if (descriptor.itemRootClass.isInstance(owner)) {
+                    val position = runCatching {
+                        descriptor.positionMethod?.invoke(owner) as? Int
+                    }.getOrNull()
+                    if (position != null && position >= 0) return position == 0
+                }
+                ((owner.parent as? ViewGroup)?.takeIf { descriptor.scrollViewClass.isInstance(it) })
+                    ?.let { parent ->
+                        val index = parent.indexOfChild(owner)
+                        if (index >= 0) return index == 0
+                    }
+                candidateBoundItemPositions[owner]?.let { return it == 0 }
+                candidateBackgroundStyles[owner]?.let { return it.firstCandidate }
+                candidateTextStyles[owner]?.let { return it.firstCandidate }
+            }
+        return null
+    }
+
     private fun bindCandidateItemRootBackgroundStyleOwner(
         owner: Any?,
         style: CandidateBackgroundStyle,
@@ -6091,7 +7514,7 @@ internal object WeTypeResourceHooks {
             !descriptor.selfViewBaseClass.isInstance(owner)
         ) return
         val view = owner as? View
-        if (view != null && (!isInCandidateViewTree(view) ||
+        if (view != null && (!acceptsCandidateStyleView(view) ||
                 CandidateAppearanceScopePolicy.rejectsViewHint(
                     view.javaClass.name,
                     resourceEntryName(view)
@@ -6189,18 +7612,21 @@ internal object WeTypeResourceHooks {
         candidateBoundItemPositions.remove(itemRoot)
         candidateItemRootBaseLeftPaddingPx.remove(itemRoot)
         candidateItemRootAppliedLeftPaddingPx.remove(itemRoot)
+        candidateFallbackFirstState.remove(itemRoot)
         runCatching { descriptor.childLookupMethod.invoke(itemRoot, descriptor.containerId) }
             .getOrNull()
             ?.let {
                 restoreCandidateCorner(it, descriptor)
                 candidateBackgroundStyles.remove(it)
                 candidateStyleResources.remove(it)
+                candidateFallbackFirstState.remove(it)
                 candidateOriginalCorners.remove(it)
                 candidateAppliedCorners.remove(it)
             }
         restoreCandidateCorner(itemRoot, descriptor)
         candidateBackgroundStyles.remove(itemRoot)
         candidateStyleResources.remove(itemRoot)
+        candidateFallbackFirstState.remove(itemRoot)
         candidateOriginalCorners.remove(itemRoot)
         candidateAppliedCorners.remove(itemRoot)
         descriptor.textId?.let { textId ->
@@ -6222,7 +7648,7 @@ internal object WeTypeResourceHooks {
         descriptor: CandidateBindingDescriptor
     ): Boolean {
         if (!isCandidateItemContainer(candidate, descriptor)) return false
-        return (candidate as? View)?.let(::isInCandidateViewTree)
+        return (candidate as? View)?.let(::acceptsCandidateStyleView)
             ?: descriptor.selfViewBaseClass.isInstance(candidate)
     }
 
@@ -6271,7 +7697,7 @@ internal object WeTypeResourceHooks {
         descriptor: CandidateBindingDescriptor
     ): Boolean {
         if (!isCandidateItemText(candidate, descriptor)) return false
-        return (candidate as? View)?.let(::isInCandidateViewTree)
+        return (candidate as? View)?.let(::acceptsCandidateStyleView)
             ?: descriptor.textClass?.isInstance(candidate) == true
     }
 
@@ -6302,6 +7728,15 @@ internal object WeTypeResourceHooks {
             candidateScrollViewClass = CANDIDATE_SCROLL_VIEW_CLASS,
             candidateSelfViewPackage = CANDIDATE_SELF_VIEW_PACKAGE
         )
+    }
+
+    private fun acceptsCandidateStyleView(view: View): Boolean {
+        val entryName = resourceEntryName(view)
+        if (CandidateAppearanceScopePolicy.rejectsViewHint(view.javaClass.name, entryName)) {
+            return false
+        }
+        return CandidateAppearanceScopePolicy.hasCandidateItemSemanticResource(entryName) ||
+            isInCandidateViewTree(view)
     }
 
     private fun applyCandidateCorner(
@@ -6422,10 +7857,11 @@ internal object WeTypeResourceHooks {
             candidateBoundItemPositions.clear()
             candidateItemRootBaseLeftPaddingPx.clear()
             candidateItemRootAppliedLeftPaddingPx.clear()
-            candidateBackgroundStyles.clear()
-            candidateTextStyles.clear()
-            candidateStyleResources.clear()
-            candidateOriginalCorners.clear()
+        candidateBackgroundStyles.clear()
+        candidateTextStyles.clear()
+        candidateStyleResources.clear()
+        candidateFallbackFirstState.clear()
+        candidateOriginalCorners.clear()
             candidateAppliedCorners.clear()
         }
         val pinyinViews = linkedSetOf<View>().apply {
@@ -6507,12 +7943,15 @@ internal object WeTypeResourceHooks {
     }
 
     private fun hostDexClassNames(packagePrefix: String): Set<String> {
-        hostDexClassNamesCache[packagePrefix]?.let { return it }
+        val identity = hostLookupIdentity()
+        val cacheKey = "$identity|$packagePrefix"
+        hostDexClassNamesCache[cacheKey]?.let { return it }
         hostDexClassNamesCache.entries.firstOrNull { (cachedPrefix, _) ->
-            packagePrefix.startsWith(cachedPrefix)
+            cachedPrefix.startsWith("$identity|") &&
+                packagePrefix.startsWith(cachedPrefix.substringAfter('|'))
         }?.value?.let { broaderNames ->
             return broaderNames.filterTo(linkedSetOf()) { it.startsWith(packagePrefix) }
-                .also { hostDexClassNamesCache[packagePrefix] = it }
+                .also { hostDexClassNamesCache[cacheKey] = it }
         }
         val classNames = linkedSetOf<String>()
         hostDexSourcePaths().forEach { path ->
@@ -6529,7 +7968,25 @@ internal object WeTypeResourceHooks {
                 }
             }
         }
-        return classNames.toSet().also { hostDexClassNamesCache[packagePrefix] = it }
+        return classNames.toSet().also { hostDexClassNamesCache[cacheKey] = it }
+    }
+
+    private fun hostLookupIdentity(): String {
+        val appInfo = runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val application = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
+            application?.applicationInfo
+        }.getOrNull()
+        val paths = buildList {
+            appInfo?.sourceDir?.let(::add)
+            appInfo?.splitSourceDirs?.let(::addAll)
+        }.filter { it.isNotBlank() }
+            .distinct()
+        if (paths.isEmpty()) return "unavailable:${System.identityHashCode(HookEnvironment.resolveClassLoader(null))}"
+        return paths.joinToString(File.pathSeparator) { path ->
+            val file = File(path)
+            "$path:${runCatching { file.length() }.getOrDefault(-1L)}:${runCatching { file.lastModified() }.getOrDefault(-1L)}"
+        }
     }
 
     private fun hostDexSourcePaths(): List<String> {
@@ -6718,7 +8175,9 @@ internal object WeTypeResourceHooks {
         dynamicColorReplacements: Map<Int, WeTypeAppearanceColorGroup>
     ): Int {
         if (!WeTypeSettings.isAppearanceEnabledXposed()) return color
-        staticColorReplacements[colorResId]?.let { return it }
+        staticColorReplacements[colorResId]?.let {
+            return if (shouldReplaceKeyboardBackgroundDrawable()) it else color
+        }
         val group = dynamicColorReplacements[colorResId] ?: return color
         return resolvedGroupColor(group, color)
     }
@@ -6730,7 +8189,9 @@ internal object WeTypeResourceHooks {
     ): Boolean {
         if (!WeTypeSettings.isAppearanceEnabledXposed()) return false
         val colorResId = typedValue.resourceId.takeIf { it != 0 } ?: return false
-        val replacementColor = staticColorReplacements[colorResId]
+        val replacementColor = staticColorReplacements[colorResId]?.takeIf {
+            shouldReplaceKeyboardBackgroundDrawable()
+        }
             ?: dynamicColorReplacements[colorResId]?.let { group ->
                 resolvedGroupColor(group, typedValue.data)
             }
@@ -6755,6 +8216,7 @@ internal object WeTypeResourceHooks {
         getModuleResources: (Resources) -> Resources
     ): Drawable? {
         if (!WeTypeSettings.isAppearanceEnabledXposed()) return null
+        if (!shouldReplaceKeyboardBackgroundDrawable()) return null
         val replacementResId = drawableReplacements[drawableResId] ?: return null
         val replacementDrawable = runCatching {
             getModuleResources(resources).getDrawable(replacementResId, null)
@@ -6765,6 +8227,12 @@ internal object WeTypeResourceHooks {
         }
         return replacementDrawable.constantState?.newDrawable(resources, theme)?.mutate()
             ?: replacementDrawable.mutate()
+    }
+
+    private fun shouldReplaceKeyboardBackgroundDrawable(): Boolean {
+        if (!ModernActionSettings.isBackgroundAppearanceEnabled()) return false
+        return ModernActionSettings.isWindowBlurEnabled() ||
+            WeTypeSettings.isBackgroundWallpaperEnabledXposed()
     }
 
     private fun createFallbackGradientDrawable(resources: Resources, drawableResId: Int): Drawable {
@@ -6846,6 +8314,7 @@ internal object WeTypeResourceHooks {
         runCatching {
             Resources.Theme::class.java.getMethod("obtainStyledAttributes", IntArray::class.java)
                 .hookAfter { param ->
+                    if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
                     val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
                     val resources = theme.resources
                     val typedArray = param.result as? TypedArray ?: return@hookAfter
@@ -6860,6 +8329,7 @@ internal object WeTypeResourceHooks {
                 Int::class.javaPrimitiveType,
                 IntArray::class.java
             ).hookAfter { param ->
+                if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
                 val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
                 val resources = theme.resources
                 val typedArray = param.result as? TypedArray ?: return@hookAfter
@@ -6876,6 +8346,7 @@ internal object WeTypeResourceHooks {
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType
             ).hookAfter { param ->
+                if (!WeTypeSettings.isAppearanceEnabledXposed()) return@hookAfter
                 val theme = param.thisObject as? Resources.Theme ?: return@hookAfter
                 val resources = theme.resources
                 val typedArray = param.result as? TypedArray ?: return@hookAfter
