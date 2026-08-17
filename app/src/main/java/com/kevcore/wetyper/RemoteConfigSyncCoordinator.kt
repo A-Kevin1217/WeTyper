@@ -22,7 +22,7 @@ internal object RemoteConfigSyncCoordinator {
     @Volatile private var service: XposedService? = null
     private val syncLock = Any()
     private val resourceFingerprints = HashMap<String, String>()
-    private val groups = listOf("wetype_settings", "swipe_actions", "wetyper_activation")
+    private val groups = linkedSetOf("wetype_settings", "swipe_actions", "wetyper_activation")
 
     fun bind(bound: XposedService): Boolean = synchronized(syncLock) {
         if (!supportsRemoteConfig(bound)) {
@@ -44,8 +44,18 @@ internal object RemoteConfigSyncCoordinator {
 
     fun isBound(): Boolean = service != null
 
-    fun sync(context: Context, revision: Long, requestId: String): Result {
+    fun sync(context: Context, revision: Long, requestId: String): Result =
+        sync(context, revision, requestId, groups)
+
+    fun sync(
+        context: Context,
+        revision: Long,
+        requestId: String,
+        requestedGroups: Set<String>
+    ): Result {
         val effectiveRevision = maxOf(revision, 1L)
+        val selectedGroups = requestedGroups.filterTo(linkedSetOf()) { it in groups }
+            .ifEmpty { groups }
         if (!isUserUnlocked(context)) {
             Log.i(
                 "WeTyperRemotePrefs",
@@ -69,7 +79,7 @@ internal object RemoteConfigSyncCoordinator {
                 return@synchronized Result(effectiveRevision, requestId, false)
             }
             runCatching {
-                val committed = groups.all { group ->
+                val committed = selectedGroups.all { group ->
                     val local = ActionConfig.namedPrefs(context, group)
                     if (group == "swipe_actions" &&
                         !local.edit().putLong("config_version", effectiveRevision).commit()
@@ -78,11 +88,12 @@ internal object RemoteConfigSyncCoordinator {
                     }
                     copy(local, remote.getRemotePreferences(group))
                 }
-                val resourcesCommitted = committed && syncRemoteResources(context, remote)
+                val resourcesCommitted = committed &&
+                    ("swipe_actions" !in selectedGroups || syncRemoteResources(context, remote))
                 Log.i(
                     "WeTyperRemotePrefs",
                     "remote commit=$committed resources=$resourcesCommitted " +
-                        "revision=$effectiveRevision id=$requestId"
+                        "groups=${selectedGroups.joinToString()} revision=$effectiveRevision id=$requestId"
                 )
                 Result(effectiveRevision, requestId, committed, resourcesCommitted)
             }.getOrElse { throwable ->
@@ -155,10 +166,23 @@ internal object RemoteConfigSyncCoordinator {
 
     private fun syncRemoteResources(context: Context, remote: XposedService): Boolean {
         val preferences = ActionConfig.namedPrefs(context, "swipe_actions")
+        val syncState = ActionConfig.namedPrefs(context, REMOTE_RESOURCE_STATE_PREFS)
+        val remoteFiles = runCatching { remote.listRemoteFiles().toSet() }
+            .onFailure { throwable ->
+                Log.w("WeTyperRemotePrefs", "Failed to inspect existing remote resources", throwable)
+            }
+            .getOrNull()
         return REMOTE_RESOURCES.all { resource ->
             val source = File(preferences.getString(resource.pathKey, null).orEmpty())
             val fingerprint = resourceFingerprint(resource, source)
-            if (resourceFingerprints[resource.remoteName] == fingerprint) {
+            val cachedFingerprint = resourceFingerprints[resource.remoteName]
+                ?: syncState.getString(resourceFingerprintKey(resource.remoteName), null)
+            val expectsFile = fingerprint.startsWith("file:")
+            val remoteStateMatches = remoteFiles?.let { files ->
+                if (expectsFile) resource.remoteName in files else resource.remoteName !in files
+            } ?: false
+            if (cachedFingerprint == fingerprint && remoteStateMatches) {
+                resourceFingerprints[resource.remoteName] = fingerprint
                 return@all true
             }
             val synced = runCatching {
@@ -175,7 +199,10 @@ internal object RemoteConfigSyncCoordinator {
                     remote.openRemoteFile(resource.remoteName).use { descriptor ->
                         FileInputStream(source).use { input ->
                             FileOutputStream(descriptor.fileDescriptor).use { output ->
+                                output.channel.truncate(0L)
+                                output.channel.position(0L)
                                 input.copyTo(output)
+                                output.flush()
                                 output.fd.sync()
                             }
                         }
@@ -189,10 +216,18 @@ internal object RemoteConfigSyncCoordinator {
                     throwable
                 )
             }.getOrDefault(false)
-            if (synced) resourceFingerprints[resource.remoteName] = fingerprint
+            if (synced) {
+                resourceFingerprints[resource.remoteName] = fingerprint
+                syncState.edit()
+                    .putString(resourceFingerprintKey(resource.remoteName), fingerprint)
+                    .apply()
+            }
             synced
         }
     }
+
+    private fun resourceFingerprintKey(remoteName: String): String =
+        "resource.$remoteName"
 
     private fun resourceFingerprint(resource: RemoteResource, source: File): String = when {
         !source.isFile || source.length() <= 0L || !source.canRead() -> "absent"
@@ -220,4 +255,6 @@ internal object RemoteConfigSyncCoordinator {
     ) + KeyFeedbackSlot.values().map { slot ->
         RemoteResource(ModernFeedbackRuntime.remoteSoundName(slot), slot.pathKey(), sound = true)
     }
+
+    private const val REMOTE_RESOURCE_STATE_PREFS = "wetyper_remote_resource_state"
 }

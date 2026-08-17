@@ -98,17 +98,16 @@ class SwipeLabelOffsetContractTest {
     }
 
     @Test
-    fun punctuationOffsetHookIsActiveOnlyWhenOffsetDiffersFromHostDefaults() {
+    fun punctuationOffsetHookUsesOnlyItsExplicitPersistedGate() {
         val config = java.io.File("src/main/java/com/kmodules/wxswipe/ActionConfig.java").readText()
         val method = config.substring(
             config.indexOf("static boolean isPunctOffsetEnabledForHook()"),
             config.indexOf("static int getPunctOffsetXForHook()")
         )
-        assertTrue(method.contains("boolean hasOffsetOverride = getPunctOffsetXForHook() != DEFAULT_PUNCT_OFFSET_X"))
-        assertTrue(method.contains("getPunctOffsetYForHook() != DEFAULT_PUNCT_OFFSET_Y"))
-        assertTrue(method.contains("getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED) &&"))
-        assertTrue(method.contains("hasOffsetOverride"))
-        assertFalse(method.contains("return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED);"))
+        assertTrue(method.contains("return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED);"))
+        assertFalse(method.contains("hasOffsetOverride"))
+        assertFalse(method.contains("getPunctOffsetXForHook() != DEFAULT_PUNCT_OFFSET_X"))
+        assertFalse(method.contains("getPunctOffsetYForHook() != DEFAULT_PUNCT_OFFSET_Y"))
     }
 }
 

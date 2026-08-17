@@ -12,8 +12,10 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Native libxposed API 102 entry.
@@ -21,17 +23,32 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 class ModernModuleEntry : XposedModule() {
     private val mainHook = MainHook()
     private val activeTargets = LinkedHashMap<String, ActiveTargetState>()
+    private val defaultClassLoaders = ConcurrentHashMap<String, ClassLoader>()
+    private val runtimeClassLoaders = ConcurrentHashMap<String, ClassLoader>()
     private var processName: String? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
         HookEnvironment.attach(ModernXposedBackend(this))
         mainHook.initModern(moduleApplicationInfo.sourceDir)
+        ModernXposedServiceBridge.register(mainHook::onModernRemotePreferencesAvailable)
         log(Log.INFO, TAG, "API 102 module loaded process=$processName")
+    }
+
+    override fun onPackageLoaded(param: PackageLoadedParam) {
+        defaultClassLoaders[param.packageName] = param.defaultClassLoader
+        log(
+            Log.INFO,
+            TAG,
+            "API 101/102 package loaded package=${param.packageName} " +
+                "defaultLoader=${param.defaultClassLoader.javaClass.name}"
+        )
     }
 
     override fun onPackageReady(param: PackageReadyParam) {
         try {
+            defaultClassLoaders[param.packageName] = param.defaultClassLoader
+            runtimeClassLoaders[param.packageName] = param.classLoader
             val readyProcessName = processName
                 ?.takeUnless { it.isBlank() }
                 ?: Application.getProcessName()
@@ -45,6 +62,7 @@ class ModernModuleEntry : XposedModule() {
                 recordActiveTarget(param, readyProcessName)
             } else {
                 removeActiveTarget(param.packageName)
+                runtimeClassLoaders.remove(param.packageName)
             }
             log(Log.INFO, TAG, "Native package=${param.packageName} process=$readyProcessName reason=${target.reason}")
         } catch (throwable: Throwable) {
@@ -58,9 +76,13 @@ class ModernModuleEntry : XposedModule() {
                 ActiveTargetState(
                     packageName = ANDROID_PACKAGE,
                     processName = ANDROID_PACKAGE,
-                    sourceDir = null
+                    sourceDir = null,
+                    publicSourceDir = null,
+                    splitSourceDirs = null,
+                    splitPublicSourceDirs = null
                 )
             )
+            runtimeClassLoaders[ANDROID_PACKAGE] = param.classLoader
             mainHook.handleModernPackage(
                 ANDROID_PACKAGE,
                 ANDROID_PACKAGE,
@@ -85,6 +107,7 @@ class ModernModuleEntry : XposedModule() {
         processName = param.processName
         HookEnvironment.attach(ModernXposedBackend(this))
         mainHook.initModern(moduleApplicationInfo.sourceDir)
+        ModernXposedServiceBridge.register(mainHook::onModernRemotePreferencesAvailable)
 
         val targets = (param.savedInstanceState as? Bundle).toActiveTargets()
         synchronized(activeTargets) {
@@ -99,11 +122,13 @@ class ModernModuleEntry : XposedModule() {
 
         targets.forEach { target ->
             runCatching {
+                val classLoader = resolveHotReloadClassLoader(target, param.oldHookHandles)
+                runtimeClassLoaders[target.packageName] = classLoader
                 mainHook.handleModernPackage(
                     target.packageName,
                     target.processName.ifBlank { param.processName },
                     target.applicationInfo(),
-                    resolveHotReloadClassLoader(target, param.oldHookHandles)
+                    classLoader
                 )
             }.onFailure { throwable ->
                 log(Log.ERROR, TAG, "Failed hot reload target=${target.packageName}", throwable)
@@ -130,19 +155,25 @@ class ModernModuleEntry : XposedModule() {
             ActiveTargetState(
                 packageName = param.packageName,
                 processName = targetProcessName,
-                sourceDir = param.applicationInfo.sourceDir
+                sourceDir = param.applicationInfo.sourceDir,
+                publicSourceDir = param.applicationInfo.publicSourceDir,
+                splitSourceDirs = param.applicationInfo.splitSourceDirs?.clone(),
+                splitPublicSourceDirs = param.applicationInfo.splitPublicSourceDirs?.clone()
             )
         )
     }
 
     private fun activeTargetsBundle(): Bundle {
         val snapshot = synchronized(activeTargets) { activeTargets.values.toList() }
-        return Bundle(snapshot.size * 3 + 1).apply {
+        return Bundle(snapshot.size * 7 + 1).apply {
             putInt(STATE_TARGET_COUNT, snapshot.size)
             snapshot.forEachIndexed { index, target ->
                 putString("$STATE_PACKAGE_NAME.$index", target.packageName)
                 putString("$STATE_PROCESS_NAME.$index", target.processName)
                 putString("$STATE_SOURCE_DIR.$index", target.sourceDir)
+                putString("$STATE_PUBLIC_SOURCE_DIR.$index", target.publicSourceDir)
+                putStringArray("$STATE_SPLIT_SOURCE_DIRS.$index", target.splitSourceDirs)
+                putStringArray("$STATE_SPLIT_PUBLIC_SOURCE_DIRS.$index", target.splitPublicSourceDirs)
             }
         }
     }
@@ -156,19 +187,29 @@ class ModernModuleEntry : XposedModule() {
             ActiveTargetState(
                 packageName = packageName,
                 processName = getString("$STATE_PROCESS_NAME.$index").orEmpty(),
-                sourceDir = getString("$STATE_SOURCE_DIR.$index")
+                sourceDir = getString("$STATE_SOURCE_DIR.$index"),
+                publicSourceDir = getString("$STATE_PUBLIC_SOURCE_DIR.$index"),
+                splitSourceDirs = getStringArray("$STATE_SPLIT_SOURCE_DIRS.$index"),
+                splitPublicSourceDirs = getStringArray("$STATE_SPLIT_PUBLIC_SOURCE_DIRS.$index")
             )
         }
     }
 
     private fun ActiveTargetState.applicationInfo(): ApplicationInfo? {
         val target = this
-        return sourceDir?.takeUnless { it.isBlank() }?.let { path ->
-            ApplicationInfo().apply {
-                packageName = target.packageName
-                sourceDir = path
-                publicSourceDir = path
-            }
+        if (sourceDir.isNullOrBlank() &&
+            publicSourceDir.isNullOrBlank() &&
+            splitSourceDirs.isNullOrEmpty() &&
+            splitPublicSourceDirs.isNullOrEmpty()
+        ) {
+            return null
+        }
+        return ApplicationInfo().apply {
+            packageName = target.packageName
+            sourceDir = target.sourceDir
+            publicSourceDir = target.publicSourceDir ?: target.sourceDir
+            splitSourceDirs = target.splitSourceDirs?.clone()
+            splitPublicSourceDirs = target.splitPublicSourceDirs?.clone()
         }
     }
 
@@ -176,6 +217,9 @@ class ModernModuleEntry : XposedModule() {
         target: ActiveTargetState,
         oldHandles: List<XposedInterface.HookHandle>
     ): ClassLoader {
+        currentApplicationClassLoader(target)?.let { return it }
+        runtimeClassLoaders[target.packageName]?.let { return it }
+
         val targetPrefix = target.packageName.takeIf { it != ANDROID_PACKAGE }
         val matchedLoader = oldHandles.asSequence()
             .map { handle -> handle.executable.declaringClass }
@@ -184,6 +228,11 @@ class ModernModuleEntry : XposedModule() {
             }
             ?.classLoader
         if (matchedLoader != null) return matchedLoader
+
+        defaultClassLoaders[target.packageName]?.let { return it }
+        Thread.currentThread().contextClassLoader?.let { loader ->
+            if (!loader.javaClass.name.contains("BootClassLoader")) return loader
+        }
 
         val appLoader = oldHandles.asSequence()
             .mapNotNull { handle -> handle.executable.declaringClass.classLoader }
@@ -194,10 +243,25 @@ class ModernModuleEntry : XposedModule() {
         return appLoader ?: ClassLoader.getSystemClassLoader()
     }
 
+    private fun currentApplicationClassLoader(target: ActiveTargetState): ClassLoader? {
+        if (target.packageName == ANDROID_PACKAGE) return null
+        val application = runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val currentApplication = activityThread.getDeclaredMethod("currentApplication")
+            currentApplication.isAccessible = true
+            currentApplication.invoke(null) as? Application
+        }.getOrNull() ?: return null
+        if (application.packageName != target.packageName) return null
+        return application.classLoader
+    }
+
     private data class ActiveTargetState(
         val packageName: String,
         val processName: String,
-        val sourceDir: String?
+        val sourceDir: String?,
+        val publicSourceDir: String?,
+        val splitSourceDirs: Array<String>?,
+        val splitPublicSourceDirs: Array<String>?
     )
 
     private companion object {
@@ -207,6 +271,8 @@ class ModernModuleEntry : XposedModule() {
         const val STATE_PACKAGE_NAME = "package_name"
         const val STATE_PROCESS_NAME = "process_name"
         const val STATE_SOURCE_DIR = "source_dir"
-
+        const val STATE_PUBLIC_SOURCE_DIR = "public_source_dir"
+        const val STATE_SPLIT_SOURCE_DIRS = "split_source_dirs"
+        const val STATE_SPLIT_PUBLIC_SOURCE_DIRS = "split_public_source_dirs"
     }
 }

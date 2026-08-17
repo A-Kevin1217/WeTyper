@@ -36,9 +36,11 @@ internal object SettingsCrashDiagnostics {
     private val materialRetryEvents = AtomicInteger(0)
     private val materialInitializationKeys = linkedSetOf<String>()
 
-    fun install(context: Context, sharedPreferences: SharedPreferences) {
+    fun install(context: Context, sharedPreferences: SharedPreferences? = null) {
         appContext = context.applicationContext ?: context
-        prefs = sharedPreferences
+        if (sharedPreferences != null) {
+            prefs = sharedPreferences
+        }
         startupUptimeMs = SystemClock.uptimeMillis()
         lastLifecycleUptimeMs = startupUptimeMs
         if (installed) return
@@ -51,6 +53,10 @@ internal object SettingsCrashDiagnostics {
             }
         }
         installed = true
+    }
+
+    fun attachPreferences(sharedPreferences: SharedPreferences) {
+        prefs = sharedPreferences
     }
 
     fun recordEvent(event: String) {

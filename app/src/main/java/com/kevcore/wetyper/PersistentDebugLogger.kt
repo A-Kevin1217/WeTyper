@@ -138,6 +138,59 @@ object PersistentDebugLogger {
         stopAndArchive("uncaught-exception")
     }
 
+    /**
+     * Flushes the current session and publishes it as a zip without disabling future logging.
+     *
+     * This is user initiated from the module details page and is expected to run on an I/O
+     * dispatcher. Holding the logger lock keeps a new writer from being opened while the closed
+     * session is being collected.
+     */
+    @JvmStatic
+    fun archiveCurrentSession(): Boolean {
+        if (appContext == null) return false
+        return synchronized(lock) {
+            if (enabled) {
+                queue.addLast(formatLine("INFO", "Diagnostic", "manual debug archive requested"))
+            }
+            while (queue.isNotEmpty()) {
+                writeLineLocked(queue.removeFirst())
+            }
+            closeWriterLocked()
+            archivePreviousSessionsTransactional()
+        }
+    }
+
+    /**
+     * Removes raw logs, completed archives, and interrupted pending archives.
+     *
+     * Callers run this on an I/O dispatcher. Appends briefly wait on [lock], so clearing cannot
+     * race a writer and leave a partially deleted session behind.
+     */
+    @JvmStatic
+    fun clearStoredLogs(): Boolean {
+        val context = appContext ?: return false
+        val cleared = synchronized(lock) {
+            queue.clear()
+            closeWriterLocked()
+            runCatching {
+                val resolver = context.contentResolver
+                val entries = buildList {
+                    addAll(queryMedia(resolver, "$DISPLAY_NAME_PREFIX%", MIME_TYPE))
+                    addAll(queryMedia(resolver, "$ARCHIVE_PREFIX%", ARCHIVE_MIME_TYPE))
+                    addAll(queryMedia(resolver, "$TEMP_ARCHIVE_PREFIX%", ARCHIVE_MIME_TYPE))
+                }.distinctBy { it.uri }
+                entries.forEach { entry ->
+                    check(resolver.delete(entry.uri, null, null) >= 1) {
+                        "Unable to delete ${entry.name}"
+                    }
+                }
+                sessionIndex = 0
+                true
+            }.getOrDefault(false)
+        }
+        return cleared
+    }
+
     @JvmStatic
     fun append(level: String, message: Any?) {
         append(level, level, message, null)
@@ -202,15 +255,15 @@ object PersistentDebugLogger {
 
     private data class MediaLog(val uri: Uri, val name: String, val size: Long, val modified: Long)
 
-    private fun archivePreviousSessionsTransactional() {
-        val context = appContext ?: return
+    private fun archivePreviousSessionsTransactional(): Boolean {
+        val context = appContext ?: return false
         val resolver = context.contentResolver
         val currentName = synchronized(lock) { writerDisplayName }
         val logs = queryMedia(resolver, "$DISPLAY_NAME_PREFIX%", MIME_TYPE)
             .filter { it.name.endsWith(".log") && it.name != currentName }
         if (logs.isEmpty()) {
             enforceArchiveLimit(resolver)
-            return
+            return true
         }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val tempName = "$TEMP_ARCHIVE_PREFIX$stamp.zip"
@@ -221,9 +274,9 @@ object PersistentDebugLogger {
             put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val archiveUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+        val archiveUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
         var published = false
-        try {
+        return try {
             resolver.openOutputStream(archiveUri, "w")?.use { output ->
                 ZipOutputStream(BufferedOutputStream(output)).use { zip ->
                     logs.forEach { log ->
@@ -257,8 +310,10 @@ object PersistentDebugLogger {
             logs.forEach { resolver.delete(it.uri, null, null) }
             cleanupPendingArchives(resolver, except = archiveUri)
             enforceArchiveLimit(resolver)
+            true
         } catch (_: Throwable) {
             if (!published) runCatching { resolver.delete(archiveUri, null, null) }
+            published
         }
     }
 

@@ -16,7 +16,7 @@ internal enum class KeyFeedbackSlot(val id: String, val title: String) {
     fun pathKey() = "sound_slot_${id}_path"
     fun nameKey() = "sound_slot_${id}_name"
     fun volumeKey() = "sound_slot_${id}_volume"
-    val defaultEnabled: Boolean get() = this == NORMAL
+    val defaultEnabled: Boolean get() = false
 
     companion object {
         fun classify(keyId: String?): KeyFeedbackSlot {
@@ -37,12 +37,12 @@ internal enum class KeyFeedbackSlot(val id: String, val title: String) {
 }
 
 internal enum class HapticFeedbackSlot(val id: String, val title: String, val defaultEnabled: Boolean) {
-    NORMAL("normal", "普通键", true),
-    SPACE("space", "空格", true),
-    DELETE("delete", "删除", true),
-    CONFIRM("confirm", "发送/回车", true),
-    MODE_SWITCH("mode_switch", "模式切换", true),
-    PUNCTUATION("punctuation", "标点", true),
+    NORMAL("normal", "普通键", false),
+    SPACE("space", "空格", false),
+    DELETE("delete", "删除", false),
+    CONFIRM("confirm", "发送/回车", false),
+    MODE_SWITCH("mode_switch", "模式切换", false),
+    PUNCTUATION("punctuation", "标点", false),
     CANDIDATE("candidate", "候选/工具区", false);
 
     fun enabledKey() = "haptic_slot_${id}_enabled"

@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 object SilentBackgroundPreference {
     const val KEY = "silent_background_enabled"
     const val UPDATED_AT_KEY = "silent_background_updated_at"
-    const val DEFAULT = true
+    const val DEFAULT = false
 
     fun read(preferences: SharedPreferences): Boolean =
         preferences.getBoolean(KEY, DEFAULT)

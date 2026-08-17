@@ -135,7 +135,7 @@ class OppoBottomBarPolicyTest {
     }
     @Test fun firstInitializationPersistsOneDecisionAndNeverOverwritesExistingChoice() {
         val firstTarget = OppoBottomBarPolicy.initializationDecision(null, false, true, false)
-        assertEquals(true, firstTarget.enabledToPersist)
+        assertEquals(false, firstTarget.enabledToPersist)
         assertTrue(firstTarget.markInitialized)
         assertFalse(firstTarget.disableMiui)
         val firstNonTarget = OppoBottomBarPolicy.initializationDecision(null, false, false, false)
@@ -151,10 +151,10 @@ class OppoBottomBarPolicyTest {
         assertFalse(afterExplicitOff.markInitialized)
         assertFalse(afterExplicitOff.disableMiui)
     }
-    @Test fun automaticEnableDisablesMiuiButExistingChoiceNeverMutatesMiui() {
+    @Test fun firstRunNeverAutoEnablesOrMutatesMiui() {
         val automatic = OppoBottomBarPolicy.initializationDecision(null, false, true, true)
-        assertEquals(true, automatic.enabledToPersist)
-        assertTrue(automatic.disableMiui)
+        assertEquals(false, automatic.enabledToPersist)
+        assertFalse(automatic.disableMiui)
         val existingTrue = OppoBottomBarPolicy.initializationDecision(true, false, true, true)
         assertEquals(null, existingTrue.enabledToPersist)
         assertFalse(existingTrue.disableMiui)

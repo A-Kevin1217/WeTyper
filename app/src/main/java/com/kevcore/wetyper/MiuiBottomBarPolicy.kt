@@ -54,8 +54,8 @@ internal object MiuiBottomBarPolicy {
         if (alreadyInitialized) return InitializationDecision(null, false, false)
         if (existingEnabled != null) return InitializationDecision(null, false, true)
         return InitializationDecision(
-            enabledToPersist = targetDevice,
-            disableOppo = targetDevice && oppoEnabled,
+            enabledToPersist = false,
+            disableOppo = false,
             markInitialized = true
         )
     }

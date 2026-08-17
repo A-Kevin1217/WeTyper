@@ -262,6 +262,12 @@ class MainHook {
         clearTransientRuntimeState()
     }
 
+    fun onModernRemotePreferencesAvailable() {
+        val activatedBefore = ModernActionSettings.isModuleActivated()
+        bindModernPreferences()
+        ModernConfigReloadHooks.onRemotePreferencesAvailable(activatedBefore)
+    }
+
     fun rememberEmbeddedModuleCandidate(apkPath: String?) {
         ModuleRuntime.updateModuleApkPathFromEmbeddedCandidate(apkPath)
     }
@@ -1371,81 +1377,101 @@ class MainHook {
     }
 
     private fun hookActivationHeartbeat(sourcePackage: String, processName: String) {
-        findMethod("android.app.Application") {
-            name == "attach" && parameterTypes.sameAs(Context::class.java)
-        }.hookAfter { param ->
-            val context = param.args[0] as? Context ?: return@hookAfter
-            rememberHostContext(context)
-            ModernActionSettings.bindHookContext(context)
-            ModernConfigReloadHooks.bindProcess(
-                context,
-                runCatching { modulePath }.getOrNull(),
-                processName
-            )
-            if (processName.endsWith(":hld")) {
-                WeTypeClipboardHistoryHostBridge.install(context, context.classLoader)
-                HostRuntimeDefaultsHostBridge.install(context)
-            }
-            if (com.kevcore.wetyper.NetworkAccessGuard.isAppNetworkBlocked(context)) {
-                com.kevcore.wetyper.ActivationService.clearActivation(context)
-                com.kevcore.wetyper.ActivationService.syncActivationToHookConfig(context, false)
-                runCatching {
-                    context.sendBroadcast(
-                        android.content.Intent("com.kevcore.wetyper.action.RESTART_IME")
-                            .setPackage(sourcePackage)
-                            .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND)
+        val attachToken = "activationHeartbeat:Application.attach:$sourcePackage:$processName"
+        if (installedHookTokens.add(attachToken)) {
+            runCatching {
+                findMethod("android.app.Application") {
+                    name == "attach" && parameterTypes.sameAs(Context::class.java)
+                }.hookAfter { param ->
+                    val context = param.args[0] as? Context ?: return@hookAfter
+                    rememberHostContext(context)
+                    ModernActionSettings.bindHookContext(context)
+                    ModernConfigReloadHooks.bindProcess(
+                        context,
+                        runCatching { modulePath }.getOrNull(),
+                        processName
                     )
+                    if (processName.endsWith(":hld")) {
+                        WeTypeClipboardHistoryHostBridge.install(context, context.classLoader)
+                        HostRuntimeDefaultsHostBridge.install(context)
+                    }
+                    if (com.kevcore.wetyper.NetworkAccessGuard.isAppNetworkBlocked(context)) {
+                        com.kevcore.wetyper.ActivationService.clearActivation(context)
+                        com.kevcore.wetyper.ActivationService.syncActivationToHookConfig(context, false)
+                        runCatching {
+                            context.sendBroadcast(
+                                android.content.Intent("com.kevcore.wetyper.action.RESTART_IME")
+                                    .setPackage(sourcePackage)
+                                    .addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND)
+                            )
+                        }
+                        Log.i("Success: Revoke activation because network permission/app-op is disabled")
+                        return@hookAfter
+                    }
+                    if (!com.kevcore.wetyper.ActivationService.hasValidatedNetwork(context) &&
+                        com.kevcore.wetyper.ActivationService.isLongOfflineExpired(context)
+                    ) {
+                        Log.i("Diagnostic: Preserve activation while offline/backend verification is unavailable")
+                    }
+                    WeTypeSettings.configureHostOriginalDefaults(context)
+                    if (ModernActionSettings.isModuleActivated()) {
+                        WeTypeSettings.ensureHostSnapshot(context)
+                    }
+                    installActivatedWeTypeFeatureHooks(sourcePackage, processName, "application-attach")
+                    notifyActivationHeartbeat(context, sourcePackage)
                 }
-                Log.i("Success: Revoke activation because network permission/app-op is disabled")
-                return@hookAfter
+            }.onFailure {
+                installedHookTokens.remove(attachToken)
+                Log.i("Failed: Hook activation heartbeat Application.attach")
+                Log.i(it)
             }
-            if (!com.kevcore.wetyper.ActivationService.hasValidatedNetwork(context) &&
-                com.kevcore.wetyper.ActivationService.isLongOfflineExpired(context)
-            ) {
-                Log.i("Diagnostic: Preserve activation while offline/backend verification is unavailable")
-            }
-            WeTypeSettings.configureHostOriginalDefaults(context)
-            if (ModernActionSettings.isModuleActivated()) {
-                WeTypeSettings.ensureHostSnapshot(context)
-            }
-            installActivatedWeTypeFeatureHooks(sourcePackage, processName, "application-attach")
-            notifyActivationHeartbeat(context, sourcePackage)
         }
 
-        findMethod("android.inputmethodservice.InputMethodService") {
-            name == "onStartInputView" && parameterTypes.size == 2
-        }.hookAfter { param ->
-            val service = param.thisObject as? InputMethodService ?: return@hookAfter
-            if (service.packageName != sourcePackage) return@hookAfter
-            rememberHostContext(service)
-            ModernActionSettings.bindHookContext(service)
-            ModernConfigReloadHooks.bindProcess(
-                service,
-                runCatching { modulePath }.getOrNull(),
-                processName
-            )
-            if (ModernActionSettings.shouldInstallSwipeTouchHooks() ||
-                ModernActionSettings.shouldInstallClickFeedbackHook()
-            ) {
-                ModernSwipeHooks.bindImeService(service)
-            } else if (ModernActionSettings.isPanelBehaviorEnabled()) {
-                ModernPanelHooks.bindImeService(service)
-            }
-            ModernConfigReloadHooks.bindImeService(service)
-            ModernConfigReloadHooks.markImeReady("onStartInputView")
-            ModernActivationRevalidator.bind(service)
-            if (ModernActionSettings.isModuleActivated()) {
-                WeTypeSettings.configureHostOriginalDefaults(service)
-                WeTypeSettings.ensureHostSnapshot(service)
-                if (ModernActionSettings.shouldInstallCandidateHooks()) {
-                    installDeferredCandidateHooks(
-                        sourcePackage = sourcePackage,
-                        processName = processName,
-                        classLoader = HookEnvironment.resolveClassLoader(null)
+        val inputViewToken =
+            "activationHeartbeat:InputMethodService.onStartInputView:$sourcePackage:$processName"
+        if (installedHookTokens.add(inputViewToken)) {
+            runCatching {
+                findMethod("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInputView" && parameterTypes.size == 2
+                }.hookAfter { param ->
+                    val service = param.thisObject as? InputMethodService ?: return@hookAfter
+                    if (service.packageName != sourcePackage) return@hookAfter
+                    rememberHostContext(service)
+                    ModernActionSettings.bindHookContext(service)
+                    ModernConfigReloadHooks.bindProcess(
+                        service,
+                        runCatching { modulePath }.getOrNull(),
+                        processName
                     )
+                    if (ModernActionSettings.shouldInstallSwipeTouchHooks() ||
+                        ModernActionSettings.shouldInstallClickFeedbackHook()
+                    ) {
+                        ModernSwipeHooks.bindImeService(service)
+                    } else if (ModernActionSettings.isPanelBehaviorEnabled()) {
+                        ModernPanelHooks.bindImeService(service)
+                    }
+                    ModernConfigReloadHooks.bindImeService(service)
+                    ModernConfigReloadHooks.markImeReady("onStartInputView")
+                    ModernActivationRevalidator.bind(service)
+                    installActivatedWeTypeFeatureHooks(sourcePackage, processName, "onStartInputView")
+                    if (ModernActionSettings.isModuleActivated()) {
+                        WeTypeSettings.configureHostOriginalDefaults(service)
+                        WeTypeSettings.ensureHostSnapshot(service)
+                        if (ModernActionSettings.shouldInstallCandidateHooks()) {
+                            installDeferredCandidateHooks(
+                                sourcePackage = sourcePackage,
+                                processName = processName,
+                                classLoader = HookEnvironment.resolveClassLoader(null)
+                            )
+                        }
+                    }
+                    notifyActivationHeartbeat(service, sourcePackage)
                 }
+            }.onFailure {
+                installedHookTokens.remove(inputViewToken)
+                Log.i("Failed: Hook activation heartbeat InputMethodService.onStartInputView")
+                Log.i(it)
             }
-            notifyActivationHeartbeat(service, sourcePackage)
         }
     }
 

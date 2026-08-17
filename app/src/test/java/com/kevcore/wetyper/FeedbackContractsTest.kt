@@ -14,8 +14,7 @@ class FeedbackModelsTest {
         assertEquals(KeyFeedbackSlot.SEND, KeyFeedbackSlot.classify("send_enter"))
         assertEquals(KeyFeedbackSlot.DELETE, KeyFeedbackSlot.classify("backspace_delete"))
         assertEquals(5, KeyFeedbackSlot.values().map { it.enabledKey() }.distinct().size)
-        assertTrue(KeyFeedbackSlot.NORMAL.defaultEnabled)
-        assertTrue(KeyFeedbackSlot.values().filterNot { it == KeyFeedbackSlot.NORMAL }.none { it.defaultEnabled })
+        assertTrue(KeyFeedbackSlot.values().none { it.defaultEnabled })
     }
     @Test fun hapticSlotKeysAndClassificationAreStable() {
         assertEquals(HapticFeedbackSlot.NORMAL, HapticFeedbackSlot.classify("S2_key_a"))
@@ -47,7 +46,6 @@ class FeedbackModelsTest {
         val models = java.io.File("src/main/java/com/kevcore/wetyper/FeedbackModels.kt").readText()
         assertFalse(source.contains("migrateLegacyHapticSlots"))
         assertFalse(source.contains("migrateActionDefaults"))
-        assertFalse(source.contains("legacyHapticType"))
         assertFalse(models.contains("HapticSlotMigrationPolicy"))
     }
     @Test fun hapticCurveIsSanitizedAndConvertedToWaveform() {

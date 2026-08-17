@@ -665,9 +665,8 @@ object ModernActionSettings {
             }
             val snapshot = buildKeyDisplayReplacementSnapshot()
             keyDisplayReplacementSnapshot = snapshot
-            val enabled = snapshot.isNotEmpty()
-            keyDisplayCustomizationEnabledCache = enabled
-            enabled
+            keyDisplayCustomizationEnabledCache = true
+            true
         }
     }
 
@@ -683,17 +682,15 @@ object ModernActionSettings {
             }
             val snapshot = buildKeyDisplayColorSnapshot()
             keyDisplayColorSnapshot = snapshot
-            val enabled = snapshot.isNotEmpty()
-            keyDisplayColorActiveCache = enabled
-            enabled
+            keyDisplayColorActiveCache = true
+            true
         }
     }
 
     fun isKeyLayoutCustomizationActive(): Boolean {
         if (!isModuleActivated() || !isKeyDisplayAppearanceEnabled()) return false
         keyLayoutCustomizationEnabledCache?.let { return it }
-        val enabled = ActionConfig.isKeyLayoutCustomizationEnabledForHook() &&
-            keyLayoutPatchSnapshot() != null
+        val enabled = ActionConfig.isKeyLayoutCustomizationEnabledForHook()
         keyLayoutCustomizationEnabledCache = enabled
         return enabled
     }

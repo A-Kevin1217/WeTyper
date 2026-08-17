@@ -6,6 +6,8 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log as AndroidLog
 import android.view.View
+import com.kevcore.wetyper.ModernXposedServiceBridge
+import com.kevcore.wetyper.PersistentDebugLogger
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
@@ -14,7 +16,6 @@ import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
-import com.kevcore.wetyper.PersistentDebugLogger
 
 private data class ClassCacheKey(
     val name: String,
@@ -60,16 +61,27 @@ object HookEnvironment {
     internal fun backend(): XposedHookBackend =
         backend ?: error("Xposed backend is not attached")
 
-    fun remotePreferences(name: String): SharedPreferences = backend().remotePreferences(name)
+    fun remotePreferences(name: String): SharedPreferences =
+        remotePreferencesOrNull(name)
+            ?: error("Remote preferences are unavailable: $name")
 
     fun remotePreferencesOrNull(name: String): SharedPreferences? =
-        runCatching { backend?.remotePreferences(name) }.getOrNull()
+        ModernXposedServiceBridge.remotePreferencesOrNull(name)
+            ?: runCatching { backend?.remotePreferences(name) }.getOrNull()
 
-    fun openRemoteFile(name: String): ParcelFileDescriptor = backend().openRemoteFile(name)
+    fun openRemoteFile(name: String): ParcelFileDescriptor =
+        ModernXposedServiceBridge.openRemoteFileOrNull(name)
+            ?: runCatching { backend?.openRemoteFile(name) }.getOrNull()
+            ?: error("Remote file is unavailable: $name")
 
-    fun listRemoteFiles(): Array<String> = backend().listRemoteFiles()
+    fun listRemoteFiles(): Array<String> {
+        ModernXposedServiceBridge.listRemoteFilesOrNull()?.let { return it }
+        return runCatching { backend?.listRemoteFiles() }.getOrNull() ?: emptyArray()
+    }
 
-    fun supportsRemoteResources(): Boolean = backend?.supportsRemoteResources() == true
+    fun supportsRemoteResources(): Boolean =
+        backend?.supportsRemoteResources() == true ||
+            ModernXposedServiceBridge.isRemoteAccessAvailable()
 
     fun prepareForHotReload() {
         cancelTrackedCallbacks()

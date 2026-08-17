@@ -82,6 +82,15 @@ class SettingsBackgroundSamplingPolicyTest {
         assertTrue(guide.contains("欢迎使用 WeTyper"))
         assertTrue(guide.contains("激活 WeTyper"))
         assertTrue(guide.contains("权限与环境"))
+        assertTrue(guide.contains("title = \"Root 权限\""))
+        assertTrue(guide.contains("title = \"Shizuku 权限\""))
+        assertTrue(guide.contains("permissionState.requiredChecksSatisfied"))
+        val networkItem = guide
+            .substringAfter("title = \"网络访问\"")
+            .substringBefore("title = \"文件导入导出\"")
+        assertTrue(networkItem.contains("requiredLabel = \"必要\""))
+        assertTrue(networkItem.contains("status = if (permissionState.networkGranted) \"已满足\" else \"权限缺失\""))
+        assertFalse(networkItem.contains("requiredLabel = \"按需\""))
         assertTrue(guide.contains("设置完成"))
         assertTrue(guide.contains("使用前请确认"))
         assertTrue(guide.contains("FirstInstallGuideActivationPage"))
@@ -190,6 +199,31 @@ class SettingsBottomBarInteractionContractTest {
         assertTrue(bottom.contains("selectedPosition = indicatorPosition"))
         assertTrue(bottom.contains("val visualSelectedIndex = indicatorPosition.roundToInt()"))
         assertTrue(bottom.contains("val pull = (indicatorPosition - displayedPosition).coerceIn(-1f, 1f)"))
+    }
+
+    @Test fun tapsAnimateDirectlyAndDragReleaseHandsOffWithoutJumpingBack() {
+        val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
+            .substringBefore("private fun bottomBarEffectLabel(")
+        assertFalse(bottom.contains("pointerSelection"))
+        assertFalse(bottom.contains("releaseVelocityItems"))
+        assertTrue(bottom.contains("val releaseSelection = remember {"))
+        assertTrue(bottom.contains("fun settleSelectionFrom(from: Float, targetIndex: Int)"))
+        assertTrue(bottom.contains("releaseSelection.snapTo(from.coerceIn"))
+        assertTrue(bottom.contains("releaseSelection.animateTo("))
+        assertTrue(bottom.contains("settleSelectionFrom(previewPosition, latestIndex)"))
+        assertTrue(bottom.contains("if (releaseSelectionActive) {"))
+        assertTrue(bottom.contains("settleSelectionFrom(releaseSelection.value, index)"))
+        assertTrue(bottom.contains("} else {\n                            onSelect(index)"))
+    }
+
+    @Test fun selectedCapsuleIsCenteredOnceAndSelectionMotionOnlyChangesHorizontalPosition() {
+        val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
+            .substringBefore("private fun bottomBarEffectLabel(")
+        assertTrue(bottom.contains("contentAlignment = Alignment.CenterStart"))
+        assertTrue(bottom.contains(".align(Alignment.CenterStart)"))
+        assertTrue(bottom.contains(".offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), 0) }"))
+        assertFalse(bottom.contains("val capsuleTopInset ="))
+        assertFalse(bottom.contains("capsuleTopInset.roundToPx()"))
     }
 }
 
@@ -471,7 +505,9 @@ class SettingsGroupLockPolicyTest {
 class SettingsIdentityAndHapticResponsiveContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun aboutIdentityHasOneTitlebarOwnerAcrossNarrowAndWideWidths() {
-        assertTrue(settings.contains("AboutTitleBarIdentityActions(colors, onOpenAboutUrl)"))
+        assertTrue(settings.contains("AboutTitleBarIdentityActions("))
+        assertTrue(settings.contains("onLogoDoubleClick = onAboutLogoDoubleClick"))
+        assertTrue(settings.contains(".combinedClickable("))
         assertTrue(settings.contains("if (maxWidth >= 760.dp)"))
         val actions = settings.substringAfter("private fun ProjectCommunityTextLinkGrid(")
             .substringBefore("private fun ExperimentalFeaturesOverviewCard(")

@@ -15,11 +15,21 @@ class ShizukuImeRestartController(
     private val context: Context,
     private val onStatus: (SettingsTopbarStatusPolicy.Publication) -> Unit
 ) {
+    data class PermissionSnapshot(
+        val serviceRunning: Boolean,
+        val authorized: Boolean,
+        val error: String? = null
+    )
+
     companion object {
         const val REQUEST_CODE = 2241
         private const val KEY_AUTH_GENERATION = "shizuku_auth_generation"
         private const val KEY_AUTH_PHASE = "shizuku_auth_phase"
         private const val KEY_PENDING_RESTART_IME = "shizuku_pending_restart_ime"
+
+        fun rootPermissionGranted(): Boolean? = runCatching {
+            if (Shell.getCachedShell()?.isRoot == true) true else Shell.isAppGrantedRoot()
+        }.getOrNull()
     }
 
     private data class RootAttempt(
@@ -136,6 +146,15 @@ class ShizukuImeRestartController(
         !runCatching { Shizuku.pingBinder() }.getOrDefault(false) -> "Shizuku 未运行或服务未连接"
         runCatching { Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED }.getOrDefault(false) -> "Shizuku 已授权"
         else -> "Shizuku 未授权（需要用户主动授权）"
+    }
+
+    fun permissionSnapshot(): PermissionSnapshot {
+        val probe = probeShizuku()
+        return PermissionSnapshot(
+            serviceRunning = probe.binderReady,
+            authorized = probe.usable,
+            error = probe.error
+        )
     }
 
     fun requestPermissionFromStatusCapsule(pendingImeId: String? = null) {

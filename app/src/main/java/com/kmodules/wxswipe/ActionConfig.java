@@ -273,20 +273,20 @@ final class ActionConfig {
     static final String KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH = "bottom_bar_custom_recent_icon_path";
     static final String KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME = "bottom_bar_custom_recent_icon_name";
 
-    static final boolean DEFAULT_MODULE_USER_ENABLED = true;
+    static final boolean DEFAULT_MODULE_USER_ENABLED = false;
     static final boolean DEFAULT_DEBUG_LOG_ENABLED = false;
     static final boolean DEFAULT_UI_APPEARANCE_ENABLED = false;
-    static final boolean DEFAULT_UI_APPEARANCE_WINDOW_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_POPUP_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_KEY_DISPLAY_ENABLED = true;
-    static final boolean DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED = true;
+    static final boolean DEFAULT_UI_APPEARANCE_WINDOW_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_BACKGROUND_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_CANDIDATE_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_POPUP_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_TOOLBAR_ICON_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_KEY_TOOLBAR_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_COLOR_BORDER_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_KEY_DISPLAY_ENABLED = false;
+    static final boolean DEFAULT_UI_APPEARANCE_LOGO_FONT_ENABLED = false;
     static final int DEFAULT_UI_BRAND_COLOR = 0x9F3D85FE;
     static final boolean DEFAULT_UI_BRAND_COLOR_DIRECT = true;
     static final int DEFAULT_UI_CANDIDATE_COLOR_LIGHT = 0xFF000000;
@@ -395,11 +395,11 @@ final class ActionConfig {
     static final int DEFAULT_UI_EXPANDED_DELETE_BG_CORNER = 18;
     static final int MAX_UI_EXPANDED_BG_CORNER = 128;
     static final int DEFAULT_UI_TOOLBAR_ICON_BG_OPACITY = 150;
-    static final boolean DEFAULT_UI_LOGO_ENABLED = true;
+    static final boolean DEFAULT_UI_LOGO_ENABLED = false;
     static final boolean DEFAULT_UI_LOGO_HIDE_ENABLED = false;
     static final boolean DEFAULT_UI_FORCE_P_LOGO_ENABLED = false;
     static final int DEFAULT_UI_LOGO_COLOR = DEFAULT_UI_BRAND_COLOR;
-    static final boolean DEFAULT_UI_PANEL_HIDE_ENABLED = true;
+    static final boolean DEFAULT_UI_PANEL_HIDE_ENABLED = false;
     static final boolean DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED = false;
     static final boolean DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED = false;
     static final boolean DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED = false;
@@ -410,12 +410,12 @@ final class ActionConfig {
     static final boolean DEFAULT_UI_CUSTOM_LOGO_ENABLED = false;
     static final String DEFAULT_UI_CUSTOM_LOGO_PATH = "";
     static final String DEFAULT_UI_CUSTOM_LOGO_NAME = "未选择";
-    static final boolean DEFAULT_UI_WINDOW_BLUR_ENABLED = true;
+    static final boolean DEFAULT_UI_WINDOW_BLUR_ENABLED = false;
     static final int DEFAULT_UI_WINDOW_BLUR_RADIUS = 60;
     static final int DEFAULT_UI_WINDOW_CORNER_RADIUS = 28;
-    static final boolean DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED = true;
+    static final boolean DEFAULT_UI_EDGE_HIGHLIGHT_ENABLED = false;
     static final int DEFAULT_UI_EDGE_HIGHLIGHT_INTENSITY = 80;
-    static final boolean DEFAULT_SWIPE_LABEL_ENABLED = true;
+    static final boolean DEFAULT_SWIPE_LABEL_ENABLED = false;
     static final int DEFAULT_SWIPE_LABEL_TEXT_SIZE = 10;
     static final int DEFAULT_UP_SWIPE_LABEL_OFFSET_X = 0;
     static final int DEFAULT_UP_SWIPE_LABEL_OFFSET_Y = 0;
@@ -441,18 +441,18 @@ final class ActionConfig {
     static final int DEFAULT_HAPTIC_UP_DURATION_MS = 12;
     static final int DEFAULT_HAPTIC_DOWN_STRENGTH = 140;
     static final int DEFAULT_HAPTIC_UP_STRENGTH = 90;
-    static final boolean DEFAULT_SOUND_ENABLED = true;
+    static final boolean DEFAULT_SOUND_ENABLED = false;
     static final boolean DEFAULT_MIUI_BOTTOM_ENABLED = false;
-    static final boolean DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT = true;
-    static final boolean DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE = true;
-    static final boolean DEFAULT_MIUI_BOTTOM_WHITELIST = true;
+    static final boolean DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT = false;
+    static final boolean DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE = false;
+    static final boolean DEFAULT_MIUI_BOTTOM_WHITELIST = false;
     static final boolean DEFAULT_MIUI_BOTTOM_COLOR_ENABLED = false;
-    static final boolean DEFAULT_MIUI_BOTTOM_AUTO_COLOR = true;
+    static final boolean DEFAULT_MIUI_BOTTOM_AUTO_COLOR = false;
     static final int DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR = 24;
     static final int DEFAULT_MIUI_BOTTOM_COLOR_BLEND = 100;
-    static final boolean DEFAULT_MIUI_BOTTOM_DISABLE_XIAOAI = true;
-    static final boolean DEFAULT_MIUI_BOTTOM_LOAD_DEX = true;
-    static final boolean DEFAULT_MIUI_BOTTOM_PHONE_WINDOW = true;
+    static final boolean DEFAULT_MIUI_BOTTOM_DISABLE_XIAOAI = false;
+    static final boolean DEFAULT_MIUI_BOTTOM_LOAD_DEX = false;
+    static final boolean DEFAULT_MIUI_BOTTOM_PHONE_WINDOW = false;
     static final int DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR = 0xFF006A4E;
     static final boolean DEFAULT_OPPO_BOTTOM_ENABLED = false;
     static final int DEFAULT_BOTTOM_BAR_ICON_PRESET = SystemBottomBarIconPolicy.PRESET_OFF;
@@ -1005,12 +1005,8 @@ final class ActionConfig {
         if (KEY_KEY_DISPLAY_COLOR_ENABLED.equals(key)) return DEFAULT_KEY_DISPLAY_COLOR_ENABLED;
         if (KEY_KEY_LAYOUT_ENABLED.equals(key)) return DEFAULT_KEY_LAYOUT_ENABLED;
         if (KEY_PUNCT_OFFSET_ENABLED.equals(key)) return DEFAULT_PUNCT_OFFSET_ENABLED;
-        if (key != null && key.startsWith(KEY_SOUND_SLOT_PREFIX) && key.endsWith("_enabled")) {
-            return "sound_slot_normal_enabled".equals(key);
-        }
-        if (key != null && key.startsWith(KEY_HAPTIC_SLOT_PREFIX) && key.endsWith("_enabled")) {
-            return !"haptic_slot_candidate_enabled".equals(key);
-        }
+        if (key != null && key.startsWith(KEY_SOUND_SLOT_PREFIX) && key.endsWith("_enabled")) return false;
+        if (key != null && key.startsWith(KEY_HAPTIC_SLOT_PREFIX) && key.endsWith("_enabled")) return false;
         return fallback;
     }
 
@@ -2214,10 +2210,7 @@ final class ActionConfig {
     }
 
     static boolean isPunctOffsetEnabledForHook() {
-        boolean hasOffsetOverride = getPunctOffsetXForHook() != DEFAULT_PUNCT_OFFSET_X ||
-                getPunctOffsetYForHook() != DEFAULT_PUNCT_OFFSET_Y;
-        return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED) &&
-                hasOffsetOverride;
+        return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED);
     }
 
     static int getPunctOffsetXForHook() {

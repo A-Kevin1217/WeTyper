@@ -29,6 +29,9 @@ object ModernConfigReloadHooks {
     private var registeredContext: Context? = null
 
     @Volatile
+    private var registeredBindingKey: String? = null
+
+    @Volatile
     private var registeredPreferenceContext: Context? = null
 
     @Volatile
@@ -98,9 +101,47 @@ object ModernConfigReloadHooks {
         featureHookInstaller = installer
     }
 
+    fun onRemotePreferencesAvailable(activatedBefore: Boolean) {
+        reloadHandler.post {
+            runCatching {
+                WeTypeSettings.reloadXposedPreferences()
+                ModernActionSettings.invalidateRuntimeCaches()
+                WeTypeResourceHooks.clearLightweightRuntimeCaches()
+                ModernKeyLabelHooks.onConfigReload()
+                ModernSwipeHooks.onConfigReload()
+
+                val activatedAfter = ModernActionSettings.isModuleActivated()
+                if (activatedAfter && (!activatedBefore || !featureHooksInstalled)) {
+                    reconcileFeatureHooksAfterReload("remote-service-bind")
+                }
+                if (activatedAfter && ModernActionSettings.isAppearanceEnabled()) {
+                    WeTypeResourceHooks.onAppearanceRuntimeReloaded()
+                }
+                Log.i(
+                    "Success: Modern remote preferences rebound process=$processName " +
+                        "activated=$activatedBefore->$activatedAfter hooks=$featureHooksInstalled"
+                )
+            }.onFailure { throwable ->
+                Log.i("Failed: Apply late Modern remote preferences process=$processName")
+                Log.i(throwable)
+            }
+        }
+    }
+
+    @Synchronized
     fun bindProcess(context: Context, moduleApkPath: String?, currentProcessName: String) {
         val credentialContext = context.applicationContext ?: context
         val appContext = ActionConfig.deviceProtectedAppContext(credentialContext)
+        val bindingKey = "${appContext.packageName}|${appContext.applicationInfo.uid}|$currentProcessName"
+        if (currentProcessName.endsWith(":hld") &&
+            registeredBindingKey == bindingKey &&
+            receiver != null
+        ) {
+            if (registeredPreferenceContext == null) {
+                registeredPreferenceContext = credentialContext
+            }
+            return
+        }
         val resolvedModulePath = ModuleRuntime.resolveModuleApkPath() ?: moduleApkPath
         loadedModulePath = resolvedModulePath
         loadedModuleStamp = moduleStamp(resolvedModulePath)
@@ -121,9 +162,9 @@ object ModernConfigReloadHooks {
             Log.i("Diagnostic: Skip Modern config receiver outside IME process=$currentProcessName; persistent logger follows debug switch")
             return
         }
-        if (registeredContext === appContext && receiver != null) return
         registeredContext?.let(::unregister)
         registeredContext = appContext
+        registeredBindingKey = bindingKey
         registeredPreferenceContext = credentialContext
         restorePendingReady(credentialContext)
         register(appContext)
@@ -604,6 +645,7 @@ object ModernConfigReloadHooks {
         reloadHandler.removeCallbacks(applyPendingReload)
         pendingReloadIntent = null
         receiver = null
+        registeredBindingKey = null
     }
 
     private fun moduleStamp(path: String?): String {

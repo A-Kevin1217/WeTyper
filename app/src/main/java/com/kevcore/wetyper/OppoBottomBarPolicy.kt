@@ -91,7 +91,7 @@ internal object OppoBottomBarPolicy {
     }
 
     /**
-     * Decides the only write allowed during startup initialization.
+     * Records first-run initialization without enabling the user-owned switch.
      * An existing switch value is authoritative, including explicit false.
      */
     fun initializationDecision(
@@ -103,8 +103,8 @@ internal object OppoBottomBarPolicy {
         if (alreadyInitialized) return InitializationDecision(null, false, false)
         if (existingEnabled != null) return InitializationDecision(null, false, true)
         return InitializationDecision(
-            enabledToPersist = targetDevice,
-            disableMiui = targetDevice && miuiEnabled,
+            enabledToPersist = false,
+            disableMiui = false,
             markInitialized = true
         )
     }

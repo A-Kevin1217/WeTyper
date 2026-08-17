@@ -580,14 +580,17 @@ class Api102RemoteConfigLifecycleContractTest {
         assertTrue(coordinator.contains("XposedService.PROP_CAP_REMOTE"))
     }
 
-    @Test fun settingsSyncsRemoteStateBeforeSendingReloadBroadcast() {
+    @Test fun settingsSyncsRemoteStateOffMainBeforeSendingReloadBroadcast() {
         val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
         val broadcastStart = settings.indexOf("fun broadcast(\n")
         val broadcastEnd = settings.indexOf("\n    fun setWallpaperLocalState", broadcastStart)
         val broadcast = settings.substring(broadcastStart, broadcastEnd)
-        assertTrue(broadcast.indexOf("RemoteConfigSyncCoordinator.sync(context, revision, requestId)") <
-            broadcast.indexOf("context.sendBroadcast"))
-        assertTrue(settings.contains("RemoteConfigSyncCoordinator.sync(\n            this,"))
+        assertTrue(
+            broadcast.indexOf("app.syncRemoteConfigurationAsync(\"settings-action-broadcast\"") <
+                broadcast.indexOf("sendReload()")
+        )
+        assertTrue(settings.contains("app.syncRemoteConfigurationAsync(\"settings-startup-broadcast\""))
+        assertTrue(settings.contains("withContext(Dispatchers.IO)"))
     }
 
     @Test fun coordinatorUsesDeltaPreferencesAndResourceFingerprints() {
@@ -600,9 +603,9 @@ class Api102RemoteConfigLifecycleContractTest {
 }
 // Source: SilentBackgroundPreferenceTest.kt
 class SilentBackgroundPreferenceTest {
-    @Test fun readDefaultsToSilentBackgroundEnabledAndWriteStoresTimestamp() {
+    @Test fun readDefaultsToSilentBackgroundDisabledAndWriteStoresTimestamp() {
         val prefs = MemoryPreferences()
-        assertTrue(SilentBackgroundPreference.read(prefs))
+        assertFalse(SilentBackgroundPreference.read(prefs))
         assertTrue(SilentBackgroundPreference.write(prefs, enabled = false, updatedAt = 42L))
         assertFalse(SilentBackgroundPreference.read(prefs))
         assertEquals(42L, prefs.getLong(SilentBackgroundPreference.UPDATED_AT_KEY, 0L))

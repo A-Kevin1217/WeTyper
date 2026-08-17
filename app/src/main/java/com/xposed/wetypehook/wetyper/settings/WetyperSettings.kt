@@ -172,7 +172,7 @@ object WeTypeSettings {
     const val MAX_CORNER_RADIUS = DEFAULT_CORNER_RADIUS * 2
     const val DEFAULT_KEY_CORNER_RADIUS = 10
     const val MAX_KEY_CORNER_RADIUS = 60
-    const val DEFAULT_EDGE_HIGHLIGHT_ENABLED = true
+    const val DEFAULT_EDGE_HIGHLIGHT_ENABLED = false
     const val DEFAULT_EDGE_HIGHLIGHT_INTENSITY = 80
     const val DEFAULT_CANDIDATE_BACKGROUND_ALPHA = 255
     const val DEFAULT_CANDIDATE_BACKGROUND_ALPHA_LIGHT = DEFAULT_CANDIDATE_BACKGROUND_ALPHA
@@ -228,14 +228,14 @@ object WeTypeSettings {
     const val DEFAULT_EXPANDED_DELETE_BG_CORNER = 18
     const val MAX_EXPANDED_BG_CORNER = 128
     const val DEFAULT_TOOLBAR_ICON_BG_OPACITY = 150
-    const val DEFAULT_DISABLE_HOT_UPDATE = true
-    const val DEFAULT_LOGO_ENABLED = true
+    const val DEFAULT_DISABLE_HOT_UPDATE = false
+    const val DEFAULT_LOGO_ENABLED = false
     const val DEFAULT_LOGO_HIDE_ENABLED = false
     const val DEFAULT_FORCE_P_LOGO_ENABLED = false
     const val DEFAULT_CUSTOM_LOGO_ENABLED = false
     const val DEFAULT_CUSTOM_LOGO_PATH = ""
     const val DEFAULT_CUSTOM_LOGO_NAME = "未选择"
-    const val DEFAULT_PANEL_HIDE_ENABLED = true
+    const val DEFAULT_PANEL_HIDE_ENABLED = false
     const val DEFAULT_SYSTEM_FONT_ENABLED = false
     const val DEFAULT_CUSTOM_FONT_ENABLED = false
     const val DEFAULT_CUSTOM_FONT_PATH = ""
@@ -1668,7 +1668,7 @@ object WeTypeSettings {
         editor.commit()
         val committedPrefs = appPreferences(context)
         cachedXposedSnapshot = Snapshot(
-            appearanceEnabled = committedPrefs.getBoolean(KEY_APPEARANCE_ENABLED, true),
+            appearanceEnabled = committedPrefs.getBoolean(KEY_APPEARANCE_ENABLED, false),
             lightColor = lightColor,
             darkColor = darkColor,
             backgroundColorCount = backgroundColorCount.coerceIn(1, 3),
@@ -1790,7 +1790,7 @@ object WeTypeSettings {
                 .getOrElse { runCatching { getInt(key, fallback.toInt()).toFloat() }.getOrDefault(fallback) }
         }
         return Snapshot(
-            appearanceEnabled = getBoolean(KEY_APPEARANCE_ENABLED, true),
+            appearanceEnabled = getBoolean(KEY_APPEARANCE_ENABLED, false),
             lightColor = getInt(KEY_LIGHT_COLOR, DEFAULT_LIGHT_COLOR),
             darkColor = getInt(KEY_DARK_COLOR, DEFAULT_DARK_COLOR),
             backgroundColorCount = getInt(KEY_BACKGROUND_COLOR_COUNT, DEFAULT_BACKGROUND_COLOR_COUNT).coerceIn(1, 3),

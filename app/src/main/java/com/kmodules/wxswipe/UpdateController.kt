@@ -41,7 +41,7 @@ object UpdateController {
     }
 
     fun isBlockedBySettings(context: Context): Boolean =
-        ActionConfig.prefs(context).getBoolean("disable_hot_update", true)
+        ActionConfig.prefs(context).getBoolean("disable_hot_update", false)
 
     fun currentVersionCode(context: Context): Long {
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)

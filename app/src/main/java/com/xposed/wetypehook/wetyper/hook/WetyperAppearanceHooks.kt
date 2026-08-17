@@ -70,6 +70,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -77,10 +78,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val WETYPE_BLUR_APPLY_MAX_RETRY = 10
+private const val WETYPE_BLUR_APPLY_MAX_RETRY = 5
 private const val WETYPE_HLD_SERVICE_CLASS = "com.tencent.wetype.plugin.hld.WxHldService"
 private const val WETYPE_BACKGROUND_SETTLE_RETRY = 3
-private const val WETYPE_BACKGROUND_RETRY_DELAY_MS = 48L
+private const val WETYPE_BACKGROUND_RETRY_DELAY_MS = 32L
 private const val WETYPE_COLLAPSED_IME_HEIGHT_THRESHOLD_PX = 2
 private const val WETYPE_HARDWARE_VIEW_CLASS_PREFIX = "com.tencent.wetype.plugin.hld.hardware."
 private const val WETYPE_FLOAT_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.float."
@@ -92,6 +93,8 @@ private const val WETYPE_PANEL_DIAG_TAG = "WeTyperDiag"
 private const val WETYPE_NUMERIC_OWNER_DIAG_LIMIT = 4
 private const val WETYPE_WINDOW_BLUR_REFRESH_DEDUP_MS = 120L
 private const val WETYPE_WINDOW_BLUR_COALESCE_DELAY_MS = 48L
+private const val WETYPE_WINDOW_STAGE_DEDUP_MS = 24L
+private const val WETYPE_WALLPAPER_RETRY_DELAY_MS = 2_000L
 private const val WETYPE_OVERLAY_MANAGED_VISIBILITY_TAG_KEY = 0x57545901
 private const val WETYPE_KEYBOARD_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.keyboard."
 private const val WETYPE_TOOLBAR_PACKAGE_PREFIX = "com.tencent.wetype.plugin.hld.toolbar."
@@ -435,6 +438,15 @@ private class WeTypeWallpaperDrawable(
 internal object WeTypeAppearanceHooks {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wallpaperBitmapCache = mutableMapOf<String, Bitmap>()
+    private val wallpaperDrawableStateCache = mutableMapOf<String, Drawable.ConstantState>()
+    private val wallpaperLoadsInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val wallpaperLoadRetryAfterByIdentity = ConcurrentHashMap<String, Long>()
+    private val wallpaperDecodeExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "WeTyper-Wallpaper").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
     private val wallpaperProviderRetryAfterByIdentity = ConcurrentHashMap<String, Long>()
     @Volatile
     private var runtimeHostPackageName: String? = null
@@ -481,18 +493,23 @@ internal object WeTypeAppearanceHooks {
         var windowBackgroundLastScheduleUptimeMs: Long = 0L,
         var windowBackgroundPending: Boolean = false,
         var windowBackgroundLastApplyUptimeMs: Long = 0L,
-        var windowBackgroundSignature: WindowBackgroundSignature? = null
+        var windowBackgroundSignature: WindowBackgroundSignature? = null,
+        var ownedBackgroundDrawable: Drawable? = null,
+        var ownedBlurDrawable: Drawable? = null,
+        var floatPopupOwnedBackgroundDrawable: Drawable? = null,
+        var floatPopupOwnedBlurDrawable: Drawable? = null,
+        var floatPopupBackgroundSignature: WindowBackgroundSignature? = null,
+        var lastWindowStage: String? = null,
+        var lastWindowStageUptimeMs: Long = 0L
     )
 
     private data class BackgroundDrawableResult(
         val drawable: Drawable,
-        val hasBlur: Boolean
+        val hasBlur: Boolean,
+        val blurDrawable: Drawable?
     )
 
     private data class WindowBackgroundSignature(
-        val top: Int,
-        val height: Int,
-        val decorWidth: Int,
         val cornerRadii: WeTypeCornerRadii,
         val color: Int,
         val colorsHash: Int,
@@ -1346,6 +1363,29 @@ internal object WeTypeAppearanceHooks {
             val inputMethodService = loadClassOrNull("android.inputmethodservice.InputMethodService")
                 ?: error("Failed to load InputMethodService")
 
+            runCatching {
+                Window::class.java.getMethod(
+                    "setBackgroundBlurRadius",
+                    Int::class.javaPrimitiveType
+                ).hookBefore { param ->
+                    val window = param.thisObject as? Window ?: return@hookBefore
+                    val requestedRadius = param.args.getOrNull(0) as? Int ?: return@hookBefore
+                    if (requestedRadius <= 0 ||
+                        !shouldRunWindowBackgroundRuntime() ||
+                        !isManagedWeTypeWindow(window)
+                    ) {
+                        return@hookBefore
+                    }
+                    // The module owns one clipped BackgroundBlurDrawable on its carrier.
+                    // Suppress the host's full-window pass so SurfaceFlinger never renders
+                    // both the configured radius and the carrier radius on the same frame.
+                    param.args[0] = 0
+                }
+            }.onFailure {
+                Log.i("Failed: Hook host window background blur suppression")
+                Log.i(it)
+            }
+
             inputMethodService.getMethod(
                 "onStartInputView",
                 EditorInfo::class.java,
@@ -1424,6 +1464,11 @@ internal object WeTypeAppearanceHooks {
         synchronized(weTypeWindowStates) { weTypeWindowStates.clear() }
         currentInputMethodService = null
         wallpaperBitmapCache.clear()
+        synchronized(wallpaperDrawableStateCache) {
+            wallpaperDrawableStateCache.clear()
+        }
+        wallpaperLoadsInFlight.clear()
+        wallpaperLoadRetryAfterByIdentity.clear()
         Log.i("Success: WeType appearance runtime disabled — window caches cleared")
     }
 
@@ -1603,6 +1648,14 @@ internal object WeTypeAppearanceHooks {
         runCatching {
             currentInputMethodService = inputMethodService
             val state = getWindowState(inputMethodService)
+            val now = SystemClock.uptimeMillis()
+            if (state.lastWindowStage == stage &&
+                now - state.lastWindowStageUptimeMs in 0..WETYPE_WINDOW_STAGE_DEDUP_MS
+            ) {
+                return@runCatching
+            }
+            state.lastWindowStage = stage
+            state.lastWindowStageUptimeMs = now
             when (stage) {
                 "onStartInputView" -> {
                     panelHideEnabled = WeTypeSettings.isPanelHideEnabledXposed()
@@ -1700,9 +1753,13 @@ internal object WeTypeAppearanceHooks {
                 val applied = applyBackgroundCarrier(inputMethodService, window, decorView, context, state, snapshot)
                 if (applied) {
                     state.windowBackgroundLastApplyUptimeMs = SystemClock.uptimeMillis()
+                    val effectiveRadius = effectiveWindowBlurRadius(
+                        context,
+                        decorView.width,
+                        snapshot.decorView?.height ?: decorView.height
+                    )
                     Log.i(
-                        "Success: Apply WeType window background radius=" +
-                            WeTypeSettings.getBlurRadiusXposed(context)
+                        "Success: Apply WeType window background radius=$effectiveRadius"
                     )
                     scheduleBackgroundSettle(inputMethodService, token, WETYPE_BACKGROUND_SETTLE_RETRY)
                 }
@@ -1752,7 +1809,6 @@ internal object WeTypeAppearanceHooks {
                     val snapshot = collectWindowSnapshot(inputMethodService) ?: return@runCatching
                     if (shouldHideBackground(inputMethodService, latestDecorView, latestState)) {
                         hideBackgroundCarrier(latestState)
-                        scheduleBackgroundSettle(inputMethodService, token, remaining - 1)
                         return@runCatching
                     }
                     if (!snapshot.isLayoutReady() ||
@@ -1762,8 +1818,17 @@ internal object WeTypeAppearanceHooks {
                         scheduleBackgroundSettle(inputMethodService, token, remaining - 1)
                         return@runCatching
                     }
-                    applyBackgroundCarrier(inputMethodService, latestWindow, latestDecorView, context, latestState, snapshot)
-                    scheduleBackgroundSettle(inputMethodService, token, remaining - 1)
+                    val changed = applyBackgroundCarrier(
+                        inputMethodService,
+                        latestWindow,
+                        latestDecorView,
+                        context,
+                        latestState,
+                        snapshot
+                    )
+                    if (changed) {
+                        scheduleBackgroundSettle(inputMethodService, token, remaining - 1)
+                    }
                 }.onFailure {
                     Log.i("Failed: Settle WeType background carrier")
                     Log.i(it)
@@ -2013,7 +2078,7 @@ internal object WeTypeAppearanceHooks {
 
         applyContinuousCornerOutline(carrier, cornerRadii)
         applyContinuousCornerOutline(highlight, cornerRadii)
-        applyFloatCarrierBackground(carrier, decorGroup, context, cornerRadii)
+        applyFloatCarrierBackground(state, carrier, decorGroup, context, cornerRadii)
         applyFloatHighlightBackground(highlight, context, cornerRadii)
         carrier.visibility = View.VISIBLE
         highlight.visibility = View.VISIBLE
@@ -2041,17 +2106,45 @@ internal object WeTypeAppearanceHooks {
         ).firstOrNull { it > 0 } ?: 1
 
     private fun applyFloatCarrierBackground(
+        state: WeTypeWindowState,
         carrier: View,
         decorGroup: ViewGroup,
         context: Context,
         cornerRadii: WeTypeCornerRadii
     ) {
+        val signature = buildWindowBackgroundSignature(
+            context = context,
+            targetWidth = decorGroup.width.takeIf { it > 0 }
+                ?: carrier.width.takeIf { it > 0 }
+                ?: context.resources.displayMetrics.widthPixels,
+            targetHeight = resolveFloatPopupHeight(
+                decorGroup,
+                state.floatPopupContent ?: carrier
+            ),
+            cornerRadii = cornerRadii,
+            wallpaperTarget = "main"
+        )
+        if (state.floatPopupBackgroundSignature == signature &&
+            carrier.background != null &&
+            carrier.visibility == View.VISIBLE &&
+            carrier.isAttachedToWindow
+        ) {
+            return
+        }
         val result = createFloatBackgroundDrawableResult(
             targetView = decorGroup,
             context = context,
             cornerRadii = cornerRadii
         )
+        releaseOwnedBackgroundDrawable(
+            targetView = carrier,
+            backgroundDrawable = state.floatPopupOwnedBackgroundDrawable,
+            blurDrawable = state.floatPopupOwnedBlurDrawable
+        )
         carrier.background = result.drawable
+        state.floatPopupOwnedBackgroundDrawable = result.drawable
+        state.floatPopupOwnedBlurDrawable = result.blurDrawable
+        state.floatPopupBackgroundSignature = signature
     }
 
     private fun applyFloatHighlightBackground(
@@ -2097,6 +2190,11 @@ internal object WeTypeAppearanceHooks {
             runCatching { (highlight.parent as? ViewGroup)?.removeView(highlight) }
         }
         state.floatPopupCarrier?.let { carrier ->
+            releaseOwnedBackgroundDrawable(
+                targetView = carrier,
+                backgroundDrawable = state.floatPopupOwnedBackgroundDrawable,
+                blurDrawable = state.floatPopupOwnedBlurDrawable
+            )
             runCatching { (carrier.parent as? ViewGroup)?.removeView(carrier) }
         }
         if (restoreHostBackgrounds) {
@@ -2110,6 +2208,9 @@ internal object WeTypeAppearanceHooks {
         state.floatPopupContent = null
         state.floatPopupCarrier = null
         state.floatPopupHighlight = null
+        state.floatPopupOwnedBackgroundDrawable = null
+        state.floatPopupOwnedBlurDrawable = null
+        state.floatPopupBackgroundSignature = null
         state.floatPopupOriginalBg = null
         state.floatPopupHeightChangeListener = null
         state.floatPopupObservedView = null
@@ -2222,7 +2323,7 @@ internal object WeTypeAppearanceHooks {
                     updateFloatOverlayLayout(state.floatPopupCarrier, decorHeight)
                     updateFloatOverlayLayout(state.floatPopupHighlight, decorHeight)
                     state.floatPopupCarrier?.let { carrier ->
-                        applyFloatCarrierBackground(carrier, decor, context, cornerRadii)
+                        applyFloatCarrierBackground(state, carrier, decor, context, cornerRadii)
                     }
                     state.floatPopupHighlight?.let { highlight ->
                         applyFloatHighlightBackground(highlight, context, cornerRadii)
@@ -2602,7 +2703,11 @@ internal object WeTypeAppearanceHooks {
         snapshot: WeTypeWindowSnapshot
     ): Boolean {
         window.setBackgroundBlurRadius(0)
-        window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+        if (window.decorView.background !is ColorDrawable ||
+            (window.decorView.background as? ColorDrawable)?.color != Color.TRANSPARENT
+        ) {
+            window.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+        }
 
         if (shouldHideBackground(inputMethodService, decorView, state)) {
             hideBackgroundCarrier(state)
@@ -2643,9 +2748,8 @@ internal object WeTypeAppearanceHooks {
 
         val signature = buildWindowBackgroundSignature(
             context = context,
-            decorWidth = decorGroup.width.takeIf { it > 0 } ?: decorView.width,
-            backgroundTop = backgroundTop,
-            backgroundHeight = backgroundHeight,
+            targetWidth = decorGroup.width.takeIf { it > 0 } ?: decorView.width,
+            targetHeight = backgroundHeight,
             cornerRadii = cornerRadii
         )
         if (state.windowBackgroundSignature == signature &&
@@ -2653,13 +2757,27 @@ internal object WeTypeAppearanceHooks {
             carrier.visibility == View.VISIBLE &&
             carrier.isAttachedToWindow
         ) {
-            carrier.invalidate()
             return false
         }
 
         carrier.visibility = View.VISIBLE
         applyContinuousCornerOutline(carrier, cornerRadii)
-        carrier.background = createBackgroundDrawable(carrier, context, cornerRadii)
+        releaseOwnedBackgroundDrawable(
+            targetView = carrier,
+            backgroundDrawable = state.ownedBackgroundDrawable,
+            blurDrawable = state.ownedBlurDrawable
+        )
+        val result = createBackgroundDrawableResult(
+            targetView = carrier,
+            context = context,
+            cornerRadii = cornerRadii,
+            includeEdgeHighlight = true,
+            includeTint = true,
+            includeWallpaper = true
+        )
+        carrier.background = result.drawable
+        state.ownedBackgroundDrawable = result.drawable
+        state.ownedBlurDrawable = result.blurDrawable
         state.windowBackgroundSignature = signature
         setupHeightChangeListeners(inputMethodService, context, state)
         return true
@@ -2667,22 +2785,18 @@ internal object WeTypeAppearanceHooks {
 
     private fun buildWindowBackgroundSignature(
         context: Context,
-        decorWidth: Int,
-        backgroundTop: Int,
-        backgroundHeight: Int,
-        cornerRadii: WeTypeCornerRadii
+        targetWidth: Int,
+        targetHeight: Int,
+        cornerRadii: WeTypeCornerRadii,
+        wallpaperTarget: String = resolveActiveWallpaperTarget()
     ): WindowBackgroundSignature {
-        val wallpaperTarget = resolveActiveWallpaperTarget()
         return WindowBackgroundSignature(
-            top = backgroundTop,
-            height = backgroundHeight,
-            decorWidth = decorWidth,
             cornerRadii = cornerRadii,
             color = WeTypeSettings.getCurrentBackgroundColorXposed(context),
             colorsHash = runCatching {
                 WeTypeSettings.getCurrentBackgroundColorsXposed(context).contentHashCode()
             }.getOrDefault(0),
-            blurRadius = effectiveWindowBlurRadius(context, decorWidth, backgroundHeight),
+            blurRadius = effectiveWindowBlurRadius(context, targetWidth, targetHeight),
             edgeHighlightEnabled = WeTypeSettings.isEdgeHighlightEnabledXposed(context),
             edgeHighlightIntensity = WeTypeSettings.getEdgeHighlightIntensityXposed(context),
             gradientEffect = WeTypeSettings.getBackgroundGradientEffectXposed(),
@@ -2795,6 +2909,13 @@ internal object WeTypeAppearanceHooks {
 
     private fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
+    private fun isManagedWeTypeWindow(window: Window): Boolean {
+        val expectedPackage = runtimeHostPackageName ?: return false
+        return runCatching {
+            window.context.packageName == expectedPackage
+        }.getOrDefault(false)
+    }
+
     private fun shouldHideBackground(
         inputMethodService: Any,
         decorView: View,
@@ -2848,7 +2969,13 @@ internal object WeTypeAppearanceHooks {
 
         val carrier = state.backgroundCarrier ?: return
         carrier.visibility = View.GONE
-        carrier.background = null
+        releaseOwnedBackgroundDrawable(
+            targetView = carrier,
+            backgroundDrawable = state.ownedBackgroundDrawable,
+            blurDrawable = state.ownedBlurDrawable
+        )
+        state.ownedBackgroundDrawable = null
+        state.ownedBlurDrawable = null
         state.windowBackgroundSignature = null
         (carrier.layoutParams as? FrameLayout.LayoutParams)?.let { layoutParams ->
             layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
@@ -2877,8 +3004,15 @@ internal object WeTypeAppearanceHooks {
         state.registeredViews.clear()
         state.heightChangeListener = null
         val carrier = state.backgroundCarrier ?: return
+        releaseOwnedBackgroundDrawable(
+            targetView = carrier,
+            backgroundDrawable = state.ownedBackgroundDrawable,
+            blurDrawable = state.ownedBlurDrawable
+        )
         (carrier.parent as? ViewGroup)?.removeView(carrier)
         state.backgroundCarrier = null
+        state.ownedBackgroundDrawable = null
+        state.ownedBlurDrawable = null
         state.windowBackgroundSignature = null
         state.inputMethodService = null
     }
@@ -2896,19 +3030,6 @@ internal object WeTypeAppearanceHooks {
         includeWallpaper = true,
         wallpaperTarget = "main"
     )
-
-    private fun createBackgroundDrawable(
-        targetView: View,
-        context: Context,
-        cornerRadii: WeTypeCornerRadii
-    ): Drawable = createBackgroundDrawableResult(
-        targetView = targetView,
-        context = context,
-        cornerRadii = cornerRadii,
-        includeEdgeHighlight = true,
-        includeTint = true,
-        includeWallpaper = true
-    ).drawable
 
     private fun createBackgroundDrawableResult(
         targetView: View,
@@ -2950,8 +3071,27 @@ internal object WeTypeAppearanceHooks {
         }
         return BackgroundDrawableResult(
             drawable = if (layers.size == 1) layers.first() else LayerDrawable(layers.toTypedArray()),
-            hasBlur = blurDrawable != null
+            hasBlur = blurDrawable != null,
+            blurDrawable = blurDrawable
         )
+    }
+
+    private fun releaseOwnedBackgroundDrawable(
+        targetView: View,
+        backgroundDrawable: Drawable?,
+        blurDrawable: Drawable?
+    ) {
+        blurDrawable?.let { drawable ->
+            runCatching {
+                drawable.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+                    .invoke(drawable, 0)
+            }
+            drawable.callback = null
+        }
+        if (targetView.background === backgroundDrawable) {
+            targetView.background = null
+        }
+        backgroundDrawable?.callback = null
     }
 
     private fun createInternalBackgroundBlurDrawable(targetView: View, blurRadius: Int, cornerRadii: WeTypeCornerRadii): Drawable? {
@@ -2987,12 +3127,93 @@ internal object WeTypeAppearanceHooks {
             return null
         }
         val path = WeTypeSettings.getBackgroundWallpaperPathXposed(target).takeIf { it.isNotBlank() } ?: return null
-        val drawable = loadWallpaperDrawable(context, path, target) ?: return null
+        val identity = wallpaperLoadIdentity(target, path)
+        val drawable = synchronized(wallpaperDrawableStateCache) {
+            wallpaperDrawableStateCache[identity]?.newDrawable(context.resources)
+        }
+        if (drawable == null) {
+            scheduleWallpaperLoad(context, target, path, identity)
+            return null
+        }
         return WeTypeWallpaperDrawable(
             drawable.mutate(),
             WeTypeSettings.getBackgroundWallpaperAlphaXposed()
         )
     }
+
+    private fun scheduleWallpaperLoad(
+        context: Context,
+        target: String,
+        path: String,
+        identity: String
+    ) {
+        val now = SystemClock.uptimeMillis()
+        val retryAfter = wallpaperLoadRetryAfterByIdentity[identity] ?: 0L
+        if (now < retryAfter || !wallpaperLoadsInFlight.add(identity)) return
+        val appContext = context.applicationContext ?: context
+        wallpaperDecodeExecutor.execute {
+            val constantState = runCatching {
+                loadWallpaperDrawable(appContext, path, target)?.constantState
+            }.onFailure {
+                Log.i("Failed: Decode keyboard wallpaper asynchronously")
+                Log.i(it)
+            }.getOrNull()
+            mainHandler.post {
+                wallpaperLoadsInFlight.remove(identity)
+                val stillCurrent =
+                    WeTypeSettings.isBackgroundWallpaperEnabledXposed(target) &&
+                        WeTypeSettings.getBackgroundWallpaperPathXposed(target) == path
+                if (!stillCurrent) return@post
+                if (constantState == null) {
+                    wallpaperLoadRetryAfterByIdentity[identity] =
+                        SystemClock.uptimeMillis() + WETYPE_WALLPAPER_RETRY_DELAY_MS
+                    return@post
+                }
+                wallpaperLoadRetryAfterByIdentity.remove(identity)
+                synchronized(wallpaperDrawableStateCache) {
+                    wallpaperDrawableStateCache.keys
+                        .filter { it.startsWith("$target|") && it != identity }
+                        .forEach { wallpaperDrawableStateCache.remove(it) }
+                    wallpaperDrawableStateCache[identity] = constantState
+                }
+                refreshVisibleWallpaperBackgrounds(target)
+            }
+        }
+    }
+
+    private fun refreshVisibleWallpaperBackgrounds(target: String) {
+        val activeStates = synchronized(weTypeWindowStates) {
+            weTypeWindowStates.entries.mapNotNull { (service, state) ->
+                state.windowBackgroundSignature = null
+                if (target == "main") {
+                    state.floatPopupBackgroundSignature = null
+                }
+                service.takeIf { state.windowVisible && state.blurEligible }?.let {
+                    service to state
+                }
+            }
+        }
+        activeStates.forEach { (service, state) ->
+            scheduleWindowBlur(service)
+            if (target != "main") return@forEach
+            val carrier = state.floatPopupCarrier ?: return@forEach
+            val decor = state.floatPopupDecor ?: return@forEach
+            val context = carrier.context
+            val cornerRadiusPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                WeTypeSettings.getCornerRadiusXposed(context).toFloat(),
+                context.resources.displayMetrics
+            )
+            val cornerRadii = WeTypeCornerRadii.uniform(cornerRadiusPx)
+            applyFloatCarrierBackground(state, carrier, decor, context, cornerRadii)
+            state.floatPopupHighlight?.let { highlight ->
+                applyFloatHighlightBackground(highlight, context, cornerRadii)
+            }
+        }
+    }
+
+    private fun wallpaperLoadIdentity(target: String, path: String): String =
+        "$target|$path"
 
     private fun loadWallpaperDrawable(context: Context, path: String, target: String): Drawable? {
         val directSource = wallpaperSource(target, path, File(path), "direct")
@@ -3182,6 +3403,15 @@ internal object WeTypeAppearanceHooks {
         synchronized(wallpaperBitmapCache) {
             clearWallpaperBitmapCacheLocked(target)
         }
+        synchronized(wallpaperDrawableStateCache) {
+            val prefix = "$target|"
+            wallpaperDrawableStateCache.keys
+                .filter { it.startsWith(prefix) }
+                .forEach { wallpaperDrawableStateCache.remove(it) }
+        }
+        wallpaperLoadRetryAfterByIdentity.keys
+            .filter { it.startsWith("$target|") }
+            .forEach { wallpaperLoadRetryAfterByIdentity.remove(it) }
     }
 
     private fun clearWallpaperBitmapCacheLocked(target: String) {

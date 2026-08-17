@@ -165,8 +165,9 @@ class ModernApi102ContractsTest {
 
         val punctGate = action.substringAfter("static boolean isPunctOffsetEnabledForHook() {")
             .substringBefore("static int getPunctOffsetXForHook()")
-        assertTrue(punctGate.contains("getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED) &&"))
-        assertTrue(punctGate.contains("hasOffsetOverride"))
-        assertFalse(punctGate.contains("return hasOffsetOverride;"))
+        assertTrue(punctGate.contains("return getBooleanForHook(KEY_PUNCT_OFFSET_ENABLED, DEFAULT_PUNCT_OFFSET_ENABLED);"))
+        assertFalse(punctGate.contains("hasOffsetOverride"))
+        assertFalse(punctGate.contains("getPunctOffsetXForHook()"))
+        assertFalse(punctGate.contains("getPunctOffsetYForHook()"))
     }
 }

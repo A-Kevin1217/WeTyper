@@ -1,14 +1,9 @@
 package com.kevcore.wetyper
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.AnimatorSet
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
 import android.content.ComponentName
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -17,13 +12,11 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
 import android.graphics.Paint as AndroidPaint
 import android.graphics.PathMeasure
 import android.graphics.Path as AndroidPath
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -42,8 +35,6 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
-import android.view.animation.PathInterpolator
 import kotlinx.coroutines.android.awaitFrame
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -53,7 +44,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.core.splashscreen.SplashScreenViewProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -109,6 +100,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -122,6 +115,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -242,6 +236,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -256,6 +251,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -271,8 +267,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -302,6 +300,12 @@ import com.kevcore.wetyper.MaterialStartupRecoveryPolicy
 import com.kevcore.wetyper.SettingsCrashDiagnostics
 import com.kevcore.wetyper.SettingsSurfaceMaterialPolicy
 import com.kevcore.wetyper.SettingsTabletLayoutPolicy
+import com.kevcore.wetyper.ui.about.AboutInfoProvider
+import com.kevcore.wetyper.ui.about.AboutModuleState
+import com.kevcore.wetyper.ui.about.AboutUiState
+import com.kevcore.wetyper.ui.about.normalizeAboutVersionName
+import com.kevcore.wetyper.ui.splash.HyperOsFluidBackground
+import com.kevcore.wetyper.ui.splash.WeTyperSplashHost
 import com.xposed.wetypehook.ModuleActivationTracker
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -352,221 +356,69 @@ private fun keyDisplayPreferenceKeyIdsForPrefs(keyId: String): Set<String> =
         .toSet()
     } ?: emptySet()
 
-private fun hasAnyKeyDisplayColorPref(
-    prefs: SharedPreferences,
-    excludedKeyIds: Set<String> = emptySet()
-): Boolean =
-    ActionConfig.keyDisplaySupportedKeyIdsForHook().any { keyId ->
-        if (excludedKeyIds.any { it.equals(keyId, ignoreCase = true) }) return@any false
-        fun changed(key: String, defaultValue: Int): Boolean =
-            prefs.contains(key) && prefs.getInt(key, defaultValue) != defaultValue
-        changed(ActionConfig.keyDisplayBgColorKey(keyId, false), ActionConfig.defaultKeyDisplayBgColor(keyId, false)) ||
-            changed(ActionConfig.keyDisplayBgColorKey(keyId, true), ActionConfig.defaultKeyDisplayBgColor(keyId, true)) ||
-            changed(ActionConfig.keyDisplayPressedColorKey(keyId, false), ActionConfig.defaultKeyDisplayPressedColor(keyId, false)) ||
-            changed(ActionConfig.keyDisplayPressedColorKey(keyId, true), ActionConfig.defaultKeyDisplayPressedColor(keyId, true)) ||
-            changed(ActionConfig.keyDisplayTextColorKey(keyId, false), ActionConfig.defaultKeyDisplayTextColor(keyId, false)) ||
-            changed(ActionConfig.keyDisplayTextColorKey(keyId, true), ActionConfig.defaultKeyDisplayTextColor(keyId, true))
-    }
-
-private fun hasAnyKeyDisplayReplacementPref(
-    prefs: SharedPreferences,
-    excludedKeyIds: Set<String> = emptySet()
-): Boolean =
-    ActionConfig.keyDisplaySupportedKeyIdsForHook().any { keyId ->
-        if (excludedKeyIds.any { it.equals(keyId, ignoreCase = true) }) return@any false
-        val mode = KeyDisplayCustomizationPolicy.Mode.from(
-            prefs.getString(ActionConfig.keyDisplayModeKey(keyId), ActionConfig.DEFAULT_KEY_DISPLAY_MODE)
-        )
-        when (mode) {
-            KeyDisplayCustomizationPolicy.Mode.Text ->
-                KeyDisplayCustomizationPolicy.sanitizeText(
-                    prefs.getString(ActionConfig.keyDisplayTextKey(keyId), "")
-                ).isNotBlank()
-            KeyDisplayCustomizationPolicy.Mode.Icon -> {
-                val icon = prefs.getString(ActionConfig.keyDisplayIconKey(keyId), ActionConfig.DEFAULT_KEY_DISPLAY_ICON)
-                    .orEmpty()
-                    .trim()
-                    .lowercase(Locale.ROOT)
-                if (icon == "custom") {
-                    prefs.getString(ActionConfig.keyDisplayCustomIconKey(keyId), "").orEmpty().isNotBlank() ||
-                        prefs.getString(ActionConfig.keyDisplayCustomIconDataKey(keyId), "").orEmpty().isNotBlank()
-                } else {
-                    icon.isNotBlank() && icon != ActionConfig.DEFAULT_KEY_DISPLAY_ICON
-                }
-            }
-        }
-    }
-
 class SettingsActivity : ComponentActivity() {
+    private var startupPrefs by mutableStateOf<SharedPreferences?>(null)
+    private var deferredStartupLaunched = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Keep startup entirely platform-owned: the safe-zone icon is declared by AppStartupTheme.
-        // There is no Compose loading/entrance layer and no condition that artificially extends it.
-        val splashScreen = installSplashScreen()
-        splashScreen.setOnExitAnimationListener { provider ->
-            playWeTyperSplashExit(provider)
-        }
+        installSplashScreen()
         super.onCreate(savedInstanceState)
-        val prefs = ActionConfig.prefs(this)
-        PersistentDebugLogger.configure(
-            this,
-            prefs.getBoolean(ActionConfig.KEY_DEBUG_LOG_ENABLED, ActionConfig.DEFAULT_DEBUG_LOG_ENABLED),
-            prefs.getInt(ActionConfig.KEY_DEBUG_LOG_MAX_MB, ActionConfig.DEFAULT_DEBUG_LOG_MAX_MB)
-        )
+        var contentInstalled = false
         try {
-            com.monet.apptracker.usage.MonetUsageProvider.MonetUsageReporter.pingOnce(applicationContext)
             configureEdgeToEdge()
-            SettingsCrashDiagnostics.install(this, prefs)
-            SettingsCrashDiagnostics.updateLifecycle("onCreate_before_defaults")
-            ensureDefaults(prefs)
-            val crashSummary = SettingsCrashDiagnostics.consumeStartupSummary(this)
-            if (crashSummary.found) {
-                SettingsCrashDiagnostics.recordEvent("previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}")
-                Log.w("WeTyperSettings", "settings_previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}")
-            }
-            // Material recovery must finish before Compose can construct frosted surfaces.
-            applyMaterialStartupRecovery(prefs, explicitUserAttempt = false, stage = "onCreate_preCompose")
+            SettingsCrashDiagnostics.install(this)
             SettingsCrashDiagnostics.updateLifecycle("onCreate_before_setContent")
-            syncSilentBackgroundTaskVisibility(SilentBackgroundPreference.read(prefs))
-            ActionConfig.makePrefsReadable(this)
-            ActivationService.makePrefsReadable(this)
-            ActivationService.syncActivationToHookConfig(this)
-            syncPersonalizationPrefs(
-                this,
-                prefs,
-                readAppearanceEnabled(this, prefs)
-            )
-            ActionConfig.makePrefsReadable(this)
-            broadcastCurrentConfig(prefs)
             setContent {
                 SettingsCrashDiagnostics.updateLifecycle("compose_content")
-                WeTyperSettingsApp(prefs)
+                val preparedPrefs = startupPrefs
+                WeTyperSplashHost(
+                    contentReady = preparedPrefs != null,
+                    onSplashFirstFrame = {
+                        (application as? WeTyperApplication)?.onSettingsSplashFirstFrame()
+                    }
+                ) {
+                    preparedPrefs?.let {
+                        WeTyperSettingsApp(it)
+                    }
+                }
             }
+            contentInstalled = true
         } catch (startupFailure: Throwable) {
             Log.e("WeTyperSettings", "settings_startup_initialization_recovered", startupFailure)
             runCatching {
-                setContent { WeTyperSettingsApp(prefs) }
+                setContent {
+                    val preparedPrefs = startupPrefs
+                    WeTyperSplashHost(
+                        contentReady = preparedPrefs != null,
+                        onSplashFirstFrame = {
+                            (application as? WeTyperApplication)?.onSettingsSplashFirstFrame()
+                        }
+                    ) {
+                        preparedPrefs?.let {
+                            WeTyperSettingsApp(it)
+                        }
+                    }
+                }
+                contentInstalled = true
             }.onFailure { composeFailure ->
                 Log.e("WeTyperSettings", "settings_startup_recovery_compose_failed", composeFailure)
             }
+        }
+        if (contentInstalled) {
+            launchStartupPreparation()
         }
     }
 
     override fun onResume() {
         super.onResume()
         SettingsCrashDiagnostics.updateLifecycle("onResume")
-        syncSilentBackgroundTaskVisibility(
-            SilentBackgroundPreference.read(ActionConfig.prefs(this))
-        )
-    }
-
-    private fun playWeTyperSplashExit(provider: SplashScreenViewProvider) {
-        val splashView = provider.view
-        val iconView = provider.iconView
-        if (iconView == null || iconView.width <= 0 || iconView.height <= 0) {
-            ObjectAnimator.ofFloat(splashView, View.ALPHA, 1f, 0f).apply {
-                duration = 220L
-                interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        provider.remove()
-                    }
-                })
-                start()
+        lifecycleScope.launch {
+            awaitFrame()
+            val prefs = startupPrefs ?: withContext(Dispatchers.IO) {
+                ActionConfig.prefs(applicationContext)
             }
-            return
-        }
-        val decor = window.decorView as? ViewGroup
-        if (decor == null) {
-            provider.remove()
-            return
-        }
-        val overlay = WeTyperSplashOverlayView(
-            context = this,
-            iconView = iconView,
-            style = currentSplashVisualStyle()
-        )
-        decor.addView(
-            overlay,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        var removed = false
-        fun finishSplash() {
-            if (removed) return
-            removed = true
-            runCatching {
-                if (overlay.parent === decor) decor.removeView(overlay)
-            }
-            provider.remove()
-        }
-        val overlayProgress = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 940L
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                overlay.progress = it.animatedValue as Float
-            }
-        }
-        val iconExit = ObjectAnimator.ofPropertyValuesHolder(
-            iconView,
-            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.965f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.965f),
-            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, -8f * resources.displayMetrics.density),
-            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f)
-        ).apply {
-            startDelay = 680L
-            duration = 260L
-            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-        }
-        val overlayExit = ObjectAnimator.ofPropertyValuesHolder(
-            overlay,
-            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, 0f, -8f * resources.displayMetrics.density),
-            PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f)
-        ).apply {
-            startDelay = 680L
-            duration = 260L
-            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-        }
-        val splashFade = ObjectAnimator.ofFloat(splashView, View.ALPHA, 1f, 0f).apply {
-            startDelay = 720L
-            duration = 240L
-            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-        }
-        AnimatorSet().apply {
-            playTogether(overlayProgress, iconExit, overlayExit, splashFade)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    finishSplash()
-                }
-
-                override fun onAnimationCancel(animation: Animator) {
-                    finishSplash()
-                }
-            })
-            start()
-        }
-    }
-
-    private fun currentSplashVisualStyle(): SplashVisualStyle {
-        val effect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(
-            ActionConfig.prefs(this).getInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID)
-        )
-        return if (effect == SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS) {
-            SplashVisualStyle(
-                cursorColor = AndroidColor.rgb(117, 183, 255),
-                cursorHighlightColor = AndroidColor.rgb(170, 210, 255),
-                cursorMaxAlpha = 0.42f,
-                keyHighlightColor = AndroidColor.WHITE,
-                keyMaxAlpha = 0.20f
-            )
-        } else {
-            SplashVisualStyle(
-                cursorColor = AndroidColor.rgb(74, 155, 255),
-                cursorHighlightColor = AndroidColor.rgb(117, 183, 255),
-                cursorMaxAlpha = 0.50f,
-                keyHighlightColor = AndroidColor.WHITE,
-                keyMaxAlpha = 0.22f
+            syncSilentBackgroundTaskVisibility(
+                SilentBackgroundPreference.read(prefs)
             )
         }
     }
@@ -587,6 +439,9 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun configureEdgeToEdge() {
+        // The settings root owns the full-window background. Explicitly disable decor fitting so
+        // transparent system bars never expose the launcher wallpaper above the Compose content.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = AndroidColor.TRANSPARENT
         window.navigationBarColor = AndroidColor.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -607,14 +462,111 @@ class SettingsActivity : ComponentActivity() {
         window.decorView.systemUiVisibility = flags
     }
 
+    private fun launchStartupPreparation() {
+        lifecycleScope.launch {
+            val preparedPrefs = withContext(Dispatchers.IO) {
+                val prefs = runCatching {
+                    ActionConfig.prefs(applicationContext)
+                }.getOrElse { failure ->
+                    Log.e("WeTyperSettings", "settings_startup_preferences_fallback", failure)
+                    getSharedPreferences(ActionConfig.PREFS_NAME, Context.MODE_PRIVATE)
+                }
+
+                runCatching {
+                    ensureDefaults(prefs)
+                }.onFailure { failure ->
+                    Log.e("WeTyperSettings", "settings_deferred_defaults_failed", failure)
+                }
+
+                runCatching {
+                    applyMaterialStartupRecovery(
+                        prefs,
+                        explicitUserAttempt = false,
+                        stage = "startup_background_prepare"
+                    )
+                }.onFailure { failure ->
+                    Log.e("WeTyperSettings", "settings_deferred_material_recovery_failed", failure)
+                }
+
+                prefs
+            }
+
+            SettingsCrashDiagnostics.attachPreferences(preparedPrefs)
+            (application as? WeTyperApplication)?.onSettingsPreferencesPrepared(preparedPrefs)
+            SettingsCrashDiagnostics.updateLifecycle("startup_preferences_ready")
+            startupPrefs = preparedPrefs
+            if (!deferredStartupLaunched) {
+                deferredStartupLaunched = true
+                launchDeferredStartup(preparedPrefs)
+            }
+        }
+    }
+
+    private fun launchDeferredStartup(prefs: SharedPreferences) {
+        lifecycleScope.launch {
+            awaitFrame()
+
+            val appearanceEnabled = readAppearanceEnabled(this@SettingsActivity, prefs)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    ActivationService.makePrefsReadable(this@SettingsActivity)
+                    ActivationService.syncActivationToHookConfig(this@SettingsActivity)
+                }.onFailure { failure ->
+                    Log.e("WeTyperSettings", "settings_deferred_activation_sync_failed", failure)
+                }
+
+                runCatching {
+                    syncPersonalizationPrefs(
+                        this@SettingsActivity,
+                        prefs,
+                        appearanceEnabled
+                    )
+                }.onFailure { failure ->
+                    Log.e("WeTyperSettings", "settings_deferred_personalization_sync_failed", failure)
+                }
+
+                runCatching {
+                    ActionConfig.makePrefsReadable(this@SettingsActivity)
+                }.onFailure { failure ->
+                    Log.e("WeTyperSettings", "settings_deferred_prefs_visibility_failed", failure)
+                }
+            }
+
+            runCatching {
+                broadcastCurrentConfig(prefs)
+            }.onFailure { failure ->
+                Log.e("WeTyperSettings", "settings_deferred_config_broadcast_failed", failure)
+            }
+
+            launch(Dispatchers.IO) {
+                runCatching {
+                    com.monet.apptracker.usage.MonetUsageProvider.MonetUsageReporter.pingOnce(applicationContext)
+                }.onFailure { failure ->
+                    Log.w("WeTyperSettings", "settings_deferred_usage_ping_failed", failure)
+                }
+
+                runCatching {
+                    SettingsCrashDiagnostics.consumeStartupSummary(this@SettingsActivity)
+                }.onSuccess { crashSummary ->
+                    if (crashSummary.found) {
+                        SettingsCrashDiagnostics.recordEvent(
+                            "previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}"
+                        )
+                        Log.w(
+                            "WeTyperSettings",
+                            "settings_previous_crash_report_found exception=${crashSummary.exceptionClass} circuit=${crashSummary.circuitBreaker}"
+                        )
+                    }
+                }.onFailure { failure ->
+                    Log.w("WeTyperSettings", "settings_deferred_crash_summary_failed", failure)
+                }
+            }
+        }
+    }
+
     private fun broadcastCurrentConfig(prefs: SharedPreferences) {
         val requestedAt = SystemClock.elapsedRealtime()
         val requestId = "$requestedAt-${java.util.UUID.randomUUID()}"
-        RemoteConfigSyncCoordinator.sync(
-            this,
-            prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L),
-            requestId
-        )
         val intent = Intent(ActionConfig.ACTION_RELOAD)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, requestId)
@@ -623,8 +575,25 @@ class SettingsActivity : ComponentActivity() {
             .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp())
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(this))
-        wetypeReloadTargetPackages().forEach { targetPackage ->
-            sendBroadcast(Intent(intent).setPackage(targetPackage))
+        val sendReload = {
+            wetypeReloadTargetPackages().forEach { targetPackage ->
+                sendBroadcast(Intent(intent).setPackage(targetPackage))
+            }
+        }
+        val app = application as? WeTyperApplication
+        if (app != null) {
+            app.syncRemoteConfigurationAsync("settings-startup-broadcast", sendReload)
+        } else {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    RemoteConfigSyncCoordinator.sync(
+                        this@SettingsActivity,
+                        prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L),
+                        requestId
+                    )
+                }
+                sendReload()
+            }
         }
     }
 
@@ -712,7 +681,6 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         listOf(
-            ActionConfig.KEY_SWIPE_LABEL_ENABLED,
             ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
             ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_QWERTY,
             ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_T9,
@@ -720,23 +688,11 @@ class SettingsActivity : ComponentActivity() {
             ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE_STROKE
         ).forEach { key ->
             if (prefs.contains(key)) {
-                when (key) {
-                    ActionConfig.KEY_SWIPE_LABEL_ENABLED -> {
-                        if (prefs.getBoolean(key, ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED) ==
-                            ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
-                        ) {
-                            editor.remove(key)
-                            changed = true
-                        }
-                    }
-                    else -> {
-                        if (prefs.getInt(key, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE) ==
-                            ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
-                        ) {
-                            editor.remove(key)
-                            changed = true
-                        }
-                    }
+                if (prefs.getInt(key, ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE) ==
+                    ActionConfig.DEFAULT_SWIPE_LABEL_TEXT_SIZE
+                ) {
+                    editor.remove(key)
+                    changed = true
                 }
             }
         }
@@ -784,7 +740,6 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         changed = cleanupDefaultFeedbackPrefs(existingPrefs, editor) || changed
-        changed = cleanupDefaultBehaviorPrefs(existingPrefs, editor) || changed
         if (prefs.contains("keep_symbol_panel")) {
             editor.remove("keep_symbol_panel")
             changed = true
@@ -792,18 +747,11 @@ class SettingsActivity : ComponentActivity() {
         if (cleanupDefaultAppearancePrefs(prefs, editor)) {
             changed = true
         }
-        changed = cleanupBooleanDefault(existingPrefs, editor, ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED) || changed
         if (changed) editor.commit()
     }
 
     private fun cleanupDefaultFeedbackPrefs(existingPrefs: Map<String, *>, editor: SharedPreferences.Editor): Boolean {
         var changed = false
-        listOf(
-            ActionConfig.KEY_HAPTIC_ENABLED to ActionConfig.DEFAULT_HAPTIC_ENABLED,
-            ActionConfig.KEY_SOUND_ENABLED to ActionConfig.DEFAULT_SOUND_ENABLED
-        ).forEach { (key, defaultValue) ->
-            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultValue) || changed
-        }
         listOf(
             ActionConfig.KEY_HAPTIC_DOWN_MODE to ActionConfig.DEFAULT_HAPTIC_DOWN_MODE,
             ActionConfig.KEY_HAPTIC_UP_MODE to ActionConfig.DEFAULT_HAPTIC_UP_MODE,
@@ -817,13 +765,11 @@ class SettingsActivity : ComponentActivity() {
             changed = cleanupIntDefault(existingPrefs, editor, key, defaultValue) || changed
         }
         KeyFeedbackSlot.values().forEach { slot ->
-            changed = cleanupBooleanDefault(existingPrefs, editor, slot.enabledKey(), slot.defaultEnabled) || changed
             changed = cleanupIntDefault(existingPrefs, editor, slot.volumeKey(), 100) || changed
             changed = cleanupStringDefault(existingPrefs, editor, slot.pathKey(), "") || changed
             changed = cleanupStringDefault(existingPrefs, editor, slot.nameKey(), "") || changed
         }
         HapticFeedbackSlot.values().forEach { slot ->
-            changed = cleanupBooleanDefault(existingPrefs, editor, slot.enabledKey(), slot.defaultEnabled) || changed
             changed = cleanupIntDefault(existingPrefs, editor, slot.presetKey(), 1) || changed
             changed = cleanupIntDefault(existingPrefs, editor, slot.durationKey(), 24) || changed
             changed = cleanupIntDefault(existingPrefs, editor, slot.strengthKey(), 120) || changed
@@ -847,35 +793,9 @@ class SettingsActivity : ComponentActivity() {
         return changed
     }
 
-    private fun cleanupDefaultBehaviorPrefs(existingPrefs: Map<String, *>, editor: SharedPreferences.Editor): Boolean {
-        var changed = false
-        listOf(
-            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED to ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
-            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED to ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED,
-            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED to ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED,
-            ActionConfig.KEY_UI_LOGO_HIDE_ENABLED to ActionConfig.DEFAULT_UI_LOGO_HIDE_ENABLED,
-            ActionConfig.KEY_UI_LOGO_ENABLED to ActionConfig.DEFAULT_UI_LOGO_ENABLED,
-            ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED to ActionConfig.DEFAULT_UI_FORCE_P_LOGO_ENABLED,
-            ActionConfig.KEY_UI_BRAND_COLOR_DIRECT to ActionConfig.DEFAULT_UI_BRAND_COLOR_DIRECT
-        ).forEach { (key, defaultValue) ->
-            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultValue) || changed
-        }
-        return changed
-    }
-
     private fun cleanupDefaultAppearancePrefs(prefs: SharedPreferences, editor: SharedPreferences.Editor): Boolean {
         var changed = false
         val existingPrefs = prefs.all
-
-        changed = cleanupBooleanDefault(
-            existingPrefs,
-            editor,
-            ActionConfig.KEY_UI_APPEARANCE_ENABLED,
-            ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
-        ) || changed
-        APPEARANCE_SECTION_GATE_KEYS.forEach {
-            changed = cleanupBooleanDefault(existingPrefs, editor, it, defaultBooleanForPref(it)) || changed
-        }
 
         listOf(
             ActionConfig.KEY_UI_BRAND_COLOR,
@@ -995,27 +915,6 @@ class SettingsActivity : ComponentActivity() {
             ) || changed
         }
 
-        listOf(
-            ActionConfig.KEY_UI_BRAND_COLOR_DIRECT,
-            ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED,
-            ActionConfig.KEY_UI_EDGE_HIGHLIGHT_ENABLED,
-            ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_ENABLED,
-            ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_ENABLED,
-            ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED,
-            ActionConfig.KEY_UI_LOGO_ENABLED,
-            ActionConfig.KEY_UI_LOGO_HIDE_ENABLED,
-            ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED,
-            ActionConfig.KEY_UI_PANEL_HIDE_ENABLED,
-            ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED,
-            ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED,
-            ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED,
-            ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED,
-            ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED,
-            ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED
-        ).forEach { key ->
-            changed = cleanupBooleanDefault(existingPrefs, editor, key, defaultBooleanForPref(key)) || changed
-        }
-
         mapOf(
             ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_PATH to ActionConfig.DEFAULT_UI_BG_WALLPAPER_PATH,
             ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_NAME to ActionConfig.DEFAULT_UI_BG_WALLPAPER_NAME,
@@ -1032,18 +931,6 @@ class SettingsActivity : ComponentActivity() {
         }
 
         return changed
-    }
-
-    private fun cleanupBooleanDefault(
-        existingPrefs: Map<String, *>,
-        editor: SharedPreferences.Editor,
-        key: String,
-        defaultValue: Boolean
-    ): Boolean {
-        val value = existingPrefs[key] as? Boolean ?: return false
-        if (value != defaultValue) return false
-        editor.remove(key)
-        return true
     }
 
     private fun cleanupIntDefault(
@@ -1092,129 +979,6 @@ class SettingsActivity : ComponentActivity() {
             }
             else -> false
         }
-    }
-}
-
-private data class SplashVisualStyle(
-    val cursorColor: Int,
-    val cursorHighlightColor: Int,
-    val cursorMaxAlpha: Float,
-    val keyHighlightColor: Int,
-    val keyMaxAlpha: Float
-)
-
-private class WeTyperSplashOverlayView(
-    context: Context,
-    private val iconView: View,
-    private val style: SplashVisualStyle
-) : View(context) {
-    var progress: Float = 0f
-        set(value) {
-            field = value.coerceIn(0f, 1f)
-            invalidate()
-        }
-
-    private val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
-    private val iconRect = RectF()
-    private val tempRect = RectF()
-
-    override fun onDraw(canvas: AndroidCanvas) {
-        super.onDraw(canvas)
-        updateIconRect()
-        drawCursor(canvas)
-        drawKeyHighlights(canvas)
-    }
-
-    private fun updateIconRect() {
-        val iconLocation = IntArray(2)
-        val rootLocation = IntArray(2)
-        iconView.getLocationOnScreen(iconLocation)
-        getLocationOnScreen(rootLocation)
-        val left = iconLocation[0] - rootLocation[0]
-        val top = iconLocation[1] - rootLocation[1]
-        iconRect.set(
-            left.toFloat(),
-            top.toFloat(),
-            left + iconView.width.toFloat(),
-            top + iconView.height.toFloat()
-        )
-    }
-
-    private fun drawCursor(canvas: AndroidCanvas) {
-        val pulseValue = maxOf(
-            pulse(progress, 0.10f, 0.26f),
-            pulse(progress, 0.56f, 0.70f)
-        )
-        if (pulseValue <= 0f || iconRect.isEmpty) return
-
-        val width = iconRect.width()
-        val height = iconRect.height()
-        val left = iconRect.left + width * 0.755f
-        val top = iconRect.top + height * 0.190f
-        val right = iconRect.left + width * 0.810f
-        val bottom = iconRect.top + height * 0.500f
-        val centerY = (top + bottom) / 2f
-        val halfHeight = (bottom - top) / 2f * (1f + 0.045f * pulseValue)
-
-        tempRect.set(left, centerY - halfHeight, right, centerY + halfHeight)
-        paint.color = style.cursorColor
-        paint.alpha = (pulseValue * style.cursorMaxAlpha * 255f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(tempRect, tempRect.width() / 2f, tempRect.width() / 2f, paint)
-
-        val alpha = paint.alpha
-        tempRect.inset(tempRect.width() * 0.22f, tempRect.height() * 0.08f)
-        paint.color = style.cursorHighlightColor
-        paint.alpha = (alpha * 0.55f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(tempRect, tempRect.width() / 2f, tempRect.width() / 2f, paint)
-    }
-
-    private fun drawKeyHighlights(canvas: AndroidCanvas) {
-        if (iconRect.isEmpty) return
-        val width = iconRect.width()
-        val height = iconRect.height()
-        keyRects.forEach { key ->
-            val keyPulse = pulse(progress, key.start, key.end)
-            if (keyPulse <= 0f) return@forEach
-
-            tempRect.set(
-                iconRect.left + width * key.left,
-                iconRect.top + height * key.top,
-                iconRect.left + width * key.right,
-                iconRect.top + height * key.bottom
-            )
-            tempRect.inset(
-                tempRect.width() * 0.04f * keyPulse,
-                tempRect.height() * 0.08f * keyPulse
-            )
-            paint.color = style.keyHighlightColor
-            paint.alpha = (style.keyMaxAlpha * keyPulse * 255f).roundToInt().coerceIn(0, 255)
-            val radius = tempRect.height() * 0.24f
-            canvas.drawRoundRect(tempRect, radius, radius, paint)
-        }
-    }
-
-    private fun pulse(progress: Float, start: Float, end: Float): Float {
-        if (progress <= start || progress >= end) return 0f
-        val t = ((progress - start) / (end - start)).coerceIn(0f, 1f)
-        return sin(PI * t).toFloat()
-    }
-
-    private data class KeyRect(
-        val left: Float,
-        val top: Float,
-        val right: Float,
-        val bottom: Float,
-        val start: Float,
-        val end: Float
-    )
-
-    private companion object {
-        val keyRects = listOf(
-            KeyRect(0.130f, 0.545f, 0.220f, 0.635f, 0.26f, 0.40f),
-            KeyRect(0.430f, 0.545f, 0.525f, 0.635f, 0.34f, 0.48f),
-            KeyRect(0.610f, 0.660f, 0.745f, 0.750f, 0.42f, 0.56f),
-            KeyRect(0.290f, 0.785f, 0.700f, 0.865f, 0.50f, 0.66f)
-        )
     }
 }
 
@@ -1402,6 +1166,7 @@ private val SETTINGS_EXPANDABLE_DEFAULT_CLOSED_KEYS = listOf(
     KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED
 )
 private fun SharedPreferences.settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, false) else false
+
 private object SettingsSceneShapeTokens {
     val Page: Shape = RectangleShape
     val Capsule: Shape = RoundedCornerShape(percent = 50)
@@ -2871,6 +2636,7 @@ private fun WeTyperSettingsScreen(
     // Keep the selected page across Logo picker/settings subpages instead of rebuilding page 0.
     var settingsPage by rememberSaveable { mutableIntStateOf(0) }
     var bottomBarTargetPage by rememberSaveable { mutableIntStateOf(0) }
+    var showAboutDetailsPage by rememberSaveable { mutableStateOf(false) }
     var settingsSearchQuery by remember { mutableStateOf("") }
     val settingsSearchResults = remember(settingsSearchQuery) {
         SettingsSearchIndexPolicy.search(settingsSearchQuery)
@@ -3113,7 +2879,7 @@ private fun WeTyperSettingsScreen(
     val appearanceSectionEnabled = remember(appearanceResetToken) {
         mutableStateMapOf<String, Boolean>().apply {
             APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
-                put(key, prefs.getBoolean(key, true))
+                put(key, prefs.getBoolean(key, defaultBooleanForPref(key)))
             }
         }
     }
@@ -3231,7 +2997,7 @@ private fun WeTyperSettingsScreen(
         mutableStateOf(SilentBackgroundPreference.read(prefs))
     }
     var disableHotUpdate by remember {
-        mutableStateOf(prefs.getBoolean("disable_hot_update", true))
+        mutableStateOf(prefs.getBoolean("disable_hot_update", false))
     }
     DisposableEffect(prefs) {
         val silentBackgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -3239,7 +3005,7 @@ private fun WeTyperSettingsScreen(
                 silentBackgroundEnabled = SilentBackgroundPreference.read(prefs)
             }
             if (key == "disable_hot_update") {
-                disableHotUpdate = prefs.getBoolean("disable_hot_update", true)
+                disableHotUpdate = prefs.getBoolean("disable_hot_update", false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(silentBackgroundListener)
@@ -3366,8 +3132,10 @@ private fun WeTyperSettingsScreen(
     }
 
     val controllerContext = context.applicationContext
+    var permissionStatusRevision by remember { mutableIntStateOf(0) }
     val imeRestartController = remember(controllerContext) {
         ShizukuImeRestartController(controllerContext) { publication ->
+            permissionStatusRevision++
             publishTopbarPublication(
                 publication.message,
                 publication.eventKey,
@@ -3433,7 +3201,9 @@ private fun WeTyperSettingsScreen(
     var showImportCategoryDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showInterfaceEffectMenu by remember { mutableStateOf(false) }
-    var interfaceEffectStrengthExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)) }
+    var interfaceEffectStrengthExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED))
+    }
     var clipboardHistoryEntries by remember { mutableStateOf<List<ClipboardExportEntry>>(emptyList()) }
     var clipboardHistoryBusy by remember { mutableStateOf(false) }
     val dictionaryRoot = remember(context) { WeTypeDictionaryRoot(context) }
@@ -3452,19 +3222,45 @@ private fun WeTyperSettingsScreen(
     var wallpaperUrlInput by remember { mutableStateOf("") }
     var wallpaperUrlTarget by remember { mutableStateOf(WallpaperTarget.MAIN) }
     var updatePrompt by remember { mutableStateOf<UpdateController.CheckResult?>(null) }
-    var windowAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED)) }
-    var backgroundAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED)) }
-    var candidateAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED)) }
-    var expandedCandidateAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED)) }
-    var popupAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED)) }
-    var toolbarIconAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED)) }
-    var bottomBarAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED)) }
-    var keyToolbarAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED)) }
-    var logoFontAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED)) }
-    var colorAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED)) }
-    var keyDisplayAppearanceExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED)) }
-    var soundFeedbackExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED)) }
-    var hapticFeedbackExpanded by remember { mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED)) }
+    var windowAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED))
+    }
+    var backgroundAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED))
+    }
+    var candidateAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED))
+    }
+    var expandedCandidateAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED))
+    }
+    var popupAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED))
+    }
+    var toolbarIconAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED))
+    }
+    var bottomBarAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED))
+    }
+    var keyToolbarAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED))
+    }
+    var logoFontAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED))
+    }
+    var colorAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED))
+    }
+    var keyDisplayAppearanceExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED))
+    }
+    var soundFeedbackExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED))
+    }
+    var hapticFeedbackExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED))
+    }
 
     fun publishActivationSuccessIfTransitioned(message: String, effectiveActive: Boolean) {
         if (ActivationSuccessNotificationPolicy.recordEffectiveState(prefs, effectiveActive)) {
@@ -3575,7 +3371,6 @@ private fun WeTyperSettingsScreen(
     ): String {
         val requestedAt = SystemClock.elapsedRealtime()
         val revision = prefs.getLong(ActionConfig.KEY_CONFIG_VERSION, -1L)
-        RemoteConfigSyncCoordinator.sync(context, revision, requestId)
         val intent = Intent(action)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .putExtra(ActionConfig.EXTRA_RELOAD_REQUEST_ID, requestId)
@@ -3588,8 +3383,21 @@ private fun WeTyperSettingsScreen(
             .putExtra(ActionConfig.EXTRA_MODULE_PACKAGE_STAMP, modulePackageStamp(context))
         ActionConfig.putConfigExtras(intent, prefs)
         ActionConfig.putPersonalizationExtras(intent, ActionConfig.personalizationPrefs(context))
-        context.wetypeReloadTargetPackages().forEach { targetPackage ->
-            context.sendBroadcast(Intent(intent).setPackage(targetPackage))
+        val sendReload = {
+            context.wetypeReloadTargetPackages().forEach { targetPackage ->
+                context.sendBroadcast(Intent(intent).setPackage(targetPackage))
+            }
+        }
+        val app = context.applicationContext as? WeTyperApplication
+        if (app != null) {
+            app.syncRemoteConfigurationAsync("settings-action-broadcast", sendReload)
+        } else {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    RemoteConfigSyncCoordinator.sync(context, revision, requestId)
+                }
+                sendReload()
+            }
         }
         return requestId
     }
@@ -3781,51 +3589,10 @@ private fun WeTyperSettingsScreen(
         if (clean.isBlank() || clean == defaultValue) remove(key) else putString(key, clean)
     }
 
-    fun SharedPreferences.Editor.putBooleanOrRemoveDefault(
+    fun SharedPreferences.Editor.putFeatureGate(
         key: String,
-        value: Boolean,
-        defaultValue: Boolean
-    ): SharedPreferences.Editor = apply {
-        if (value == defaultValue) remove(key) else putBoolean(key, value)
-    }
-
-    fun SharedPreferences.Editor.putFeatureGateForDiff(
-        key: String,
-        enabled: Boolean,
-        hasCurrentDiff: Boolean,
-        hasOtherDiff: Boolean
-    ): SharedPreferences.Editor = apply {
-        when {
-            !hasCurrentDiff && !hasOtherDiff -> remove(key)
-            enabled -> putBoolean(key, true)
-            else -> putBoolean(key, false)
-        }
-    }
-
-    fun currentKeyDisplayReplacementChanged(): Boolean =
-        keyDisplayPreferenceKeyIds(keyDisplaySelectedKeyId).isNotEmpty() &&
-            when (KeyDisplayCustomizationPolicy.Mode.from(keyDisplayMode)) {
-            KeyDisplayCustomizationPolicy.Mode.Text ->
-                KeyDisplayCustomizationPolicy.sanitizeText(keyDisplayText).isNotBlank()
-            KeyDisplayCustomizationPolicy.Mode.Icon -> {
-                val icon = keyDisplayIcon.trim().lowercase(Locale.ROOT)
-                if (icon == "custom") {
-                    keyDisplayCustomIconPath.isNotBlank() || keyDisplayCustomIconData.isNotBlank()
-                } else {
-                    icon.isNotBlank() && icon != ActionConfig.DEFAULT_KEY_DISPLAY_ICON
-                }
-            }
-        }
-
-    fun currentKeyDisplayColorChanged(): Boolean =
-        keyDisplayPreferenceKeyIds(keyDisplayColorSelectedKeyId).any { alias ->
-            keyDisplayBgColorLight != ActionConfig.defaultKeyDisplayBgColor(alias, false) ||
-                keyDisplayBgColorDark != ActionConfig.defaultKeyDisplayBgColor(alias, true) ||
-                keyDisplayPressedColorLight != ActionConfig.defaultKeyDisplayPressedColor(alias, false) ||
-                keyDisplayPressedColorDark != ActionConfig.defaultKeyDisplayPressedColor(alias, true) ||
-                keyDisplayTextColorLight != ActionConfig.defaultKeyDisplayTextColor(alias, false) ||
-                keyDisplayTextColorDark != ActionConfig.defaultKeyDisplayTextColor(alias, true)
-        }
+        enabled: Boolean
+    ): SharedPreferences.Editor = putBoolean(key, enabled)
 
     fun SharedPreferences.Editor.putKeyDisplayColorForAllAliases(keyId: String): SharedPreferences.Editor = apply {
         keyDisplayPreferenceKeyIds(keyId).forEach { alias ->
@@ -3903,11 +3670,7 @@ private fun WeTyperSettingsScreen(
         val saved = bump(
             prefs.edit()
                 .putString("debug_input", debugText)
-                .putBooleanOrRemoveDefault(
-                    ActionConfig.KEY_SWIPE_LABEL_ENABLED,
-                    swipeLabelEnabled,
-                    ActionConfig.DEFAULT_SWIPE_LABEL_ENABLED
-                )
+                .putBoolean(ActionConfig.KEY_SWIPE_LABEL_ENABLED, swipeLabelEnabled)
                 .putIntOrRemoveDefault(
                     ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE,
                     swipeTextSize,
@@ -3965,32 +3728,16 @@ private fun WeTyperSettingsScreen(
                 )
                 .putKeyDisplayColorForAllAliases(keyDisplayColorSelectedKeyId)
                 .putKeyDisplayReplacementForAllAliases(keyDisplaySelectedKeyId)
-                .let { editor ->
-                    val displaySelectedAliases = keyDisplayPreferenceKeyIds(keyDisplaySelectedKeyId).toSet()
-                    val colorSelectedAliases = keyDisplayPreferenceKeyIds(keyDisplayColorSelectedKeyId).toSet()
-                    editor
-                        .putFeatureGateForDiff(
-                            ActionConfig.KEY_KEY_DISPLAY_ENABLED,
-                            keyDisplayEnabled,
-                            currentKeyDisplayReplacementChanged(),
-                            hasAnyKeyDisplayReplacementPref(prefs, displaySelectedAliases)
-                        )
-                        .putFeatureGateForDiff(
-                            ActionConfig.KEY_KEY_DISPLAY_COLOR_ENABLED,
-                            keyDisplayColorEnabled,
-                            currentKeyDisplayColorChanged(),
-                            hasAnyKeyDisplayColorPref(prefs, colorSelectedAliases)
-                        )
-                }
+                .putFeatureGate(ActionConfig.KEY_KEY_DISPLAY_ENABLED, keyDisplayEnabled)
+                .putFeatureGate(ActionConfig.KEY_KEY_DISPLAY_COLOR_ENABLED, keyDisplayColorEnabled)
                 .let { editor ->
                     val cleanLayoutJson = sanitizeKeyLayoutJsonForPrefs(keyLayoutJson)
                     if (cleanLayoutJson.isNotBlank()) {
                         editor.putString(ActionConfig.KEY_KEY_LAYOUT_JSON, cleanLayoutJson)
-                        editor.putBoolean(ActionConfig.KEY_KEY_LAYOUT_ENABLED, keyLayoutEnabled)
                     } else {
                         editor.remove(ActionConfig.KEY_KEY_LAYOUT_JSON)
-                            .remove(ActionConfig.KEY_KEY_LAYOUT_ENABLED)
                     }
+                    editor.putBoolean(ActionConfig.KEY_KEY_LAYOUT_ENABLED, keyLayoutEnabled)
                 }
                 .let { editor ->
                     val offsetX = PunctuationOffsetPolicy.clampDp(punctOffsetX)
@@ -3998,12 +3745,11 @@ private fun WeTyperSettingsScreen(
                     if (offsetX != 0 || offsetY != 0) {
                         editor.putInt(ActionConfig.KEY_PUNCT_OFFSET_X, offsetX)
                             .putInt(ActionConfig.KEY_PUNCT_OFFSET_Y, offsetY)
-                            .putBoolean(ActionConfig.KEY_PUNCT_OFFSET_ENABLED, punctOffsetEnabled)
                     } else {
                         editor.remove(ActionConfig.KEY_PUNCT_OFFSET_X)
                             .remove(ActionConfig.KEY_PUNCT_OFFSET_Y)
-                            .remove(ActionConfig.KEY_PUNCT_OFFSET_ENABLED)
                     }
+                    editor.putBoolean(ActionConfig.KEY_PUNCT_OFFSET_ENABLED, punctOffsetEnabled)
                 }
                 .putStringOrRemoveDefault(
                     ActionConfig.KEY_SWIPE_LABEL_COLOR_LIGHT,
@@ -4047,7 +3793,7 @@ private fun WeTyperSettingsScreen(
                 .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
                 .also { editor ->
                     APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
-                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: true)
+                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: defaultBooleanForPref(key))
                     }
                 }
                 .putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount.coerceIn(1, 3))
@@ -4119,7 +3865,7 @@ private fun WeTyperSettingsScreen(
                 .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
                 .also { editor ->
                     APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
-                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: true)
+                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: defaultBooleanForPref(key))
                     }
                 }
                 .putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount.coerceIn(1, 3))
@@ -4616,7 +4362,8 @@ private fun WeTyperSettingsScreen(
     fun applyImportedConfig() {
         bump(prefs.edit()).commit()
         refreshLocalStateFromPrefs()
-        interfaceEffectStrengthExpanded = prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)
+        interfaceEffectStrengthExpanded =
+            prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)
         val importedAppearance = readAppearanceEnabled(context, prefs)
         syncPersonalizationPrefs(context, prefs, importedAppearance)
         isActivated = ActivationManager.isActivated(context)
@@ -4624,9 +4371,13 @@ private fun WeTyperSettingsScreen(
     }
 
     fun applyWallpaperImport(target: WallpaperTarget, copied: Pair<String, String>) {
-        setWallpaperLocalState(target, true, copied.first)
+        val enabled = when (target) {
+            WallpaperTarget.MAIN -> wallpaperEnabled
+            WallpaperTarget.CLIPBOARD -> clipboardWallpaperEnabled
+            WallpaperTarget.EMOJI -> emojiWallpaperEnabled
+        }
+        setWallpaperLocalState(target, enabled, copied.first)
         val saved = prefs.edit()
-            .putBoolean(target.enabledKey, true)
             .putString(target.pathKey, copied.second)
             .putString(target.nameKey, copied.first)
             .commit()
@@ -4758,11 +4509,7 @@ private fun WeTyperSettingsScreen(
         }
         customFontName = copied.first
         customFontPath = copied.second
-        customFontEnabled = true
-        systemFontEnabled = false
         val saved = prefs.edit()
-            .putBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, true)
-            .putBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, false)
             .putString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, copied.second)
             .putString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, copied.first)
             .commit()
@@ -4870,7 +4617,6 @@ private fun WeTyperSettingsScreen(
             return@rememberLauncherForActivityResult
         }
         keyLayoutJson = imported
-        keyLayoutEnabled = true
         saveSettings(false)
         publishTopbarStatus("已导入键位布局 JSON")
     }
@@ -4890,7 +4636,6 @@ private fun WeTyperSettingsScreen(
                 return@launch
             }
             val saved = prefs.edit()
-                .putBoolean(slot.enabledKey(), true)
                 .putString(slot.pathKey(), copied.second)
                 .putString(slot.nameKey(), copied.first)
                 .commit()
@@ -4959,6 +4704,9 @@ private fun WeTyperSettingsScreen(
     if (showFirstInstallGuide) {
         FirstInstallGuideScreen(
             colors = colors,
+            imeRestartController = imeRestartController,
+            permissionStatusRevision = permissionStatusRevision,
+            onRefreshPermissionStatus = { permissionStatusRevision++ },
             isActivated = isActivated,
             activationInput = activationInput,
             activationLoading = activationLoading,
@@ -5047,18 +4795,24 @@ private fun WeTyperSettingsScreen(
     }
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            // The coordinated page background is rendered exactly once by WeTyperSettingsApp.
-            // This content root stays transparent so it cannot add a second tint/blur/material
-            // pass over the raw wallpaper before cards and dialogs sample the shared haze source.
-            .statusBarsPadding(),
+        // The coordinated page background is rendered exactly once by WeTyperSettingsApp.
+        // This content root stays transparent so it cannot add a second material pass.
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        BackHandler(enabled = showAboutDetailsPage) {
+            showAboutDetailsPage = false
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         if (settingsReadOnly) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .statusBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 4.dp)
                     .settingsSceneMaterial(
                         SettingsSurfaceMaterialPolicy.Scene.OperationFeedback,
@@ -5208,7 +4962,8 @@ private fun WeTyperSettingsScreen(
             state = listState,
             modifier = Modifier
                 .width(contentWidth)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .statusBarsPadding(),
             contentPadding = PaddingValues(
                 start = pageHorizontalPadding,
                 top = 10.dp,
@@ -5314,6 +5069,13 @@ private fun WeTyperSettingsScreen(
                     onLoadPackagedDefaults = { loadPackagedDefaults() },
                     onOpenAboutUrl = { url ->
                         openExternalUrlSafely(context, url) { publishTopbarStatus("无法打开链接") }
+                    },
+                    onAboutLogoDoubleClick = {
+                        if (settingsPage == 3) {
+                            settingsSearchExpanded = false
+                            focusManager.clearFocus(force = true)
+                            showAboutDetailsPage = true
+                        }
                     }
                 )
                     }
@@ -5649,7 +5411,11 @@ private fun WeTyperSettingsScreen(
                     resetToken = actionResetToken,
                     colors = colors,
                     expanded = soundFeedbackExpanded,
-                    onExpandedChange = { expanded -> setExpandedPreference(KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED, expanded) { soundFeedbackExpanded = it } },
+                    onExpandedChange = { expanded ->
+                        setExpandedPreference(KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED, expanded) {
+                            soundFeedbackExpanded = it
+                        }
+                    },
                     onSlotSelected = { soundFeedbackTab = it },
                     onImportSound = { slot ->
                         pendingSoundSlot = slot
@@ -5666,7 +5432,11 @@ private fun WeTyperSettingsScreen(
                     resetToken = actionResetToken,
                     colors = colors,
                     expanded = hapticFeedbackExpanded,
-                    onExpandedChange = { expanded -> setExpandedPreference(KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED, expanded) { hapticFeedbackExpanded = it } },
+                    onExpandedChange = { expanded ->
+                        setExpandedPreference(KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED, expanded) {
+                            hapticFeedbackExpanded = it
+                        }
+                    },
                     onSlotSelected = { hapticFeedbackTab = it },
                     onResetHaptics = { resetHaptics() },
                     onMasterEnabledChange = { hapticEnabled = it },
@@ -5713,11 +5483,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "控制键盘窗口透明、模糊、背景圆角和边缘高光",
                                 expanded = windowAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED, !windowAppearanceExpanded) { windowAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED,
+                                        !windowAppearanceExpanded
+                                    ) { windowAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED),
                                         title = "窗口与边缘",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED, it) }
@@ -5739,11 +5516,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "按目标面板导入壁纸，并配置浅深色纯色或渐变",
                                 expanded = backgroundAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED, !backgroundAppearanceExpanded) { backgroundAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_BACKGROUND_APPEARANCE_EXPANDED,
+                                        !backgroundAppearanceExpanded
+                                    ) { backgroundAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED),
                                         title = "背景与壁纸",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BACKGROUND_ENABLED, it) }
@@ -5839,11 +5623,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "统一键帽圆角、不透明度、文字大小和粗细",
                                 expanded = keyToolbarAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED, !keyToolbarAppearanceExpanded) { keyToolbarAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED,
+                                        !keyToolbarAppearanceExpanded
+                                    ) { keyToolbarAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED),
                                         title = "键帽形状",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_TOOLBAR_ENABLED, it) }
@@ -5868,12 +5659,19 @@ private fun WeTyperSettingsScreen(
                                 summary = "普通、功能、搜索、动作键的填充、文本、反馈和边框",
                                 expanded = colorAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED, !colorAppearanceExpanded) { colorAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED,
+                                        !colorAppearanceExpanded
+                                    ) { colorAppearanceExpanded = it }
+                                },
                                 modifier = Modifier.layoutId("appearance-color-border").searchCardAnchor("appearance-color-border").searchHighlight("appearance-color-border"),
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED),
                                         title = "键帽色彩与边框",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_COLOR_BORDER_ENABLED, it) }
@@ -5921,11 +5719,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "按真实键位图替换文本/图标，并微调九键左侧符号栏",
                                 expanded = keyDisplayAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED, !keyDisplayAppearanceExpanded) { keyDisplayAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED,
+                                        !keyDisplayAppearanceExpanded
+                                    ) { keyDisplayAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED),
                                         title = "单键显示",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_KEY_DISPLAY_ENABLED, it) }
@@ -5970,11 +5775,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "首选词、普通候选词与拼音栏的文本、背景、圆角和间距",
                                 expanded = candidateAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED, !candidateAppearanceExpanded) { candidateAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_CANDIDATE_APPEARANCE_EXPANDED,
+                                        !candidateAppearanceExpanded
+                                    ) { candidateAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED),
                                         title = "候选栏",
                                         colors = colors,
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_CANDIDATE_ENABLED, it) }
@@ -6083,11 +5895,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "展开界面的根背景、拼音栏、首笔画栏和删除键样式",
                                 expanded = expandedCandidateAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED, !expandedCandidateAppearanceExpanded) { expandedCandidateAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_EXPANDED_CANDIDATE_APPEARANCE_EXPANDED,
+                                        !expandedCandidateAppearanceExpanded
+                                    ) { expandedCandidateAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED),
                                         title = "候选展开面板",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_EXPANDED_CANDIDATE_ENABLED, it) }
@@ -6106,11 +5925,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "只改气泡背景；文本颜色始终交还宿主",
                                 expanded = popupAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED, !popupAppearanceExpanded) { popupAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_POPUP_APPEARANCE_EXPANDED,
+                                        !popupAppearanceExpanded
+                                    ) { popupAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED),
                                         title = "按键气泡",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_POPUP_ENABLED, it) }
@@ -6153,11 +5979,18 @@ private fun WeTyperSettingsScreen(
                                 summary = "候选工具区图标背景颜色、不透明度及浅深色复制",
                                 expanded = toolbarIconAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED, !toolbarIconAppearanceExpanded) { toolbarIconAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_TOOLBAR_ICON_APPEARANCE_EXPANDED,
+                                        !toolbarIconAppearanceExpanded
+                                    ) { toolbarIconAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED),
                                         title = "工具栏图标",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_TOOLBAR_ICON_ENABLED, it) }
@@ -6211,11 +6044,18 @@ private fun WeTyperSettingsScreen(
                                 },
                                 expanded = bottomBarAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED, !bottomBarAppearanceExpanded) { bottomBarAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED,
+                                        !bottomBarAppearanceExpanded
+                                    ) { bottomBarAppearanceExpanded = it }
+                                },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED),
                                         title = "系统底栏",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, it) }
@@ -6421,12 +6261,19 @@ private fun WeTyperSettingsScreen(
                                 summary = "切换无标、P 标或自定义 Logo，并选择系统/自定义字体",
                                 expanded = logoFontAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED] ?: true,
-                                onToggle = { setExpandedPreference(KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED, !logoFontAppearanceExpanded) { logoFontAppearanceExpanded = it } },
+                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED]
+                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED),
+                                onToggle = {
+                                    setExpandedPreference(
+                                        KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED,
+                                        !logoFontAppearanceExpanded
+                                    ) { logoFontAppearanceExpanded = it }
+                                },
                                 modifier = Modifier.layoutId("appearance-logo-font").searchCardAnchor("appearance-logo-font").searchHighlight("appearance-logo-font"),
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED] ?: true,
+                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED]
+                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED),
                                         title = "Logo 与字体",
                                         colors = colors
                                     ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_LOGO_FONT_ENABLED, it) }
@@ -6823,35 +6670,6 @@ private fun WeTyperSettingsScreen(
                         dictionaryBusy = dictionaryBusy,
                         dictionaryStatus = dictionaryRoot.lastStatus,
                         dictionaryDirectoryCount = dictionaryDirs.size,
-                        debugLogEnabled = debugLogEnabled,
-                        debugLogMaxMb = debugLogMaxMb,
-                        onDebugLogMaxMbChange = { selected ->
-                            val sanitized = DebugLogRetentionPolicy.sanitizeMaxMb(selected)
-                            if (bump(prefs.edit().putInt(ActionConfig.KEY_DEBUG_LOG_MAX_MB, sanitized)).commit()) {
-                                debugLogMaxMb = sanitized
-                                PersistentDebugLogger.configure(context, debugLogEnabled, debugLogMaxMb)
-                                ActionConfig.makePrefsReadable(context)
-                                broadcast(ActionConfig.ACTION_RELOAD)
-                            }
-                        },
-                        onDebugLogEnabledChange = { enabled ->
-                            if (!requireActivated()) return@ExperimentalFeaturesOverviewCard
-                            val saved = bump(
-                                prefs.edit().putBoolean(ActionConfig.KEY_DEBUG_LOG_ENABLED, enabled)
-                            ).commit()
-                            if (saved) {
-                                debugLogEnabled = enabled
-                                PersistentDebugLogger.configure(context, enabled, debugLogMaxMb)
-                                ActionConfig.makePrefsReadable(context)
-                                broadcast(ActionConfig.ACTION_RELOAD)
-                                publishTopbarStatus(
-                                    if (enabled) "调试模式已开启：Download/WeTyper"
-                                    else "调试模式已关闭"
-                                )
-                            } else {
-                                publishTopbarStatus("调试日志设置保存失败")
-                            }
-                        },
                         onRequestClipboardHistory = {
                             if (!requireActivated() || clipboardHistoryBusy) return@ExperimentalFeaturesOverviewCard
                             clipboardHistoryBusy = true
@@ -6943,7 +6761,7 @@ private fun WeTyperSettingsScreen(
             animatedSelectedPosition = bottomBarSelectedPosition,
             colors = colors,
             effectType = settingsBottomBarEffect,
-            visible = bottomBarVisible,
+            visible = bottomBarVisible && !showAboutDetailsPage,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .width(bottomBarWidth)
@@ -6964,6 +6782,66 @@ private fun WeTyperSettingsScreen(
                 bottomBarTargetPage = page
             }
         )
+        }
+        if (showAboutDetailsPage) {
+            WeTyperAboutDetailsPage(
+                colors = colors,
+                debugLogEnabled = debugLogEnabled,
+                debugLogMaxMb = debugLogMaxMb,
+                onBack = { showAboutDetailsPage = false },
+                onOpenUrl = { url ->
+                    openExternalUrlSafely(context, url) { publishTopbarStatus("无法打开链接") }
+                },
+                onCheckUpdate = {
+                    when (val result = UpdateController.checkForUpdate(context)) {
+                        is UpdateController.CheckResult.ForceUpdate -> {
+                            updatePrompt = result
+                            val version = normalizeAboutVersionName(result.updateInfo.latestVersionName)
+                            if (version.isBlank()) "发现必须更新版本" else "必须更新 · v$version"
+                        }
+                        is UpdateController.CheckResult.OptionalUpdate -> {
+                            updatePrompt = result
+                            val version = normalizeAboutVersionName(result.updateInfo.latestVersionName)
+                            if (version.isBlank()) "发现新版本" else "有新版本 · v$version"
+                        }
+                        is UpdateController.CheckResult.Error -> result.message
+                        UpdateController.CheckResult.UpToDate -> "已是最新版本"
+                    }
+                },
+                onDebugLogEnabledChange = { enabled ->
+                    if (!requireActivated()) return@WeTyperAboutDetailsPage
+                    val saved = bump(
+                        prefs.edit().putBoolean(ActionConfig.KEY_DEBUG_LOG_ENABLED, enabled)
+                    ).commit()
+                    if (saved) {
+                        debugLogEnabled = enabled
+                        PersistentDebugLogger.configure(context, enabled, debugLogMaxMb)
+                        ActionConfig.makePrefsReadable(context)
+                        broadcast(ActionConfig.ACTION_RELOAD)
+                        publishTopbarStatus(if (enabled) "调试日志已开启" else "调试日志已关闭")
+                    } else {
+                        publishTopbarStatus("调试日志设置保存失败")
+                    }
+                },
+                onDebugLogMaxMbChange = { selected ->
+                    val sanitized = DebugLogRetentionPolicy.sanitizeMaxMb(selected)
+                    if (bump(prefs.edit().putInt(ActionConfig.KEY_DEBUG_LOG_MAX_MB, sanitized)).commit()) {
+                        debugLogMaxMb = sanitized
+                        PersistentDebugLogger.configure(context, debugLogEnabled, debugLogMaxMb)
+                        ActionConfig.makePrefsReadable(context)
+                        broadcast(ActionConfig.ACTION_RELOAD)
+                        publishTopbarStatus("日志存储上限已设为 ${DebugLogRetentionPolicy.label(sanitized)}")
+                    } else {
+                        publishTopbarStatus("日志存储上限保存失败")
+                    }
+                },
+                onStatus = ::publishTopbarStatus,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxSize()
+                    .zIndex(20f)
+            )
+        }
     }
     if (showDictionaryRestoreConfirm) {
         AlertDialog(
@@ -7039,7 +6917,7 @@ private fun WeTyperSettingsScreen(
                 resetAppearance(prefs)
                 appearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
                 APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
-                    appearanceSectionEnabled[key] = true
+                    appearanceSectionEnabled[key] = defaultBooleanForPref(key)
                 }
                 appearanceResetToken++
                 saveSettings(false)
@@ -7675,6 +7553,46 @@ private data class GuideNumberedCopy(
     val body: String
 )
 
+private data class FirstInstallPermissionState(
+    val androidReady: Boolean,
+    val networkGranted: Boolean,
+    val rootGranted: Boolean?,
+    val shizukuRunning: Boolean,
+    val shizukuAuthorized: Boolean,
+    val shizukuError: String? = null,
+    val checkingPrivileges: Boolean = false
+) {
+    val requiredChecksSatisfied: Boolean
+        get() = androidReady && networkGranted
+}
+
+private fun initialFirstInstallPermissionState(context: Context): FirstInstallPermissionState =
+    FirstInstallPermissionState(
+        androidReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        networkGranted = context.checkCallingOrSelfPermission(android.Manifest.permission.INTERNET) ==
+            PackageManager.PERMISSION_GRANTED,
+        rootGranted = null,
+        shizukuRunning = false,
+        shizukuAuthorized = false,
+        checkingPrivileges = true
+    )
+
+private suspend fun readFirstInstallPermissionState(
+    context: Context,
+    imeRestartController: ShizukuImeRestartController
+): FirstInstallPermissionState = withContext(Dispatchers.IO) {
+    val shizuku = imeRestartController.permissionSnapshot()
+    FirstInstallPermissionState(
+        androidReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        networkGranted = context.checkCallingOrSelfPermission(android.Manifest.permission.INTERNET) ==
+            PackageManager.PERMISSION_GRANTED,
+        rootGranted = ShizukuImeRestartController.rootPermissionGranted(),
+        shizukuRunning = shizuku.serviceRunning,
+        shizukuAuthorized = shizuku.authorized,
+        shizukuError = shizuku.error
+    )
+}
+
 private fun firstInstallGuidePages(): List<FirstInstallGuidePage> = listOf(
     FirstInstallGuidePage(
         title = "欢迎使用 WeTyper",
@@ -7723,6 +7641,9 @@ private fun firstInstallGuidePages(): List<FirstInstallGuidePage> = listOf(
 @Composable
 private fun FirstInstallGuideScreen(
     colors: M3Palette,
+    imeRestartController: ShizukuImeRestartController,
+    permissionStatusRevision: Int,
+    onRefreshPermissionStatus: () -> Unit,
     isActivated: Boolean,
     activationInput: String,
     activationLoading: Boolean,
@@ -7742,7 +7663,11 @@ private fun FirstInstallGuideScreen(
     var disclaimerRead by rememberSaveable { mutableStateOf(false) }
     var permissionsReviewed by rememberSaveable { mutableStateOf(false) }
     var autoActivationRequested by rememberSaveable { mutableStateOf(false) }
+    var permissionState by remember(context) {
+        mutableStateOf(initialFirstInstallPermissionState(context))
+    }
     val scrollState = rememberScrollState()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var settledPage by remember { mutableIntStateOf(-1) }
     val safePage = currentPage.coerceIn(0, pages.lastIndex)
     val page = pages[safePage]
@@ -7778,6 +7703,22 @@ private fun FirstInstallGuideScreen(
             else -> Unit
         }
     }
+    LaunchedEffect(page.kind, permissionStatusRevision) {
+        if (page.kind != FirstInstallGuidePageKind.Permissions) return@LaunchedEffect
+        permissionState = permissionState.copy(checkingPrivileges = true)
+        permissionState = readFirstInstallPermissionState(context, imeRestartController)
+    }
+    DisposableEffect(lifecycleOwner, page.kind) {
+        if (page.kind != FirstInstallGuidePageKind.Permissions) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) onRefreshPermissionStatus()
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
     LaunchedEffect(page.kind, isActivated, activationLoading) {
         if (
             page.kind == FirstInstallGuidePageKind.Activation &&
@@ -7799,7 +7740,8 @@ private fun FirstInstallGuideScreen(
     val canContinue = readRequirementMet && when (page.kind) {
         FirstInstallGuidePageKind.Welcome -> true
         FirstInstallGuidePageKind.Terms -> termsRead && termsAccepted
-        FirstInstallGuidePageKind.Permissions -> permissionsReviewed
+        FirstInstallGuidePageKind.Permissions ->
+            permissionsReviewed && permissionState.requiredChecksSatisfied
         FirstInstallGuidePageKind.Activation -> !activationLoading && (isActivated || activationInput.isBlank() || codeReady)
         FirstInstallGuidePageKind.Disclaimer -> disclaimerRead && disclaimerAccepted
         FirstInstallGuidePageKind.Complete -> true
@@ -7820,7 +7762,11 @@ private fun FirstInstallGuideScreen(
         !readRequirementMet -> "请先阅读到页面底部。"
         page.kind == FirstInstallGuidePageKind.Terms && !termsAccepted -> "请勾选同意后继续。"
         page.kind == FirstInstallGuidePageKind.Terms -> "已了解，可以继续。"
-        page.kind == FirstInstallGuidePageKind.Permissions -> "已确认，可以继续。"
+        page.kind == FirstInstallGuidePageKind.Permissions && !permissionState.networkGranted ->
+            "缺少必要的网络访问声明，请检查应用安装包。"
+        page.kind == FirstInstallGuidePageKind.Permissions && !permissionState.androidReady ->
+            "当前 Android 版本不满足必要条件。"
+        page.kind == FirstInstallGuidePageKind.Permissions -> "必要检查已满足，可以继续。"
         page.kind == FirstInstallGuidePageKind.Activation && activationLoading -> "正在验证激活码..."
         page.kind == FirstInstallGuidePageKind.Activation && isActivated -> "已激活，可以继续。"
         page.kind == FirstInstallGuidePageKind.Activation && activationInput.isNotBlank() && !codeReady -> "激活码格式不正确。"
@@ -7923,6 +7869,7 @@ private fun FirstInstallGuideScreen(
                                     context = context,
                                     colors = colors,
                                     page = animatedPage,
+                                    permissionState = permissionState,
                                     isActivated = isActivated,
                                     activationInput = activationInput,
                                     activationLoading = activationLoading,
@@ -7936,6 +7883,11 @@ private fun FirstInstallGuideScreen(
                                     onDisclaimerAcceptedChange = { disclaimerAccepted = it },
                                     onActivationInputChange = onActivationInputChange,
                                     onActivate = { onActivate {} },
+                                    onRefreshPermissionStatus = onRefreshPermissionStatus,
+                                    onRequestShizukuPermission = {
+                                        imeRestartController.requestPermissionExplicitly()
+                                        onRefreshPermissionStatus()
+                                    },
                                     onOpenAppSettings = { openApplicationDetails(context) },
                                     onOpenInputSettings = { openInputMethodSettings(context) }
                                 )
@@ -7959,6 +7911,7 @@ private fun FirstInstallGuideScreen(
                                 context = context,
                                 colors = colors,
                                 page = animatedPage,
+                                permissionState = permissionState,
                                 isActivated = isActivated,
                                 activationInput = activationInput,
                                 activationLoading = activationLoading,
@@ -7972,6 +7925,11 @@ private fun FirstInstallGuideScreen(
                                 onDisclaimerAcceptedChange = { disclaimerAccepted = it },
                                 onActivationInputChange = onActivationInputChange,
                                 onActivate = { onActivate {} },
+                                onRefreshPermissionStatus = onRefreshPermissionStatus,
+                                onRequestShizukuPermission = {
+                                    imeRestartController.requestPermissionExplicitly()
+                                    onRefreshPermissionStatus()
+                                },
                                 onOpenAppSettings = { openApplicationDetails(context) },
                                 onOpenInputSettings = { openInputMethodSettings(context) }
                             )
@@ -8208,6 +8166,7 @@ private fun FirstInstallGuidePageBody(
     context: Context,
     colors: M3Palette,
     page: FirstInstallGuidePage,
+    permissionState: FirstInstallPermissionState,
     isActivated: Boolean,
     activationInput: String,
     activationLoading: Boolean,
@@ -8221,6 +8180,8 @@ private fun FirstInstallGuidePageBody(
     onDisclaimerAcceptedChange: (Boolean) -> Unit,
     onActivationInputChange: (String) -> Unit,
     onActivate: () -> Unit,
+    onRefreshPermissionStatus: () -> Unit,
+    onRequestShizukuPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenInputSettings: () -> Unit
 ) {
@@ -8233,8 +8194,10 @@ private fun FirstInstallGuidePageBody(
             onAcceptedChange = onTermsAcceptedChange
         )
         FirstInstallGuidePageKind.Permissions -> FirstInstallGuidePermissionPage(
-            context = context,
             colors = colors,
+            permissionState = permissionState,
+            onRefreshPermissionStatus = onRefreshPermissionStatus,
+            onRequestShizukuPermission = onRequestShizukuPermission,
             onOpenAppSettings = onOpenAppSettings,
             onOpenInputSettings = onOpenInputSettings
         )
@@ -8324,25 +8287,66 @@ private fun FirstInstallGuideTermsPage(
 
 @Composable
 private fun FirstInstallGuidePermissionPage(
-    context: Context,
     colors: M3Palette,
+    permissionState: FirstInstallPermissionState,
+    onRefreshPermissionStatus: () -> Unit,
+    onRequestShizukuPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenInputSettings: () -> Unit
 ) {
-    val androidReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val networkGranted = remember(context) {
-        context.checkCallingOrSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
-    }
     GuideCard(colors = colors, title = "检查项") {
         PermissionStatusItem(
             colors = colors,
             title = "Android 系统版本",
             description = "WeTyper 面向 Android 12 及以上系统。较低版本可能影响基础功能。",
             requiredLabel = "必要",
-            status = if (androidReady) "已满足" else "版本过低",
-            statusColor = if (androidReady) colors.success else colors.error,
+            status = if (permissionState.androidReady) "已满足" else "版本过低",
+            statusColor = if (permissionState.androidReady) colors.success else colors.error,
             actionText = "查看系统",
             onAction = onOpenAppSettings
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "Root 权限",
+            description = "用于重载输入法等需要提权的增强操作。Root 与 Shizuku 均为可选通道，不影响模块基础功能。",
+            requiredLabel = "可选",
+            status = when {
+                permissionState.checkingPrivileges -> "检测中"
+                permissionState.rootGranted == true -> "已授权"
+                permissionState.rootGranted == false -> "未授权"
+                else -> "未检测"
+            },
+            statusColor = if (permissionState.rootGranted == true) colors.success else colors.primary,
+            actionText = "重新检测",
+            onAction = onRefreshPermissionStatus
+        )
+        PermissionStatusItem(
+            colors = colors,
+            title = "Shizuku 权限",
+            description = "可在没有 Root 授权时执行部分提权操作。请先启动 Shizuku 服务，再由你主动确认授权。",
+            requiredLabel = "可选",
+            status = when {
+                permissionState.checkingPrivileges -> "检测中"
+                permissionState.shizukuError != null -> "检查失败"
+                !permissionState.shizukuRunning -> "服务未运行"
+                permissionState.shizukuAuthorized -> "已授权"
+                else -> "未授权"
+            },
+            statusColor = when {
+                permissionState.shizukuAuthorized -> colors.success
+                permissionState.shizukuError != null -> colors.error
+                else -> colors.primary
+            },
+            actionText = if (permissionState.shizukuRunning && !permissionState.shizukuAuthorized) {
+                "请求授权"
+            } else {
+                "重新检测"
+            },
+            onAction = if (permissionState.shizukuRunning && !permissionState.shizukuAuthorized) {
+                onRequestShizukuPermission
+            } else {
+                onRefreshPermissionStatus
+            }
         )
         PermissionStatusItem(
             colors = colors,
@@ -8368,9 +8372,9 @@ private fun FirstInstallGuidePermissionPage(
             colors = colors,
             title = "网络访问",
             description = "用于激活验证、授权状态检查和更新信息获取。",
-            requiredLabel = "按需",
-            status = if (networkGranted) "已声明" else "按需使用",
-            statusColor = if (networkGranted) colors.success else colors.primary,
+            requiredLabel = "必要",
+            status = if (permissionState.networkGranted) "已满足" else "权限缺失",
+            statusColor = if (permissionState.networkGranted) colors.success else colors.error,
             actionText = "应用设置",
             onAction = onOpenAppSettings
         )
@@ -10151,7 +10155,8 @@ private fun Header(
     onApplyAndReload: () -> Unit,
     onResetAllSettings: () -> Unit,
     onLoadPackagedDefaults: () -> Unit,
-    onOpenAboutUrl: (String) -> Unit
+    onOpenAboutUrl: (String) -> Unit,
+    onAboutLogoDoubleClick: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val miuix = LocalSettingsUiEngine.current == 1
@@ -10186,7 +10191,11 @@ private fun Header(
                         horizontalAlignment = Alignment.Start
                     ) {
                         if (pageTitle == "关于") {
-                            AboutTitleBarIdentityActions(colors, onOpenAboutUrl)
+                            AboutTitleBarIdentityActions(
+                                colors = colors,
+                                onOpenUrl = onOpenAboutUrl,
+                                onLogoDoubleClick = onAboutLogoDoubleClick
+                            )
                         } else {
                             // Keep the title stack measurement stable. Animating both its size and
                             // content delayed the destination title's first frame and caused a brief
@@ -11510,12 +11519,38 @@ private fun FloatingSettingsBottomBar(
     val clampedSelectedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
     val bottomBarScope = rememberCoroutineScope()
     var draggedSelection by remember { mutableStateOf<Float?>(null) }
-    var pointerSelection by remember { mutableStateOf<Float?>(null) }
-    var releaseVelocityItems by remember { mutableFloatStateOf(0f) }
+    val releaseSelection = remember {
+        Animatable(animatedSelectedPosition.coerceIn(0f, labels.lastIndex.toFloat()), 0.001f)
+    }
+    var releaseSelectionActive by remember { mutableStateOf(false) }
+    var releaseSelectionJob by remember { mutableStateOf<Job?>(null) }
     var lastTapIndex by remember { mutableIntStateOf(-1) }
     var lastTapUptime by remember { mutableStateOf(0L) }
     val displayedPosition = animatedSelectedPosition.coerceIn(0f, labels.lastIndex.toFloat())
-    val interactionPosition = draggedSelection ?: pointerSelection
+    val interactionPosition = draggedSelection ?: releaseSelection.value.takeIf { releaseSelectionActive }
+    fun settleSelectionFrom(from: Float, targetIndex: Int) {
+        val target = targetIndex.coerceIn(0, labels.lastIndex)
+        releaseSelectionJob?.cancel()
+        releaseSelectionActive = true
+        releaseSelectionJob = bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            releaseSelection.snapTo(from.coerceIn(0f, labels.lastIndex.toFloat()))
+            draggedSelection = null
+            onSelect(target)
+            releaseSelection.animateTo(
+                targetValue = target.toFloat(),
+                animationSpec = if (motionSpeed == 0) {
+                    snap()
+                } else {
+                    tween(
+                        durationMillis = settingsMotionDuration(120, motionSpeed),
+                        easing = FastOutSlowInEasing
+                    )
+                }
+            )
+            releaseSelectionActive = false
+            releaseSelectionJob = null
+        }
+    }
     val interactionProgress by animateFloatAsState(
         targetValue = if (interactionPosition != null) 1f else 0f,
         animationSpec = spring(
@@ -11599,7 +11634,6 @@ private fun FloatingSettingsBottomBar(
         contentAlignment = Alignment.CenterStart
     ) {
         val horizontalPadding = bottomBarGeometry.horizontalInsetDp.dp
-        val capsuleTopInset = bottomBarGeometry.capsuleTopInsetDp.dp
         val density = LocalDensity.current
         val horizontalPaddingPx = with(density) { horizontalPadding.toPx() }
         val containerWidthPx = constraints.maxWidth.toFloat()
@@ -11617,7 +11651,9 @@ private fun FloatingSettingsBottomBar(
         val stretchPx = with(density) { (abs(pull) * interactionProgress * 8.dp.toPx()).coerceAtLeast(0f) }
         val leadPx = if (pull < 0f) -stretchPx * 0.36f else 0f
         val indicatorBase = Modifier
-            .offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), capsuleTopInset.roundToPx()) }
+            .align(Alignment.CenterStart)
+            // The parent owns vertical centering; this offset only follows horizontal selection motion.
+            .offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), 0) }
             .width(with(density) { (indicatorGeometry.widthPx + stretchPx).toDp() })
             .height(bottomBarGeometry.capsuleHeightDp.dp)
             .clip(indicatorShape)
@@ -11680,10 +11716,8 @@ private fun FloatingSettingsBottomBar(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var dragged = false
                         var previewPosition = pointerPosition(down.position.x)
-                        releaseVelocityItems = 0f
                         velocityTracker.resetTracking()
                         velocityTracker.addPosition(down.uptimeMillis, down.position)
-                        pointerSelection = previewPosition
                         var latestIndex = previewPosition.roundToInt().coerceIn(0, labels.lastIndex)
                         do {
                             val event = awaitPointerEvent()
@@ -11691,7 +11725,6 @@ private fun FloatingSettingsBottomBar(
                             if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragged = true
                             velocityTracker.addPosition(change.uptimeMillis, change.position)
                             previewPosition = pointerPosition(change.position.x)
-                            pointerSelection = previewPosition
                             latestIndex = previewPosition.roundToInt().coerceIn(0, labels.lastIndex)
                             if (dragged) {
                                 draggedSelection = previewPosition
@@ -11702,14 +11735,7 @@ private fun FloatingSettingsBottomBar(
                             .coerceIn(-5.5f, 5.5f)
                         if (dragged) {
                             latestIndex = (previewPosition + velocityItems * 0.22f).roundToInt().coerceIn(0, labels.lastIndex)
-                            releaseVelocityItems = velocityItems
-                        }
-                        bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            if (dragged) onSelect(latestIndex)
-                            pointerSelection = null
-                            draggedSelection = null
-                            delay(settingsMotionDuration(220, motionSpeed).toLong())
-                            releaseVelocityItems = 0f
+                            settleSelectionFrom(previewPosition, latestIndex)
                         }
                     }
                 },
@@ -11728,11 +11754,10 @@ private fun FloatingSettingsBottomBar(
                         val now = SystemClock.uptimeMillis()
                         val doubleTap = index == lastTapIndex && now - lastTapUptime <= 320L
                         val tappingCurrentTab = index == clampedSelectedIndex
-                        pointerSelection = index.toFloat()
-                        onSelect(index)
-                        bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            delay(settingsMotionDuration(90, motionSpeed).toLong())
-                            if (pointerSelection?.roundToInt() == index) pointerSelection = null
+                        if (releaseSelectionActive) {
+                            settleSelectionFrom(releaseSelection.value, index)
+                        } else {
+                            onSelect(index)
                         }
                         if (tappingCurrentTab || doubleTap) {
                             onCollapseExpandedGroups(index)
@@ -17396,7 +17421,9 @@ private fun UnifiedGestureKeyTile(
                     true
                 }
             }
-            .pointerInput(keyId) {
+            // The tile state is refreshed after saving via resetToken. Restart the
+            // pointer handler with that state so a configured key remains tappable.
+            .pointerInput(keyId, resetToken) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
@@ -18115,9 +18142,1283 @@ private fun ActivationChip(isActivated: Boolean, colors: M3Palette, onClick: () 
     )
 }
 
+private val AboutDetailsBackground = Color(0xFF071124)
+private val AboutDetailsCard = Color(0xFF172133)
+private val AboutDetailsPrimaryText = Color.White.copy(alpha = 0.94f)
+private val AboutDetailsSecondaryText = Color.White.copy(alpha = 0.66f)
+private val AboutDetailsAccent = Color(0xFF78A9FF)
+private val AboutDetailsSuccess = Color(0xFF55D6B1)
+private val AboutDetailsWarning = Color(0xFFFFC96B)
+private val AboutDetailsError = Color(0xFFFF7F8D)
+
+private data class AboutDetailsInfoSpec(
+    val title: String,
+    val value: String,
+    val displayValue: String = value,
+    val copyable: Boolean = false,
+    val monospace: Boolean = false,
+    val maxLines: Int = 2
+)
+
+private data class AboutDetailsStatusSpec(
+    val title: String,
+    val value: String
+)
+
+private enum class AboutDetailsActionIcon {
+    Navigate,
+    Copy,
+    Refresh,
+    Archive,
+    Delete,
+    Check
+}
+
+private data class AboutDetailsActionSpec(
+    val title: String,
+    val summary: String,
+    val trailingText: String? = null,
+    val icon: AboutDetailsActionIcon = AboutDetailsActionIcon.Navigate,
+    val onClick: () -> Unit
+)
+
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun AboutTitleBarIdentityActions(colors: M3Palette, onOpenUrl: (String) -> Unit) {
+private fun WeTyperAboutDetailsPage(
+    colors: M3Palette,
+    debugLogEnabled: Boolean,
+    debugLogMaxMb: Int,
+    onBack: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCheckUpdate: suspend () -> String,
+    onDebugLogEnabledChange: (Boolean) -> Unit,
+    onDebugLogMaxMbChange: (Int) -> Unit,
+    onStatus: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var lifecycleStarted by remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    var reloadRevision by rememberSaveable { mutableIntStateOf(0) }
+    var uiState by remember { mutableStateOf(AboutUiState()) }
+    var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
+    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
+    var storageMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var updateChecking by rememberSaveable { mutableStateOf(false) }
+    var updateStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var diagnosticCopied by rememberSaveable { mutableStateOf(false) }
+    var debugEnvironmentCopied by rememberSaveable { mutableStateOf(false) }
+    var debugArchiveBusy by rememberSaveable { mutableStateOf(false) }
+    var debugArchiveComplete by rememberSaveable { mutableStateOf(false) }
+    var showClearDebugLogsDialog by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val pageColors = remember(colors) {
+        colors.copy(
+            background = AboutDetailsBackground,
+            surface = AboutDetailsCard,
+            surfaceContainer = Color(0xFF1A263A),
+            surfaceVariant = Color(0xFF22304A),
+            outline = Color.White.copy(alpha = 0.12f),
+            primary = AboutDetailsAccent,
+            onPrimary = AboutDetailsBackground,
+            primaryContainer = Color(0xFF243B64),
+            onPrimaryContainer = Color(0xFFDCE8FF),
+            onSurface = AboutDetailsPrimaryText,
+            onSurfaceVariant = AboutDetailsSecondaryText,
+            success = AboutDetailsSuccess,
+            error = AboutDetailsError
+        )
+    }
+    val heroVisibility by remember(listState) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                0f
+            } else {
+                (1f - listState.firstVisibleItemScrollOffset / 190f).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val collapseProgress = 1f - heroVisibility
+    val barProgress = ((collapseProgress - 0.08f) / 0.35f).coerceIn(0f, 1f)
+    val titleProgress = ((collapseProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    val entryAlpha = remember { Animatable(0f) }
+    val entryOffset = remember { Animatable(10f) }
+    val density = LocalDensity.current
+    val settingsMotionSpeed = LocalSettingsMotionSpeed.current
+    val renderQuality = LocalSettingsRenderQuality.current
+    val pageInteractionSource = remember { MutableInteractionSource() }
+    val pageScope = rememberCoroutineScope()
+    val hapticView = LocalView.current
+    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // The details page owns a different background from the settings list. Keep its
+    // sampling graph local so the status bar samples this page's fluid background,
+    // rather than the background source owned by WeTyperSettingsApp.
+    val detailsBackdropState = rememberHazeState()
+    val topBarHazeStyle = remember(renderQuality) {
+        HazeStyle(
+            backgroundColor = AboutDetailsBackground,
+            tint = HazeTint(Color(0xFF0B1628).copy(alpha = 0.36f)),
+            blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(24, renderQuality).dp,
+            noiseFactor = (0.025f * settingsRenderQualityScale(renderQuality)).coerceIn(0f, 0.05f),
+            fallbackTint = HazeTint(Color(0xFF0B1628).copy(alpha = 0.88f))
+        )
+    }
+    val powerSaveMode = remember(context) {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    }
+    val fluidMotionSpeed = when {
+        settingsMotionSpeed == 0 -> 0f
+        powerSaveMode -> 0.16f
+        else -> 0.32f
+    }
+
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            if (event == Lifecycle.Event.ON_RESUME) reloadRevision++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val restoreLightSystemBars = colors.background.luminance() >= 0.5f
+    DisposableEffect(context, restoreLightSystemBars) {
+        val activity = context as? Activity
+        val window = activity?.window
+        val controller = activity?.let {
+            WindowInsetsControllerCompat(it.window, it.window.decorView)
+        }
+        if (window != null) {
+            // The details page owns the full window. Keep both system bars transparent so the
+            // fluid background is rendered behind the status icons instead of being replaced by
+            // an opaque color scrim.
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = AndroidColor.TRANSPARENT
+            window.navigationBarColor = AndroidColor.TRANSPARENT
+        }
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            window?.statusBarColor = AndroidColor.TRANSPARENT
+            window?.navigationBarColor = AndroidColor.TRANSPARENT
+            controller?.isAppearanceLightStatusBars = restoreLightSystemBars
+            controller?.isAppearanceLightNavigationBars = restoreLightSystemBars
+        }
+    }
+    LaunchedEffect(reloadRevision) {
+        uiState = AboutInfoProvider.load(context)
+    }
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch {
+                entryAlpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = settingsMotionDuration(260, settingsMotionSpeed),
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+            launch {
+                entryOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = settingsMotionDuration(300, settingsMotionSpeed),
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+        }
+    }
+
+    fun copyText(label: String, value: String): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        val copied = runCatching {
+            clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+            clipboard != null
+        }.getOrDefault(false)
+        onStatus(if (copied) "已复制：$label" else "复制失败")
+        return copied
+    }
+
+    val projectActions = listOf(
+        AboutDetailsActionSpec(
+            title = "查看源代码",
+            summary = "在 GitHub 上查看 WeTyper 项目",
+            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper") }
+        ),
+        AboutDetailsActionSpec(
+            title = "开源软件许可",
+            summary = "查看第三方开源组件及许可证信息",
+            onClick = { showLicenseDialog = true }
+        ),
+        AboutDetailsActionSpec(
+            title = "检查更新",
+            summary = "检查 WeTyper 的最新可用版本",
+            trailingText = updateStatus,
+            icon = AboutDetailsActionIcon.Refresh,
+            onClick = {
+                if (!updateChecking) {
+                    pageScope.launch {
+                        updateChecking = true
+                        updateStatus = "检测中…"
+                        onStatus("正在检查更新…")
+                        val result = runCatching { onCheckUpdate() }
+                            .getOrElse { it.message ?: "检查更新失败" }
+                        updateStatus = result
+                        updateChecking = false
+                        onStatus(result)
+                    }
+                }
+            }
+        ),
+        AboutDetailsActionSpec(
+            title = "隐私说明",
+            summary = "查看诊断信息与本地数据的使用范围",
+            onClick = { showPrivacyDialog = true }
+        )
+    )
+    val supportActions = listOf(
+        AboutDetailsActionSpec(
+            title = "问题反馈",
+            summary = "报告问题或提交功能建议",
+            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper/issues") }
+        ),
+        AboutDetailsActionSpec(
+            title = "更新日志",
+            summary = "查看版本发布记录与修改内容",
+            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper/releases") }
+        ),
+        AboutDetailsActionSpec(
+            title = "复制诊断信息",
+            summary = "复制模块、框架、设备与输入法状态",
+            icon = if (diagnosticCopied) AboutDetailsActionIcon.Check else AboutDetailsActionIcon.Copy,
+            onClick = {
+                if (copyText("WeTyper 诊断信息", uiState.diagnosticText())) {
+                    runCatching {
+                        hapticView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                    diagnosticCopied = true
+                    pageScope.launch {
+                        delay(1_200L)
+                        diagnosticCopied = false
+                    }
+                }
+            }
+        )
+    )
+    val runtimeRows = remember(uiState) {
+        listOf(
+            AboutDetailsStatusSpec("模块状态", uiState.moduleRuntimeLabel),
+            AboutDetailsStatusSpec("加载方式", uiState.loadingMethodLabel),
+            AboutDetailsStatusSpec("当前特权", uiState.privilege),
+            AboutDetailsStatusSpec("输入法状态", uiState.imeSummaryLabel)
+        )
+    }
+    val debugEnvironmentText = remember(uiState, debugLogEnabled, debugLogMaxMb) {
+        buildString {
+            append(uiState.diagnosticText().trimEnd())
+            appendLine()
+            appendLine()
+            appendLine("调试日志：${if (debugLogEnabled) "已开启" else "已关闭"}")
+            appendLine("日志存储上限：${DebugLogRetentionPolicy.label(debugLogMaxMb)}")
+            append("日志目录：${PersistentDebugLogger.RELATIVE_PATH}")
+        }
+    }
+    val versionRows = remember(uiState) {
+        buildList {
+            uiState.moduleVersion.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("模块版本", it))
+            }
+            uiState.hostVersion?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("宿主版本", it))
+            }
+            uiState.moduleApi?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("模块 API", it))
+            }
+            uiState.frameworkVersion?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("框架版本", it))
+            }
+            uiState.npatchVersion?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("NPatch 版本", it))
+            }
+            uiState.sourcePackage?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("激活来源", it, copyable = true))
+            }
+            uiState.error?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("检测信息", it))
+            }
+        }
+    }
+    val deviceRows = remember(uiState) {
+        buildList {
+            uiState.deviceManufacturer.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("设备厂商", it))
+            }
+            uiState.deviceModel.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("设备型号", it))
+            }
+            uiState.systemVersion.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("系统版本", it))
+            }
+            uiState.primaryArchitecture.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("主架构", it))
+            }
+        }
+    }
+    val permissionRows = remember(uiState) {
+        buildList {
+            uiState.imeEnabled.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("输入法启用状态", it))
+            }
+            uiState.defaultIme.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("默认输入法状态", it))
+            }
+            uiState.imeService?.takeIf(String::isNotBlank)?.let {
+                add(
+                    AboutDetailsInfoSpec(
+                        title = "输入法服务",
+                        value = it,
+                        displayValue = formatAboutServiceDisplayValue(it),
+                        copyable = true,
+                        monospace = true,
+                        maxLines = 2
+                    )
+                )
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(20f)
+            .background(AboutDetailsBackground)
+            .clickable(
+                interactionSource = pageInteractionSource,
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = detailsBackdropState, zIndex = 0f)
+        ) {
+            HyperOsFluidBackground(
+                modifier = Modifier.fillMaxSize(),
+                playing = lifecycleStarted && fluidMotionSpeed > 0f,
+                motionSpeed = fluidMotionSpeed,
+                pointOffset = 0.14f,
+                colorTransitionSeconds = 7f
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.14f),
+                                    Color.Black.copy(alpha = 0.22f),
+                                    Color.Black.copy(alpha = 0.34f)
+                                )
+                            )
+                        )
+                )
+            }
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val pageWidth = if (maxWidth > 760.dp) 760.dp else maxWidth
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .width(pageWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        alpha = entryAlpha.value
+                        translationY = with(density) { entryOffset.value.dp.toPx() }
+                    },
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    top = statusBarInset + 50.dp,
+                    end = 18.dp,
+                    bottom = 36.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                    item {
+                        AboutDetailsHero(
+                            state = uiState,
+                            colors = pageColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    alpha = heroVisibility
+                                    scaleX = 0.95f + heroVisibility * 0.05f
+                                    scaleY = 0.95f + heroVisibility * 0.05f
+                            }
+                        )
+                    }
+                    if (!uiState.loading) item {
+                        AboutDetailsSectionTitle("运行状态")
+                        AboutDetailsStatusCard(
+                            colors = pageColors,
+                            items = runtimeRows
+                        )
+                    }
+                    if (!uiState.loading && versionRows.isNotEmpty()) item {
+                        AboutDetailsSectionTitle("模块与版本")
+                        AboutDetailsInfoCard(
+                            colors = pageColors,
+                            rows = versionRows,
+                            onCopy = ::copyText
+                        )
+                    }
+                    if (!uiState.loading && deviceRows.isNotEmpty()) item {
+                        AboutDetailsSectionTitle("设备与系统")
+                        AboutDetailsInfoCard(
+                            colors = pageColors,
+                            rows = deviceRows,
+                            onCopy = ::copyText
+                        )
+                    }
+                    if (!uiState.loading && permissionRows.isNotEmpty()) item {
+                        AboutDetailsSectionTitle("输入法与权限")
+                        AboutDetailsInfoCard(
+                            colors = pageColors,
+                            rows = permissionRows,
+                            onCopy = ::copyText
+                        )
+                    }
+                    item {
+                        AboutDetailsSectionTitle("关于项目")
+                        AboutDetailsActionCard(colors = pageColors, actions = projectActions)
+                    }
+                    item {
+                        AboutDetailsSectionTitle("支持与反馈")
+                        AboutDetailsActionCard(colors = pageColors, actions = supportActions)
+                    }
+                    item {
+                        AboutDetailsSectionTitle("调试")
+                        AboutDetailsSurface(colors = pageColors) {
+                            TaskSwitchLine(
+                                title = "调试模式",
+                                summary = "模块日志、生命周期与托管异常",
+                                checked = debugLogEnabled,
+                                colors = pageColors,
+                                onCheckedChange = onDebugLogEnabledChange
+                            )
+                            M3Text(
+                                "Java/Kotlin 未捕获异常会进入持久日志。日志异步写入 Download/WeTyper 并自动轮转；输入内容、激活码、令牌、密码和设备标识默认脱敏。",
+                                pageColors.onSurfaceVariant,
+                                11,
+                                maxLines = 4
+                            )
+                            M3Text(
+                                "不采集 android.util.Log/Logcat、native fatal signals 或系统 Tombstones。",
+                                pageColors.onSurfaceVariant,
+                                11,
+                                maxLines = 3
+                            )
+                            AnimatedVisibility(
+                                visible = debugLogEnabled,
+                                enter = expandVertically(
+                                    expandFrom = Alignment.Top,
+                                    animationSpec = tween(
+                                        settingsMotionDuration(180, settingsMotionSpeed),
+                                        easing = FastOutSlowInEasing
+                                    )
+                                ) + fadeIn(
+                                    tween(
+                                        settingsMotionDuration(160, settingsMotionSpeed),
+                                        easing = FastOutSlowInEasing
+                                    )
+                                ),
+                                exit = shrinkVertically(
+                                    shrinkTowards = Alignment.Top,
+                                    animationSpec = tween(
+                                        settingsMotionDuration(140, settingsMotionSpeed),
+                                        easing = EaseOut
+                                    )
+                                ) + fadeOut(
+                                    tween(
+                                        settingsMotionDuration(110, settingsMotionSpeed),
+                                        easing = EaseOut
+                                    )
+                                )
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    AboutDetailsDivider()
+                                    Box(Modifier.fillMaxWidth()) {
+                                        PreferenceRow(
+                                            title = "日志存储上限",
+                                            summary = "当前 ${DebugLogRetentionPolicy.label(debugLogMaxMb)}",
+                                            colors = pageColors,
+                                            onClick = { storageMenuExpanded = true }
+                                        )
+                                        AnchoredChoiceMenu(
+                                            expanded = storageMenuExpanded,
+                                            colors = pageColors,
+                                            onDismiss = { storageMenuExpanded = false }
+                                        ) {
+                                            DebugLogRetentionPolicy.choicesMb.forEach { choice ->
+                                                AnchoredChoiceItem(
+                                                    title = DebugLogRetentionPolicy.label(choice),
+                                                    summary = if (choice == DebugLogRetentionPolicy.UNLIMITED_MB) {
+                                                        "保留全部历史压缩包"
+                                                    } else {
+                                                        "超限后优先清理最旧压缩包"
+                                                    },
+                                                    colors = pageColors,
+                                                    selected = debugLogMaxMb == choice,
+                                                    onClick = {
+                                                        storageMenuExpanded = false
+                                                        onDebugLogMaxMbChange(choice)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    AboutDetailsDivider()
+                                    AboutDetailsActionRow(
+                                        action = AboutDetailsActionSpec(
+                                            title = "导出日志",
+                                            summary = "将当前会话整理为 ZIP 并保存到 Download/WeTyper",
+                                            trailingText = if (debugArchiveBusy) "处理中…" else null,
+                                            icon = when {
+                                                debugArchiveComplete -> AboutDetailsActionIcon.Check
+                                                else -> AboutDetailsActionIcon.Archive
+                                            },
+                                            onClick = {
+                                                if (!debugArchiveBusy) {
+                                                    pageScope.launch {
+                                                        debugArchiveBusy = true
+                                                        val archived = withContext(Dispatchers.IO) {
+                                                            PersistentDebugLogger.archiveCurrentSession()
+                                                        }
+                                                        debugArchiveBusy = false
+                                                        debugArchiveComplete = archived
+                                                        onStatus(
+                                                            if (archived) {
+                                                                "日志已导出到 Download/WeTyper"
+                                                            } else {
+                                                                "日志导出失败"
+                                                            }
+                                                        )
+                                                        if (archived) {
+                                                            delay(1_200L)
+                                                            debugArchiveComplete = false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ),
+                                        colors = pageColors
+                                    )
+                                    AboutDetailsDivider()
+                                    AboutDetailsActionRow(
+                                        action = AboutDetailsActionSpec(
+                                            title = "清除日志",
+                                            summary = "删除 Download/WeTyper 中的原始日志与归档",
+                                            icon = AboutDetailsActionIcon.Delete,
+                                            onClick = { showClearDebugLogsDialog = true }
+                                        ),
+                                        colors = pageColors
+                                    )
+                                    AboutDetailsDivider()
+                                    AboutDetailsActionRow(
+                                        action = AboutDetailsActionSpec(
+                                            title = "复制完整环境信息",
+                                            summary = "包含框架、组件、ABI 与调试日志配置",
+                                            icon = if (debugEnvironmentCopied) {
+                                                AboutDetailsActionIcon.Check
+                                            } else {
+                                                AboutDetailsActionIcon.Copy
+                                            },
+                                            onClick = {
+                                                if (copyText("WeTyper 完整环境信息", debugEnvironmentText)) {
+                                                    debugEnvironmentCopied = true
+                                                    pageScope.launch {
+                                                        delay(1_200L)
+                                                        debugEnvironmentCopied = false
+                                                    }
+                                                }
+                                            }
+                                        ),
+                                        colors = pageColors
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Spacer(Modifier.navigationBarsPadding())
+                    }
+            }
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val pageWidth = if (maxWidth > 760.dp) 760.dp else maxWidth
+            AboutDetailsTopBar(
+                barProgress = barProgress,
+                titleProgress = titleProgress,
+                statusBarInset = statusBarInset,
+                hazeState = detailsBackdropState,
+                hazeStyle = topBarHazeStyle,
+                colors = pageColors,
+                onBack = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .zIndex(10f)
+            )
+        }
+    }
+
+    if (showLicenseDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicenseDialog = false },
+            title = {
+                M3Text("开源软件许可", colors.onSurface, 20, FontWeight.SemiBold)
+            },
+            text = {
+                M3Text(
+                    "WeTyper 的动态背景包含基于 compose-miuix-ui 与 InstallerX-Revived 视觉思路自行实现的 Apache-2.0 许可代码。完整第三方声明记录在项目的 THIRD_PARTY_NOTICES.md。",
+                    colors.onSurfaceVariant,
+                    13,
+                    maxLines = 8
+                )
+            },
+            confirmButton = {
+                TextButton("知道了", colors) { showLicenseDialog = false }
+            },
+            containerColor = colors.surface,
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
+        )
+    }
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = {
+                M3Text("隐私说明", colors.onSurface, 20, FontWeight.SemiBold)
+            },
+            text = {
+                M3Text(
+                    "本页只读取本机应用版本、模块连接状态、系统与输入法配置。复制诊断信息不会包含输入内容、激活码、账号、令牌或用户文件路径；只有在你主动点击复制时才会写入系统剪贴板。",
+                    colors.onSurfaceVariant,
+                    13,
+                    maxLines = 8
+                )
+            },
+            confirmButton = {
+                TextButton("知道了", colors) { showPrivacyDialog = false }
+            },
+            containerColor = colors.surface,
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
+        )
+    }
+    if (showClearDebugLogsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDebugLogsDialog = false },
+            title = {
+                M3Text("清除调试日志？", colors.onSurface, 20, FontWeight.SemiBold)
+            },
+            text = {
+                M3Text(
+                    "将删除 Download/WeTyper 中的原始日志与 ZIP 归档。调试模式保持开启，后续事件仍会生成新的日志。",
+                    colors.onSurfaceVariant,
+                    13,
+                    maxLines = 6
+                )
+            },
+            confirmButton = {
+                TextButton("清除", colors) {
+                    showClearDebugLogsDialog = false
+                    pageScope.launch {
+                        val cleared = withContext(Dispatchers.IO) {
+                            PersistentDebugLogger.clearStoredLogs()
+                        }
+                        onStatus(if (cleared) "调试日志已清除" else "调试日志清除失败")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton("取消", colors) { showClearDebugLogsDialog = false }
+            },
+            containerColor = colors.surface,
+            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
+        )
+    }
+}
+
+@Composable
+private fun AboutDetailsTopBar(
+    barProgress: Float,
+    titleProgress: Float,
+    statusBarInset: Dp,
+    hazeState: HazeState?,
+    hazeStyle: HazeStyle,
+    colors: M3Palette,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clampedBarProgress = barProgress.coerceIn(0f, 1f)
+    Box(modifier = modifier) {
+        // In the expanded state the status bar must remain part of the details page background.
+        // A fixed scrim here flattened the first frame into a separate dark strip. The collapsed
+        // chrome below still covers this area once the toolbar starts appearing.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(statusBarInset + 57.dp)
+                .graphicsLayer { alpha = clampedBarProgress }
+                .then(
+                    if (hazeState != null) {
+                        Modifier.hazeEffect(state = hazeState, style = hazeStyle)
+                    } else {
+                        Modifier
+                    }
+                )
+                .background(Color(0xFF0B1628).copy(alpha = 0.72f))
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(statusBarInset))
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .height(56.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AboutDetailsBackButton(colors = colors, onClick = onBack)
+                Spacer(Modifier.width(12.dp))
+                M3Text(
+                    text = "关于 WeTyper",
+                    color = colors.onSurface.copy(alpha = titleProgress.coerceIn(0f, 1f)),
+                    sizeSp = 18,
+                    weight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(Color.White.copy(alpha = 0.08f * clampedBarProgress))
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsBackButton(colors: M3Palette, onClick: () -> Unit) {
+    val engine = LocalSettingsUiEngine.current
+    val shape = SettingsSceneShapeTokens.control(engine, small = true)
+    val clickModifier = if (engine == 1) {
+        Modifier.settingsNoRippleClickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(shape)
+            .background(colors.surface.copy(alpha = 0.58f))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .then(clickModifier)
+            .semantics { contentDescription = "返回" },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val strokeWidth = 2.dp.toPx()
+            val centerY = size.height * 0.50f
+            drawLine(colors.onSurface, Offset(size.width * 0.76f, centerY), Offset(size.width * 0.24f, centerY), strokeWidth, StrokeCap.Round)
+            drawLine(colors.onSurface, Offset(size.width * 0.24f, centerY), Offset(size.width * 0.46f, size.height * 0.28f), strokeWidth, StrokeCap.Round)
+            drawLine(colors.onSurface, Offset(size.width * 0.24f, centerY), Offset(size.width * 0.46f, size.height * 0.72f), strokeWidth, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsHero(
+    state: AboutUiState,
+    colors: M3Palette,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(top = 4.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(
+            painter = painterResource(R.drawable.icon),
+            contentDescription = "WeTyper",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(88.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        M3Text("WeTyper", colors.onSurface, 32, FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        M3Text(
+            text = state.versionLabel,
+            color = colors.onSurfaceVariant,
+            sizeSp = 14,
+            maxLines = 2,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(10.dp))
+        AboutDetailsStatusPill(state = state, colors = colors)
+    }
+}
+
+@Composable
+private fun AboutDetailsStatusPill(state: AboutUiState, colors: M3Palette) {
+    val statusColor = when (state.moduleState) {
+        AboutModuleState.Checking -> colors.primary
+        AboutModuleState.Active -> colors.success
+        AboutModuleState.Inactive -> AboutDetailsWarning
+        AboutModuleState.Error -> colors.error
+    }
+    Surface(
+        color = colors.surface.copy(alpha = 0.62f),
+        contentColor = statusColor,
+        shape = SettingsSceneShapeTokens.Capsule,
+        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.24f)),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Canvas(Modifier.size(8.dp)) { drawCircle(color = statusColor) }
+            Spacer(Modifier.width(7.dp))
+            M3Text(state.moduleStatusLabel, statusColor, 12, FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsSectionTitle(text: String) {
+    M3Text(
+        text = text,
+        color = Color.White.copy(alpha = 0.74f),
+        sizeSp = 15,
+        weight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun AboutDetailsSurface(
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.PrimaryCard)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .settingsSceneMaterial(
+                scene = SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
+                containerColor = colors.surface,
+                shape = shape,
+                modifierFallbackAlpha = 0.72f
+            )
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun AboutDetailsInfoCard(
+    colors: M3Palette,
+    rows: List<AboutDetailsInfoSpec>,
+    onCopy: (String, String) -> Boolean
+) {
+    AboutDetailsSurface(colors = colors) {
+        rows.forEachIndexed { index, row ->
+            AboutDetailsInfoRow(row = row, colors = colors) {
+                onCopy(row.title, row.value)
+            }
+            if (index < rows.lastIndex) AboutDetailsDivider()
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsStatusCard(
+    colors: M3Palette,
+    items: List<AboutDetailsStatusSpec>
+) {
+    val rows = remember(items) { items.chunked(2) }
+    AboutDetailsSurface(colors = colors) {
+        rows.forEachIndexed { rowIndex, rowItems ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                rowItems.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(min = 0.dp)
+                    ) {
+                        M3Text(
+                            text = item.title,
+                            color = colors.onSurface.copy(alpha = 0.80f),
+                            sizeSp = 13,
+                            weight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        M3Text(
+                            text = item.value,
+                            color = colors.onSurfaceVariant,
+                            sizeSp = 14,
+                            weight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 3
+                        )
+                    }
+                }
+            }
+            if (rowIndex < rows.lastIndex) AboutDetailsDivider()
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsInfoRow(
+    row: AboutDetailsInfoSpec,
+    colors: M3Palette,
+    onCopy: () -> Boolean
+) {
+    var copied by remember(row.value) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val hapticView = LocalView.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(min = 0.dp)
+        ) {
+            M3Text(row.title, colors.onSurface, 16, FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = row.displayValue,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = row.maxLines,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = colors.onSurfaceVariant,
+                    fontSize = if (row.monospace) 13.sp else 14.sp,
+                    lineHeight = if (row.monospace) 18.sp else 20.sp,
+                    fontFamily = if (row.monospace) FontFamily.Monospace else FontFamily.Default,
+                    letterSpacing = 0.sp
+                )
+            )
+        }
+        if (row.copyable) {
+            Spacer(Modifier.width(12.dp))
+            AboutDetailsCopyButton(
+                colors = colors,
+                copied = copied,
+                onClick = {
+                    if (onCopy()) {
+                        runCatching {
+                            hapticView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        }
+                        copied = true
+                        scope.launch {
+                            delay(1_200L)
+                            copied = false
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsCopyButton(
+    colors: M3Palette,
+    copied: Boolean,
+    onClick: () -> Unit
+) {
+    val engine = LocalSettingsUiEngine.current
+    val shape = SettingsSceneShapeTokens.control(engine, small = true)
+    val clickModifier = if (engine == 1) {
+        Modifier.settingsNoRippleClickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(shape)
+            .background(colors.primary.copy(alpha = 0.10f))
+            .then(clickModifier)
+            .semantics { contentDescription = "复制" },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            val stroke = Stroke(width = 1.6.dp.toPx())
+            if (copied) {
+                drawLine(
+                    color = colors.success,
+                    start = Offset(size.width * 0.18f, size.height * 0.52f),
+                    end = Offset(size.width * 0.42f, size.height * 0.76f),
+                    strokeWidth = 1.9.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = colors.success,
+                    start = Offset(size.width * 0.42f, size.height * 0.76f),
+                    end = Offset(size.width * 0.84f, size.height * 0.28f),
+                    strokeWidth = 1.9.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                return@Canvas
+            }
+            val radius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.72f),
+                topLeft = Offset(size.width * 0.30f, size.height * 0.18f),
+                size = Size(size.width * 0.52f, size.height * 0.56f),
+                cornerRadius = radius,
+                style = stroke
+            )
+            drawRoundRect(
+                color = colors.primary,
+                topLeft = Offset(size.width * 0.17f, size.height * 0.31f),
+                size = Size(size.width * 0.52f, size.height * 0.56f),
+                cornerRadius = radius,
+                style = stroke
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsActionCard(
+    colors: M3Palette,
+    actions: List<AboutDetailsActionSpec>
+) {
+    AboutDetailsSurface(colors = colors) {
+        actions.forEachIndexed { index, action ->
+            AboutDetailsActionRow(action = action, colors = colors)
+            if (index < actions.lastIndex) AboutDetailsDivider()
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsActionRow(action: AboutDetailsActionSpec, colors: M3Palette) {
+    val engine = LocalSettingsUiEngine.current
+    val shape = SettingsSceneShapeTokens.control(engine, small = true)
+    val clickModifier = if (engine == 1) {
+        Modifier.settingsNoRippleClickable(role = Role.Button, onClick = action.onClick)
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = action.onClick)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(clickModifier)
+            .padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(min = 0.dp)
+        ) {
+            M3Text(action.title, colors.onSurface, 16, FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            M3Text(
+                text = action.summary,
+                color = colors.onSurfaceVariant,
+                sizeSp = 13,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 2
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        action.trailingText?.takeIf(String::isNotBlank)?.let {
+            M3Text(
+                text = it,
+                color = colors.onSurfaceVariant,
+                sizeSp = 12,
+                modifier = Modifier.widthIn(max = 112.dp),
+                maxLines = 2,
+                textAlign = TextAlign.End
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        AboutDetailsActionTrailingIcon(action.icon, colors)
+    }
+}
+
+@Composable
+private fun AboutDetailsActionTrailingIcon(
+    icon: AboutDetailsActionIcon,
+    colors: M3Palette
+) {
+    Canvas(Modifier.size(18.dp)) {
+        val color = if (icon == AboutDetailsActionIcon.Check) colors.success else colors.onSurfaceVariant
+        val strokeWidth = 1.8.dp.toPx()
+        when (icon) {
+            AboutDetailsActionIcon.Navigate -> {
+                drawLine(color, Offset(size.width * 0.36f, size.height * 0.22f), Offset(size.width * 0.66f, size.height * 0.50f), strokeWidth, StrokeCap.Round)
+                drawLine(color, Offset(size.width * 0.66f, size.height * 0.50f), Offset(size.width * 0.36f, size.height * 0.78f), strokeWidth, StrokeCap.Round)
+            }
+            AboutDetailsActionIcon.Copy -> {
+                val radius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                drawRoundRect(
+                    color = color.copy(alpha = 0.70f),
+                    topLeft = Offset(size.width * 0.30f, size.height * 0.18f),
+                    size = Size(size.width * 0.52f, size.height * 0.56f),
+                    cornerRadius = radius,
+                    style = Stroke(strokeWidth)
+                )
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.17f, size.height * 0.31f),
+                    size = Size(size.width * 0.52f, size.height * 0.56f),
+                    cornerRadius = radius,
+                    style = Stroke(strokeWidth)
+                )
+            }
+            AboutDetailsActionIcon.Refresh -> {
+                drawArc(
+                    color = color,
+                    startAngle = -45f,
+                    sweepAngle = 285f,
+                    useCenter = false,
+                    topLeft = Offset(size.width * 0.16f, size.height * 0.16f),
+                    size = Size(size.width * 0.68f, size.height * 0.68f),
+                    style = Stroke(strokeWidth, cap = StrokeCap.Round)
+                )
+                drawLine(color, Offset(size.width * 0.78f, size.height * 0.14f), Offset(size.width * 0.84f, size.height * 0.38f), strokeWidth, StrokeCap.Round)
+                drawLine(color, Offset(size.width * 0.84f, size.height * 0.38f), Offset(size.width * 0.62f, size.height * 0.32f), strokeWidth, StrokeCap.Round)
+            }
+            AboutDetailsActionIcon.Archive -> {
+                val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.16f, size.height * 0.36f),
+                    size = Size(size.width * 0.68f, size.height * 0.48f),
+                    cornerRadius = radius,
+                    style = Stroke(strokeWidth)
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.26f, size.height * 0.20f),
+                    Offset(size.width * 0.74f, size.height * 0.20f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.50f, size.height * 0.10f),
+                    Offset(size.width * 0.50f, size.height * 0.58f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.36f, size.height * 0.45f),
+                    Offset(size.width * 0.50f, size.height * 0.58f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.50f, size.height * 0.58f),
+                    Offset(size.width * 0.64f, size.height * 0.45f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+            }
+            AboutDetailsActionIcon.Delete -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width * 0.28f, size.height * 0.30f),
+                    size = Size(size.width * 0.44f, size.height * 0.56f),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    style = Stroke(strokeWidth)
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.20f, size.height * 0.24f),
+                    Offset(size.width * 0.80f, size.height * 0.24f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color,
+                    Offset(size.width * 0.40f, size.height * 0.14f),
+                    Offset(size.width * 0.60f, size.height * 0.14f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color.copy(alpha = 0.72f),
+                    Offset(size.width * 0.42f, size.height * 0.42f),
+                    Offset(size.width * 0.42f, size.height * 0.72f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+                drawLine(
+                    color.copy(alpha = 0.72f),
+                    Offset(size.width * 0.58f, size.height * 0.42f),
+                    Offset(size.width * 0.58f, size.height * 0.72f),
+                    strokeWidth,
+                    StrokeCap.Round
+                )
+            }
+            AboutDetailsActionIcon.Check -> {
+                drawLine(color, Offset(size.width * 0.18f, size.height * 0.52f), Offset(size.width * 0.42f, size.height * 0.76f), strokeWidth, StrokeCap.Round)
+                drawLine(color, Offset(size.width * 0.42f, size.height * 0.76f), Offset(size.width * 0.84f, size.height * 0.28f), strokeWidth, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+private fun formatAboutServiceDisplayValue(value: String): String =
+    value.replaceFirst("/", "/\n")
+
+@Composable
+private fun AboutDetailsDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(Color.White.copy(alpha = 0.065f))
+    )
+}
+
+@Composable
+@OptIn(
+    ExperimentalLayoutApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
+private fun AboutTitleBarIdentityActions(
+    colors: M3Palette,
+    onOpenUrl: (String) -> Unit,
+    onLogoDoubleClick: () -> Unit
+) {
     val context = LocalContext.current
     val versionLabel = remember(context) {
         runCatching {
@@ -18129,7 +19430,7 @@ private fun AboutTitleBarIdentityActions(colors: M3Palette, onOpenUrl: (String) 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val identity: @Composable () -> Unit = {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AboutModuleIcon()
+                AboutModuleIcon(onDoubleClick = onLogoDoubleClick)
                 Spacer(Modifier.width(12.dp))
                 AboutModuleIdentity(versionLabel, colors, Alignment.Start, TextAlign.Start, Modifier.weight(1f))
             }
@@ -18150,11 +19451,18 @@ private fun AboutTitleBarIdentityActions(colors: M3Palette, onOpenUrl: (String) 
 }
 
 @Composable
-private fun AboutModuleIcon() {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun AboutModuleIcon(onDoubleClick: () -> Unit) {
     Image(
         painter = painterResource(R.drawable.icon),
         contentDescription = "模块图标",
-        modifier = Modifier.size(52.dp).clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current))
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .size(52.dp)
+            .combinedClickable(
+                onClick = {},
+                onDoubleClick = onDoubleClick
+            )
     )
 }
 
@@ -18256,10 +19564,6 @@ private fun ExperimentalFeaturesOverviewCard(
     dictionaryBusy: Boolean,
     dictionaryStatus: String,
     dictionaryDirectoryCount: Int,
-    debugLogEnabled: Boolean,
-    debugLogMaxMb: Int,
-    onDebugLogMaxMbChange: (Int) -> Unit,
-    onDebugLogEnabledChange: (Boolean) -> Unit,
     onRequestClipboardHistory: () -> Unit,
     onExportClipboardHistory: () -> Unit,
     onRequestRootAndDiscover: () -> Unit,
@@ -18297,8 +19601,7 @@ private fun ExperimentalFeaturesOverviewCard(
                     Spacer(Modifier.height(3.dp))
                     M3Text(
                         buildString {
-                            append(if (debugLogEnabled) "日志开" else "日志关")
-                            append(" · 剪贴板")
+                            append("剪贴板")
                             append(if (clipboardBusy) "读取中" else "${clipboardCount} 条")
                             append(" · Root ")
                             append(
@@ -18346,48 +19649,6 @@ private fun ExperimentalFeaturesOverviewCard(
                     Spacer(Modifier.height(12.dp))
                     M3Text("实验性功能可以使用，但不保证稳定性，可能失败；敏感操作只在你明确点击后执行。", colors.error, 12, FontWeight.Medium, maxLines = 3)
                     Spacer(Modifier.height(14.dp))
-            TaskSwitchLine(
-                title = "调试模式",
-                summary = "记录模块日志、生命周期与托管异常，保存至 Download/WeTyper",
-                checked = debugLogEnabled,
-                colors = colors,
-                onCheckedChange = onDebugLogEnabledChange
-            )
-            M3Text(
-                "覆盖 WeTyper/Xposed 模块日志、Hook 生命周期、主应用和 package:* 子进程 Java/Kotlin 未捕获异常；不采集 android.util.Log/Logcat、native fatal signals 或系统 Tombstones。日志异步写入并自动轮转；剪贴板正文、激活码、令牌、密码和设备标识默认脱敏。",
-                colors.onSurfaceVariant,
-                11,
-                maxLines = 6
-            )
-            Spacer(Modifier.height(10.dp))
-            var storageMenuExpanded by remember { mutableStateOf(false) }
-            Box(Modifier.fillMaxWidth()) {
-                PreferenceRow(
-                    title = "日志存储上限",
-                    summary = "当前 ${DebugLogRetentionPolicy.label(debugLogMaxMb)} · 封存成功后清理原日志",
-                    colors = colors,
-                    onClick = { storageMenuExpanded = true }
-                )
-                AnchoredChoiceMenu(
-                    expanded = storageMenuExpanded,
-                    colors = colors,
-                    onDismiss = { storageMenuExpanded = false }
-                ) {
-                    DebugLogRetentionPolicy.choicesMb.forEach { choice ->
-                        AnchoredChoiceItem(
-                            title = DebugLogRetentionPolicy.label(choice),
-                            summary = if (choice == DebugLogRetentionPolicy.UNLIMITED_MB) "不自动清理历史压缩包" else "超限后按最旧压缩包清理",
-                            colors = colors,
-                            selected = debugLogMaxMb == choice,
-                            onClick = {
-                                storageMenuExpanded = false
-                                onDebugLogMaxMbChange(choice)
-                            }
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
             M3Text(WeTyperExperimentalFeatures.ClipboardHistoryExport.title, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 2)
             Spacer(Modifier.height(3.dp))
             M3Text(
@@ -20720,7 +21981,7 @@ private fun defaultBooleanForPref(key: String): Boolean =
         key == ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED -> ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED
         key == ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR -> ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR
         key == ActionConfig.KEY_SOUND_ENABLED -> ActionConfig.DEFAULT_SOUND_ENABLED
-        key == KeyFeedbackSlot.NORMAL.enabledKey() -> true
+        key == KeyFeedbackSlot.NORMAL.enabledKey() -> false
         key == KeyFeedbackSlot.FUNCTION.enabledKey() -> false
         key == KeyFeedbackSlot.SPACE.enabledKey() -> false
         key == KeyFeedbackSlot.SEND.enabledKey() -> false
@@ -21388,7 +22649,7 @@ private fun syncPersonalizationPrefs(
         .putBoolean("custom_font_enabled", prefs.getBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED))
         .putString("custom_font_path", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
         .putString("custom_font_name", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
-        .putBoolean("disable_hot_update", prefs.getBoolean("disable_hot_update", true))
+        .putBoolean("disable_hot_update", prefs.getBoolean("disable_hot_update", false))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, ActionConfig.DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, ActionConfig.DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE))

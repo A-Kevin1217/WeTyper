@@ -18,7 +18,8 @@ class ClipboardDictionaryFunctionalContractTest {
     private val build = File("../build.gradle").readText() + "\n" + File("build.gradle").readText()
     private val manifest = File("src/main/AndroidManifest.xml").readText()
     @Test fun externalDependenciesAndCurrentVersionAreDeclared() {
-        assertTrue(build.contains("org.json:json:20250517"))
+        assertTrue(build.contains("testImplementation \"org.json:json:20250517\""))
+        assertFalse(Regex("(?m)^\\s*implementation\\s+\"org\\.json:json:20250517\"").containsMatchIn(build))
         assertTrue(build.contains("com.github.topjohnwu.libsu:core:6.0.0"))
         assertTrue(build.contains("testImplementation \"junit:junit:4.13.2\""))
         val versionCode = Regex("versionCode\\s+(\\d+)").find(build)?.groupValues?.get(1)?.toIntOrNull() ?: 0

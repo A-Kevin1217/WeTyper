@@ -41,6 +41,14 @@
             android:name="monet_usage_token"
             android:value="mau_GE3M6PP_sH4VV79lFl_U1Ordk4GFj8vkFiBQOGNX3Xx-cTA8" />
         <provider
+            android:name=".HldStartupTuningProvider"
+            android:authorities="${applicationId}.hld-startup-tuning"
+            android:enabled="true"
+            android:exported="false"
+            android:initOrder="1000"
+            android:process=":hld" />
+
+        <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true"
