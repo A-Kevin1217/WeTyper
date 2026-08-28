@@ -12,7 +12,16 @@ import rikka.shizuku.ShizukuProvider
  */
 class HldStartupTuningProvider : ContentProvider() {
     override fun onCreate(): Boolean {
-        ShizukuProvider.disableAutomaticSuiInitialization()
+        runCatching {
+            ShizukuProvider.disableAutomaticSuiInitialization()
+        }.onFailure { failure ->
+            // Provider startup must stay non-fatal; Shizuku is optional for the settings UI.
+            android.util.Log.w(
+                "WeTyperStartup",
+                "Unable to disable automatic Sui initialization",
+                failure
+            )
+        }
         return true
     }
 

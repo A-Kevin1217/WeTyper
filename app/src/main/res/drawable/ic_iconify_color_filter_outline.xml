@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Iconify: ion:color-filter-outline -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M256,64A120,120 0,1 0,256 304A120,120 0,1 0,256 64"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M344,208A120,120 0,1 0,344 448A120,120 0,1 0,344 208"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M168,208A120,120 0,1 0,168 448A120,120 0,1 0,168 208"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round"
+        android:strokeWidth="32" />
+</vector>

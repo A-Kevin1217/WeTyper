@@ -66,6 +66,9 @@ import com.xposed.wetypehook.wetype.hook.WeTypeUpdateHooks
 import com.xposed.wetypehook.wetype.hook.WeTypeAppearanceHooks
 import com.xposed.wetypehook.wetype.settings.WeTypeSettings
 import com.xposed.wetypehook.xposed.HookEnvironment
+import com.xposed.wetypehook.xposed.HookFrameworkInfo
+import com.xposed.wetypehook.xposed.LSPatchRuntimeDetector
+import com.xposed.wetypehook.xposed.NPatchRuntimeDetector
 import com.xposed.wetypehook.xposed.Log
 import com.xposed.wetypehook.xposed.findMethod
 import com.xposed.wetypehook.xposed.findMethodInHierarchy
@@ -305,6 +308,10 @@ class MainHook {
             appInfo,
             classLoader
         )
+        if (target.isWeTypeHost) {
+            rememberHostApkPath(appInfo?.sourceDir)
+            publishFrameworkMetadata(packageName, processName)
+        }
         if (target.isPhraseHost) {
             startPackageValidationHook(appInfo?.sourceDir, classLoader)
             return target
@@ -604,6 +611,10 @@ class MainHook {
             installedHookTokens.remove(token)
             Log.i("Failed: Install WeTyper feature hook group=$group")
             Log.i(it)
+            reportHookIssue(
+                message = "feature hook ${group.name}: ${it.message.orEmpty()}",
+                warning = false
+            )
         }
     }
 
@@ -641,6 +652,10 @@ class MainHook {
             installedHookTokens.remove(token)
             Log.i("Failed: Hook universal system bottom transparent navigation bar")
             Log.i(it)
+            reportHookIssue(
+                message = "system bottom navigation hook: ${it.message.orEmpty()}",
+                warning = true
+            )
         }
     }
 
@@ -713,6 +728,10 @@ class MainHook {
             installedHookTokens.remove(token)
             Log.i("Failed: Hook universal system bottom functional icons")
             Log.i(it)
+            reportHookIssue(
+                message = "system bottom icon hook: ${it.message.orEmpty()}",
+                warning = true
+            )
         }
     }
 
@@ -1047,8 +1066,8 @@ class MainHook {
             return when (preset) {
                 SystemBottomBarIconPolicy.PRESET_VIVO -> {
                     val resId = when (role) {
-                        OppoBottomBarPolicy.IconRole.BACK -> R.drawable.back
-                        OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.recent_apps
+                        OppoBottomBarPolicy.IconRole.BACK -> R.drawable.ic_iconify_arrow_back
+                        OppoBottomBarPolicy.IconRole.RECENT_APPS -> R.drawable.ic_iconify_apps
                     }
                     IconConfig(resId = resId, path = "", identity = "preset:$preset:${role.name}:$resId")
                 }
@@ -1380,7 +1399,7 @@ class MainHook {
         val attachToken = "activationHeartbeat:Application.attach:$sourcePackage:$processName"
         if (installedHookTokens.add(attachToken)) {
             runCatching {
-                findMethod("android.app.Application") {
+                findMethodInHierarchy("android.app.Application") {
                     name == "attach" && parameterTypes.sameAs(Context::class.java)
                 }.hookAfter { param ->
                     val context = param.args[0] as? Context ?: return@hookAfter
@@ -1418,7 +1437,20 @@ class MainHook {
                         WeTypeSettings.ensureHostSnapshot(context)
                     }
                     installActivatedWeTypeFeatureHooks(sourcePackage, processName, "application-attach")
-                    notifyActivationHeartbeat(context, sourcePackage)
+                    ModuleActivationTracker.notifyHookInstallation(
+                        context = context,
+                        sourcePackage = sourcePackage,
+                        sourceProcess = processName,
+                        hookPoint = "Application.attach",
+                        success = true,
+                        frameworkInfo = resolveHookFrameworkInfo()
+                    )
+                    notifyActivationHeartbeat(
+                        context = context,
+                        sourcePackage = sourcePackage,
+                        sourceProcess = processName,
+                        hookPoint = "Application.attach"
+                    )
                 }
             }.onFailure {
                 installedHookTokens.remove(attachToken)
@@ -1431,46 +1463,89 @@ class MainHook {
             "activationHeartbeat:InputMethodService.onStartInputView:$sourcePackage:$processName"
         if (installedHookTokens.add(inputViewToken)) {
             runCatching {
-                findMethod("android.inputmethodservice.InputMethodService") {
-                    name == "onStartInputView" && parameterTypes.size == 2
+                findMethodInHierarchy("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInputView" && parameterTypes.sameAs(
+                        View::class.java,
+                        Boolean::class.javaPrimitiveType!!
+                    )
                 }.hookAfter { param ->
                     val service = param.thisObject as? InputMethodService ?: return@hookAfter
-                    if (service.packageName != sourcePackage) return@hookAfter
-                    rememberHostContext(service)
-                    ModernActionSettings.bindHookContext(service)
-                    ModernConfigReloadHooks.bindProcess(
-                        service,
-                        runCatching { modulePath }.getOrNull(),
-                        processName
+                    onImeLifecycleReady(
+                        service = service,
+                        sourcePackage = sourcePackage,
+                        processName = processName,
+                        stage = "onStartInputView"
                     )
-                    if (ModernActionSettings.shouldInstallSwipeTouchHooks() ||
-                        ModernActionSettings.shouldInstallClickFeedbackHook()
-                    ) {
-                        ModernSwipeHooks.bindImeService(service)
-                    } else if (ModernActionSettings.isPanelBehaviorEnabled()) {
-                        ModernPanelHooks.bindImeService(service)
-                    }
-                    ModernConfigReloadHooks.bindImeService(service)
-                    ModernConfigReloadHooks.markImeReady("onStartInputView")
-                    ModernActivationRevalidator.bind(service)
-                    installActivatedWeTypeFeatureHooks(sourcePackage, processName, "onStartInputView")
-                    if (ModernActionSettings.isModuleActivated()) {
-                        WeTypeSettings.configureHostOriginalDefaults(service)
-                        WeTypeSettings.ensureHostSnapshot(service)
-                        if (ModernActionSettings.shouldInstallCandidateHooks()) {
-                            installDeferredCandidateHooks(
-                                sourcePackage = sourcePackage,
-                                processName = processName,
-                                classLoader = HookEnvironment.resolveClassLoader(null)
-                            )
-                        }
-                    }
-                    notifyActivationHeartbeat(service, sourcePackage)
                 }
             }.onFailure {
                 installedHookTokens.remove(inputViewToken)
                 Log.i("Failed: Hook activation heartbeat InputMethodService.onStartInputView")
                 Log.i(it)
+                reportHookIssue(
+                    message = "InputMethodService.onStartInputView: ${it.message.orEmpty()}",
+                    warning = false,
+                    sourcePackage = sourcePackage,
+                    sourceProcess = processName
+                )
+            }
+        }
+
+        val startInputToken =
+            "activationHeartbeat:InputMethodService.onStartInput:$sourcePackage:$processName"
+        if (installedHookTokens.add(startInputToken)) {
+            runCatching {
+                findMethodInHierarchy("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInput" && parameterTypes.sameAs(
+                        EditorInfo::class.java,
+                        Boolean::class.javaPrimitiveType!!
+                    )
+                }.hookAfter { param ->
+                    val service = param.thisObject as? InputMethodService ?: return@hookAfter
+                    onImeLifecycleReady(
+                        service = service,
+                        sourcePackage = sourcePackage,
+                        processName = processName,
+                        stage = "onStartInput"
+                    )
+                }
+            }.onFailure {
+                installedHookTokens.remove(startInputToken)
+                Log.i("Failed: Hook activation heartbeat InputMethodService.onStartInput")
+                Log.i(it)
+                reportHookIssue(
+                    message = "InputMethodService.onStartInput: ${it.message.orEmpty()}",
+                    warning = false,
+                    sourcePackage = sourcePackage,
+                    sourceProcess = processName
+                )
+            }
+        }
+
+        val createInputViewToken =
+            "activationHeartbeat:InputMethodService.onCreateInputView:$sourcePackage:$processName"
+        if (installedHookTokens.add(createInputViewToken)) {
+            runCatching {
+                findMethodInHierarchy("android.inputmethodservice.InputMethodService") {
+                    name == "onCreateInputView" && parameterTypes.isEmpty()
+                }.hookAfter { param ->
+                    val service = param.thisObject as? InputMethodService ?: return@hookAfter
+                    onImeLifecycleReady(
+                        service = service,
+                        sourcePackage = sourcePackage,
+                        processName = processName,
+                        stage = "onCreateInputView"
+                    )
+                }
+            }.onFailure {
+                installedHookTokens.remove(createInputViewToken)
+                Log.i("Failed: Hook activation heartbeat InputMethodService.onCreateInputView")
+                Log.i(it)
+                reportHookIssue(
+                    message = "InputMethodService.onCreateInputView: ${it.message.orEmpty()}",
+                    warning = true,
+                    sourcePackage = sourcePackage,
+                    sourceProcess = processName
+                )
             }
         }
     }
@@ -1479,8 +1554,11 @@ class MainHook {
         val startInputToken = "wetypeImeActionKeyColors:onStartInput"
         if (installedHookTokens.add(startInputToken)) {
             runCatching {
-                findMethod("android.inputmethodservice.InputMethodService") {
-                    name == "onStartInput" && parameterTypes.size == 2
+                findMethodInHierarchy("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInput" && parameterTypes.sameAs(
+                        EditorInfo::class.java,
+                        Boolean::class.javaPrimitiveType!!
+                    )
                 }.hookAfter { param -> updateImeActionKeyColorsIfEnabled(param, sourcePackage) }
             }.onFailure {
                 installedHookTokens.remove(startInputToken)
@@ -1492,8 +1570,11 @@ class MainHook {
         val startInputViewToken = "wetypeImeActionKeyColors:onStartInputView"
         if (installedHookTokens.add(startInputViewToken)) {
             runCatching {
-                findMethod("android.inputmethodservice.InputMethodService") {
-                    name == "onStartInputView" && parameterTypes.size == 2
+                findMethodInHierarchy("android.inputmethodservice.InputMethodService") {
+                    name == "onStartInputView" && parameterTypes.sameAs(
+                        View::class.java,
+                        Boolean::class.javaPrimitiveType!!
+                    )
                 }.hookAfter { param -> updateImeActionKeyColorsIfEnabled(param, sourcePackage) }
             }.onFailure {
                 installedHookTokens.remove(startInputViewToken)
@@ -1503,13 +1584,70 @@ class MainHook {
         }
     }
 
+    private fun onImeLifecycleReady(
+        service: InputMethodService,
+        sourcePackage: String,
+        processName: String,
+        stage: String
+    ) {
+        val runtimeHostPackage = service.packageName
+            .takeIf(String::isNotBlank)
+            ?: sourcePackage
+        rememberHostContext(service)
+        ModernActionSettings.bindHookContext(service)
+        ModernConfigReloadHooks.bindProcess(
+            service,
+            runCatching { modulePath }.getOrNull(),
+            processName
+        )
+        if (ModernActionSettings.shouldInstallSwipeTouchHooks() ||
+            ModernActionSettings.shouldInstallClickFeedbackHook()
+        ) {
+            ModernSwipeHooks.bindImeService(service)
+        } else if (ModernActionSettings.isPanelBehaviorEnabled()) {
+            ModernPanelHooks.bindImeService(service)
+        }
+        ModernConfigReloadHooks.bindImeService(service)
+        ModernConfigReloadHooks.markImeReady(stage)
+        ModernActivationRevalidator.bind(service)
+        installActivatedWeTypeFeatureHooks(
+            runtimeHostPackage,
+            processName,
+            stage
+        )
+        if (ModernActionSettings.isModuleActivated()) {
+            WeTypeSettings.configureHostOriginalDefaults(service)
+            WeTypeSettings.ensureHostSnapshot(service)
+            if (ModernActionSettings.shouldInstallCandidateHooks()) {
+                installDeferredCandidateHooks(
+                    sourcePackage = runtimeHostPackage,
+                    processName = processName,
+                    classLoader = HookEnvironment.resolveClassLoader(null)
+                )
+            }
+        }
+        ModuleActivationTracker.notifyHookInstallation(
+            context = service,
+            sourcePackage = runtimeHostPackage,
+            sourceProcess = processName,
+            hookPoint = "InputMethodService.$stage",
+            success = true,
+            frameworkInfo = resolveHookFrameworkInfo()
+        )
+        notifyActivationHeartbeat(
+            context = service,
+            sourcePackage = runtimeHostPackage,
+            sourceProcess = processName,
+            hookPoint = "InputMethodService.$stage"
+        )
+    }
+
     private fun updateImeActionKeyColorsIfEnabled(
         param: com.xposed.wetypehook.xposed.HookParam,
         sourcePackage: String
     ) {
         if (!ModernActionSettings.shouldTrackImeActionKeyColors()) return
         val service = param.thisObject as? InputMethodService ?: return
-        if (service.packageName != sourcePackage) return
         val editorInfo = param.args.firstOrNull { it is EditorInfo } as? EditorInfo
         val changed = ImeActionKeyColorRuntime.update(editorInfo)
         if (changed || editorInfo != null) {
@@ -1560,6 +1698,10 @@ class MainHook {
             installedHookTokens.remove(token)
             Log.i("Failed: Install deferred candidate hooks")
             Log.i(it)
+            reportHookIssue(
+                message = "deferred candidate hook: ${it.message.orEmpty()}",
+                warning = true
+            )
         }
     }
 
@@ -1588,14 +1730,122 @@ class MainHook {
         localSignatureComparatorCacheResolved = false
     }
 
-    private fun notifyActivationHeartbeat(context: Context, sourcePackage: String) {
+    private fun notifyActivationHeartbeat(
+        context: Context,
+        sourcePackage: String,
+        sourceProcess: String? = null,
+        hookPoint: String = "runtime heartbeat"
+    ) {
         ModuleActivationTracker.notifyActivationFromHook(
             context = context,
             sourcePackage = sourcePackage,
-            sourceProcess = runCatching {
-                context.applicationInfo.processName ?: context.packageName
-            }.getOrNull()
+            sourceProcess = sourceProcess?.takeIf(String::isNotBlank)
+                ?: runCatching {
+                    context.applicationInfo.processName ?: context.packageName
+                }.getOrNull(),
+            hookPoint = hookPoint,
+            frameworkInfo = resolveHookFrameworkInfo()
         )
+    }
+
+    private fun publishFrameworkMetadata(
+        sourcePackage: String,
+        sourceProcess: String
+    ) {
+        val context = hostContext ?: currentApplicationContext() ?: return
+        ModuleActivationTracker.notifyFrameworkDetected(
+            context = context,
+            sourcePackage = sourcePackage,
+            sourceProcess = sourceProcess.takeIf(String::isNotBlank)
+                ?: runCatching {
+                    context.applicationInfo.processName ?: context.packageName
+                }.getOrNull(),
+            frameworkInfo = resolveHookFrameworkInfo()
+        )
+    }
+
+    private fun reportHookIssue(
+        message: String,
+        warning: Boolean,
+        sourcePackage: String? = null,
+        sourceProcess: String? = null
+    ) {
+        val context = hostContext ?: currentApplicationContext() ?: return
+        ModuleActivationTracker.notifyHookIssue(
+            context = context,
+            sourcePackage = sourcePackage?.takeIf(String::isNotBlank) ?: context.packageName,
+            sourceProcess = sourceProcess?.takeIf(String::isNotBlank)
+                ?: runCatching {
+                    context.applicationInfo.processName ?: context.packageName
+                }.getOrNull(),
+            message = message,
+            warning = warning,
+            frameworkInfo = resolveHookFrameworkInfo()
+        )
+    }
+
+    private fun resolveHookFrameworkInfo(): HookFrameworkInfo? = runCatching {
+        val runtimeInfo = HookEnvironment.frameworkInfo()
+        val serviceSnapshot = com.kevcore.wetyper.ModernXposedServiceBridge.serviceSnapshot()
+        val base = runtimeInfo
+            ?.takeIf { it.hasIdentity }
+            ?: serviceSnapshot
+                ?.let {
+                    HookFrameworkInfo(
+                        name = it.frameworkName,
+                        version = it.frameworkVersion,
+                        versionCode = it.frameworkVersionCode,
+                        apiVersion = it.apiVersion,
+                        properties = it.frameworkProperties
+                    )
+                }
+                ?.takeIf { it.hasIdentity }
+        val context = hostContext ?: currentApplicationContext()
+        val npatchInfo = context?.let {
+            NPatchRuntimeDetector.detect(it, hostApkPath)
+        }
+        val lspatchInfo = context?.let {
+            LSPatchRuntimeDetector.detect(it, hostApkPath)
+        }
+        when {
+            npatchInfo != null -> npatchInfo
+                .let {
+                    NPatchRuntimeDetector.withEmbeddedModuleFallback(
+                        info = it,
+                        apkPath = hostApkPath
+                    )
+                }
+                .asFrameworkInfo(base)
+            lspatchInfo != null -> lspatchInfo.asFrameworkInfo(base)
+            base?.name?.contains("npatch", ignoreCase = true) == true ->
+                base.copy(
+                    name = "NPatch",
+                    injectionMode = if (NPatchRuntimeDetector.hasEmbeddedModule(hostApkPath.orEmpty())) {
+                        "集成模式"
+                    } else {
+                        "本地模式"
+                    }
+                )
+            base?.name?.contains("lspatch", ignoreCase = true) == true ->
+                base.copy(name = "LSPatch", injectionMode = "免 Root")
+            else -> base?.withMode(resolveInjectionMode(base.name))
+        }
+    }.getOrNull()
+
+    private fun resolveInjectionMode(frameworkName: String): String? {
+        val name = frameworkName.trim()
+        if (name.isBlank()) return null
+        return when {
+            name.contains("npatch", ignoreCase = true) ->
+                if (NPatchRuntimeDetector.hasEmbeddedModule(hostApkPath.orEmpty())) {
+                    "集成模式"
+                } else {
+                    "本地模式"
+                }
+            name.contains("lspatch", ignoreCase = true) -> "免 Root"
+            name.contains("lsposed", ignoreCase = true) -> "Root 注入"
+            else -> "运行时注入"
+        }
     }
 
     private fun hookWeTypeReferenceModuleFont() {

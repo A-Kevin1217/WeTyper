@@ -1,10 +1,6 @@
 package com.kevcore.wetyper
 
-/**
- * Canonical material policy for every visible settings surface.
- *
- * The bottom-bar effect key is the only persisted selector; card glass is derived at runtime.
- */
+/** Canonical material policy for every visible settings surface. */
 internal object SettingsSurfaceMaterialPolicy {
     const val EFFECT_FOLLOW_SOLID = 0
     const val EFFECT_FROSTED_GLASS = 1
@@ -94,17 +90,6 @@ internal object SettingsSurfaceMaterialPolicy {
         val allowBlur: Boolean
     )
 
-    data class FrostedSurfaceOptics(
-        val blurScale: Float,
-        val surfaceTintAlpha: Float,
-        val highlightAlpha: Float,
-        val innerShadowRadiusDp: Float,
-        val innerShadowAlpha: Float,
-        val rimAlpha: Float,
-        val sheenAlpha: Float,
-        val touchBloomAlpha: Float
-    )
-
     fun sanitize(effect: Int): Int = when (effect) {
         EFFECT_FROSTED_GLASS -> EFFECT_FROSTED_GLASS
         else -> EFFECT_FOLLOW_SOLID
@@ -112,10 +97,18 @@ internal object SettingsSurfaceMaterialPolicy {
 
     fun sanitizeVisibleEffect(effect: Int): Int = sanitize(effect)
 
-    fun cardGlassEnabledFor(effect: Int): Boolean = sanitizeVisibleEffect(effect) != EFFECT_FOLLOW_SOLID
+    /** Cards keep their own material selector and do not inherit the bottom-bar choice. */
+    fun sanitizeCardEffect(effect: Int): Int = sanitize(effect)
 
-    fun plan(effect: Int): Plan {
-        val requested = sanitizeVisibleEffect(effect)
+    fun cardGlassEnabledFor(effect: Int): Boolean = sanitizeCardEffect(effect) == EFFECT_FROSTED_GLASS
+
+    /**
+     * Builds the card/secondary-surface plan from the card selector. The bottom-bar selector is
+     * accepted here to make the two independent material domains explicit at the call site; the
+     * actual floating bar renderer is owned by SettingsBottomBarMaterialPolicy.
+     */
+    fun plan(cardEffect: Int, bottomBarEffect: Int): Plan {
+        val requested = sanitizeCardEffect(cardEffect)
         val renderer = when (requested) {
             EFFECT_FROSTED_GLASS -> Renderer.FrostedGlass
             else -> Renderer.FollowSolid
@@ -133,6 +126,9 @@ internal object SettingsSurfaceMaterialPolicy {
             controlRenderer = renderer
         )
     }
+
+    /** Compatibility overload for policy tests and older call sites. */
+    fun plan(effect: Int): Plan = plan(cardEffect = effect, bottomBarEffect = effect)
 
     fun sceneDecision(
         scene: Scene,
@@ -295,7 +291,13 @@ internal object SettingsSurfaceMaterialPolicy {
                 Variant.OperationFeedback -> 0.18f
             },
             highlightAlpha = when (renderer) {
-                Renderer.FollowSolid -> 0.00f
+                Renderer.FollowSolid -> when (variant) {
+                    Variant.PageBackground -> 0.00f
+                    Variant.PrimarySurface -> 0.085f
+                    Variant.SecondaryOverlay -> 0.070f
+                    Variant.ControlSelection -> 0.105f
+                    Variant.OperationFeedback -> 0.120f
+                }
                 Renderer.FrostedGlass -> if (variant == Variant.SecondaryOverlay || variant == Variant.OperationFeedback) 0.08f else 0.14f
             },
             shadowDp = if (variant == Variant.SecondaryOverlay || variant == Variant.PageBackground) 0 else theme.cardShadowDp,
@@ -308,41 +310,4 @@ internal object SettingsSurfaceMaterialPolicy {
         )
     }
 
-    fun frostedSurfaceOptics(
-        tokens: Tokens,
-        quality: Int,
-        isLight: Boolean,
-        interactionProgress: Float = 0f
-    ): FrostedSurfaceOptics {
-        val tier = quality.coerceIn(0, 2)
-        val interaction = interactionProgress.coerceIn(0f, 1f)
-        val secondary = tokens.variant == Variant.SecondaryOverlay || tokens.variant == Variant.OperationFeedback
-        return FrostedSurfaceOptics(
-            blurScale = when (tier) {
-                0 -> 0.82f
-                1 -> 0.88f
-                else -> 0.94f
-            },
-            surfaceTintAlpha = ((if (secondary) 0.116f else 0.092f) + interaction * 0.010f)
-                .coerceAtMost(if (isLight) 0.142f else 0.174f),
-            highlightAlpha = (tokens.highlightAlpha + when (tier) {
-                0 -> 0.022f
-                1 -> 0.040f
-                else -> 0.054f
-            }).coerceAtMost(if (isLight) 0.235f else 0.175f),
-            innerShadowRadiusDp = if (secondary) 3.4f else 4.2f,
-            innerShadowAlpha = (if (isLight) 0.095f else 0.150f) + interaction * 0.010f,
-            rimAlpha = (when (tier) {
-                0 -> 0.070f
-                1 -> 0.100f
-                else -> 0.128f
-            } + interaction * 0.020f).coerceAtMost(if (isLight) 0.160f else 0.135f),
-            sheenAlpha = (when (tier) {
-                0 -> 0.038f
-                1 -> 0.056f
-                else -> 0.072f
-            } + interaction * 0.016f).coerceAtMost(if (isLight) 0.092f else 0.070f),
-            touchBloomAlpha = if (tier == 0) 0.040f else 0.064f
-        )
-    }
 }

@@ -89,7 +89,7 @@ object PersistentDebugLogger {
             stopAndArchive("debug-disabled")
             appContext = null
         } else {
-            appContext = context?.applicationContext ?: context
+            appContext = context.applicationContext
             enabled = true
             installUncaughtExceptionHandlerIfNeeded()
             startMaintenanceIfNeeded()
@@ -218,6 +218,28 @@ object PersistentDebugLogger {
     @JvmStatic
     fun append(level: String, message: String?, throwable: Throwable?) {
         append(level, level, message, throwable)
+    }
+
+    @JvmStatic
+    fun event(
+        tag: String,
+        name: String,
+        fields: Map<String, Any?> = emptyMap(),
+        level: String = "INFO"
+    ) {
+        val normalizedTag = normalizeEventToken(tag, fallback = "wetyper", maxChars = 64)
+        val normalizedName = normalizeEventToken(name, fallback = "event", maxChars = 80)
+        val payload = buildString {
+            append("event=")
+            append(normalizedName)
+            fields.toSortedMap().forEach { (key, value) ->
+                append(' ')
+                append(normalizeEventToken(key, fallback = "field", maxChars = 64))
+                append('=')
+                append(sanitizeAtom(value?.toString() ?: "null", 160))
+            }
+        }
+        append(level, normalizedTag, payload)
     }
 
     internal fun sanitizeForTest(value: Any?): String = sanitize(value)
@@ -487,6 +509,14 @@ object PersistentDebugLogger {
 
     private fun sanitizeAtom(value: String, maxChars: Int): String =
         sanitize(value).replace(' ', '_').take(maxChars)
+
+    private fun normalizeEventToken(value: String, fallback: String, maxChars: Int): String =
+        value.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9._-]+"), "_")
+            .trim('_')
+            .ifBlank { fallback }
+            .take(maxChars)
 
     private fun sanitizeThrowable(throwable: Throwable): String {
         val writer = StringWriter()

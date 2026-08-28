@@ -342,43 +342,41 @@ internal class WeTypeDictionaryRoot(private val context: Context) {
     @Volatile var lastStatus: String = WeTypeDictionaryPolicy.EXPERIMENTAL.status("尚未执行")
         private set
 
-    fun requestRoot(): Boolean = runCatching {
-        val shell = Shell.getShell()
-        shell.isRoot.also { granted ->
-            lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status(if (granted) "Root 已授权" else "Root 未授权或 su 被拒绝")
-        }
-    }.getOrElse {
-        lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status("Root Shell 创建失败：${it.javaClass.simpleName}")
-        false
+    fun requestRoot(): Boolean {
+        val granted = ShizukuImeRestartController.rootPermissionGranted(forceRefresh = true) == true
+        lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status(
+            if (granted) "Root 已授权" else "Root 未授权或 su 被拒绝"
+        )
+        return granted
     }
 
     fun discover(): List<UserDictionaryDir> {
-        val shell = runCatching { Shell.getShell() }.getOrElse {
-            lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status("Root Shell 创建失败：${it.javaClass.simpleName}")
-            return emptyList()
-        }
-        if (!shell.isRoot) {
+        val shell = ShizukuImeRestartController.rootShellOrNull() ?: run {
             lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status("Root 未授权或 su 被拒绝")
             return emptyList()
         }
-        val result = shell.newJob().add(WeTypeDictionaryPolicy.discoveryCommand(includeFiles = true)).exec()
-        if (!result.isSuccess) {
-            lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status("词库扫描命令失败（退出码 ${result.code}）${result.err.firstOrNull()?.let { "：$it" }.orEmpty()}")
-            return emptyList()
+        return try {
+            val result = shell.newJob().add(WeTypeDictionaryPolicy.discoveryCommand(includeFiles = true)).exec()
+            if (!result.isSuccess) {
+                lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status("词库扫描命令失败（退出码 ${result.code}）${result.err.firstOrNull()?.let { "：$it" }.orEmpty()}")
+                return emptyList()
+            }
+            val discoveredBases = WeTypeDictionaryPolicy.parseDiscoveredBases(result.out)
+            val found = WeTypeDictionaryPolicy.parseDiscovery(result.out)
+            lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status(when {
+                found.isNotEmpty() -> "发现 ${discoveredBases.size} 个词库版本目录、${found.size} 个数字目录、${found.sumOf { it.ldbFiles.size }} 个 .ldb"
+                discoveredBases.isNotEmpty() -> "发现 ${discoveredBases.size} 个词库版本目录，但未发现数字目录下的 .ldb"
+                else -> "Root 已授权，但未发现安全的 userdict/v[0-9]+ 目录或已知外部词库目录"
+            })
+            found
+        } finally {
+            runCatching { shell.close() }
         }
-        val discoveredBases = WeTypeDictionaryPolicy.parseDiscoveredBases(result.out)
-        val found = WeTypeDictionaryPolicy.parseDiscovery(result.out)
-        lastStatus = WeTypeDictionaryPolicy.EXPERIMENTAL.status(when {
-            found.isNotEmpty() -> "发现 ${discoveredBases.size} 个词库版本目录、${found.size} 个数字目录、${found.sumOf { it.ldbFiles.size }} 个 .ldb"
-            discoveredBases.isNotEmpty() -> "发现 ${discoveredBases.size} 个词库版本目录，但未发现数字目录下的 .ldb"
-            else -> "Root 已授权，但未发现安全的 userdict/v[0-9]+ 目录或已知外部词库目录"
-        })
-        return found
     }
 
     fun exportReadable(selected: List<UserDictionaryDir>, destination: Uri, deduplicate: Boolean): Boolean = runDictionaryAction("可读词库导出失败") {
-        val shell = Shell.getShell()
-        check(shell.isRoot) { "没有 Root 权限" }
+        val shell = ShizukuImeRestartController.rootShellOrNull()
+            ?: error("没有 Root 权限")
         val candidates = mutableListOf<UnicodeDictionaryCandidate>()
         selected.forEach { dir -> dir.ldbFiles.forEach { file ->
             val path = WeTypeDictionaryPolicy.safePath(dir.basePath, dir.name, file) ?: error("不安全词库路径")
@@ -397,8 +395,8 @@ internal class WeTypeDictionaryRoot(private val context: Context) {
     }
 
     fun createRawBackup(selected: List<UserDictionaryDir>, destination: Uri): Boolean = runDictionaryAction("原始词库备份失败") {
-        val shell = Shell.getShell()
-        check(shell.isRoot) { "没有 Root 权限" }
+        val shell = ShizukuImeRestartController.rootShellOrNull()
+            ?: error("没有 Root 权限")
         val manifestFiles = JSONArray()
         var totalBytes = 0L
         val output = context.contentResolver.openOutputStream(destination, "wt") ?: error("无法打开备份输出文件")
@@ -439,7 +437,9 @@ internal class WeTypeDictionaryRoot(private val context: Context) {
      * writes a sibling temporary tree, and rolls back when any replacement step fails.
      */
     fun restoreRawBackup(source: Uri, rollbackDestination: Uri): Boolean = runCatching {
-        check(Shell.getShell().isRoot) { "没有 Root 权限" }
+        check(ShizukuImeRestartController.rootPermissionGranted(forceRefresh = true) == true) {
+            "没有 Root 权限"
+        }
         val archive = context.contentResolver.openInputStream(source)!!.use { it.readBytes() }
         val manifest = validateBackup(archive)
         val baseDiscovery = Shell.getShell().newJob().add(WeTypeDictionaryPolicy.discoveryCommand(includeFiles = false)).exec()

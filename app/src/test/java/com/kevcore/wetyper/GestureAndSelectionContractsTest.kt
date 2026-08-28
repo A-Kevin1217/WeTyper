@@ -183,12 +183,10 @@ class OppoBottomBarPolicyTest {
         )
     }
     @Test fun moduleVectorResourcesExistWithReferenceNames() {
-        val back = File("src/main/res/drawable/back.xml").readText()
-        val recentApps = File("src/main/res/drawable/recent_apps.xml").readText()
-        assertTrue(back.contains("android:viewportWidth=\"1024\""))
-        assertTrue(back.contains("android:height=\"48dp\""))
-        assertTrue(recentApps.contains("android:viewportWidth=\"1024\""))
-        assertTrue(recentApps.contains("android:height=\"48dp\""))
+        val back = File("src/main/res/drawable/ic_iconify_arrow_back.xml").readText()
+        val recentApps = File("src/main/res/drawable/ic_iconify_apps.xml").readText()
+        assertTrue(back.contains("Iconify: line-md:arrow-left"))
+        assertTrue(recentApps.contains("Iconify: material-symbols:apps-rounded"))
     }
     @Test fun runtimeSeparatesTransparentNavigationAndFunctionalIconHooks() {
         val source = File("src/main/java/com/xposed/wetypehook/MainHook.kt").readText()
@@ -214,10 +212,8 @@ class OppoBottomBarPolicyTest {
         assertTrue(iconBlock.contains("ModernActionSettings.bottomBarIconPreset()"))
         assertTrue(iconBlock.contains("ModernActionSettings.bottomBarCustomBackIconPath()"))
         assertTrue(iconBlock.contains("ModernActionSettings.bottomBarCustomRecentIconPath()"))
-        assertTrue(iconBlock.contains("R.drawable.back"))
-        assertTrue(iconBlock.contains("R.drawable.recent_apps"))
-        assertTrue(iconBlock.contains("R.drawable.ic_bottom_bar_ios_back"))
-        assertTrue(iconBlock.contains("R.drawable.ic_bottom_bar_ios_recent_apps"))
+        assertTrue(iconBlock.contains("R.drawable.ic_iconify_arrow_back"))
+        assertTrue(iconBlock.contains("R.drawable.ic_iconify_apps"))
         assertTrue(iconBlock.contains("Drawable.createFromPath(config.path)"))
         assertTrue(iconBlock.contains("SYSTEM_BOTTOM_BAR_ICON_TAG_KEY"))
         assertTrue(iconBlock.contains("SystemBottomBarRenderContext.fromSettings()"))

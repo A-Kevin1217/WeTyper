@@ -11,7 +11,8 @@ object NetworkAccessGuard {
     const val BLOCKED_MESSAGE = "APK 联网权限已被禁用，已禁用所有功能"
 
     private const val TAG = "NetworkAccessGuard"
-    private const val OPSTR_INTERNET_FALLBACK = "android:internet"
+    @Volatile
+    private var internetAppOpQueryable = true
 
     fun isAppNetworkBlocked(context: Context): Boolean {
         return getBlockReason(context) != null
@@ -26,13 +27,14 @@ object NetworkAccessGuard {
             return BLOCKED_MESSAGE
         }
 
-        val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
-            ?: return null
-        val op = AppOpsManager.permissionToOp(Manifest.permission.INTERNET) ?: OPSTR_INTERNET_FALLBACK
+        if (!internetAppOpQueryable) return null
+        val appOps = appContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return null
+        val op = AppOpsManager.permissionToOp(Manifest.permission.INTERNET) ?: return null
         val mode = try {
             appOps.checkOpNoThrow(op, appContext.applicationInfo.uid, packageName)
         } catch (throwable: Throwable) {
-            Log.d(TAG, "Internet app-op is not queryable on this system", throwable)
+            internetAppOpQueryable = false
+            Log.d(TAG, "Internet app-op is not queryable on this system: ${throwable.javaClass.simpleName}")
             return null
         }
 

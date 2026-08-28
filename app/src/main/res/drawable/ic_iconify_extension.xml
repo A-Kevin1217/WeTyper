@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Iconify: material-symbols:extension-rounded -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M20,13H17.5Q16.875,13 16.438,13.438T16,14.5Q16,15.125 15.563,15.563T14.5,16T13.438,15.563T13,14.5Q13,13.875 12.563,13.438T11.5,13H4V20H11.5Q12.125,20 12.563,19.563T13,18.5Q13,17.875 13.438,17.438T14.5,17T15.563,17.438T16,18.5Q16,19.125 16.438,19.563T17.5,20H20V13ZM20,4H17.5Q16.875,4 16.438,4.438T16,5.5Q16,6.125 15.563,6.563T14.5,7T13.438,6.563T13,5.5Q13,4.875 12.563,4.438T11.5,4H4V11H11.5Q12.125,11 12.563,10.563T13,9.5Q13,8.875 13.438,8.438T14.5,8T15.563,8.438T16,9.5Q16,10.125 16.438,10.563T17.5,11H20Z" />
+</vector>

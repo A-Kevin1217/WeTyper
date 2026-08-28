@@ -252,6 +252,7 @@ final class ActionConfig {
     static final String KEY_SOUND_ENABLED = "sound_enabled";
     static final String KEY_SOUND_SLOT_PREFIX = "sound_slot_";
     static final String KEY_HAPTIC_SLOT_PREFIX = "haptic_slot_";
+    static final String KEY_SYSTEM_BOTTOM_BAR_ENABLED = "system_bottom_bar_enabled";
     static final String KEY_MIUI_BOTTOM_ENABLED = "miui_bottom_enabled";
     static final String KEY_MIUI_BOTTOM_INITIALIZED = "miui_bottom_initialized_v266";
     static final String KEY_MIUI_BOTTOM_UNLOCK_SUPPORT = "miui_bottom_unlock_support";
@@ -273,7 +274,8 @@ final class ActionConfig {
     static final String KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH = "bottom_bar_custom_recent_icon_path";
     static final String KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME = "bottom_bar_custom_recent_icon_name";
 
-    static final boolean DEFAULT_MODULE_USER_ENABLED = false;
+    static final boolean DEFAULT_MODULE_USER_ENABLED = true;
+    static final boolean DEFAULT_MODULE_ACTIVATED = true;
     static final boolean DEFAULT_DEBUG_LOG_ENABLED = false;
     static final boolean DEFAULT_UI_APPEARANCE_ENABLED = false;
     static final boolean DEFAULT_UI_APPEARANCE_WINDOW_ENABLED = false;
@@ -442,6 +444,7 @@ final class ActionConfig {
     static final int DEFAULT_HAPTIC_DOWN_STRENGTH = 140;
     static final int DEFAULT_HAPTIC_UP_STRENGTH = 90;
     static final boolean DEFAULT_SOUND_ENABLED = false;
+    static final boolean DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED = false;
     static final boolean DEFAULT_MIUI_BOTTOM_ENABLED = false;
     static final boolean DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT = false;
     static final boolean DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE = false;
@@ -958,6 +961,7 @@ final class ActionConfig {
     }
 
     private static boolean defaultBooleanForHookKey(String key, boolean fallback) {
+        if (KEY_MODULE_ACTIVATED.equals(key)) return DEFAULT_MODULE_ACTIVATED;
         if (KEY_MODULE_USER_ENABLED.equals(key)) return DEFAULT_MODULE_USER_ENABLED;
         if (KEY_DEBUG_LOG_ENABLED.equals(key)) return DEFAULT_DEBUG_LOG_ENABLED;
         if (KEY_UI_APPEARANCE_ENABLED.equals(key)) return DEFAULT_UI_APPEARANCE_ENABLED;
@@ -991,6 +995,7 @@ final class ActionConfig {
         if (KEY_SWIPE_LABEL_ENABLED.equals(key)) return DEFAULT_SWIPE_LABEL_ENABLED;
         if (KEY_HAPTIC_ENABLED.equals(key)) return DEFAULT_HAPTIC_ENABLED;
         if (KEY_SOUND_ENABLED.equals(key)) return DEFAULT_SOUND_ENABLED;
+        if (KEY_SYSTEM_BOTTOM_BAR_ENABLED.equals(key)) return DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED;
         if (KEY_MIUI_BOTTOM_ENABLED.equals(key)) return DEFAULT_MIUI_BOTTOM_ENABLED;
         if (KEY_MIUI_BOTTOM_UNLOCK_SUPPORT.equals(key)) return DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT;
         if (KEY_MIUI_BOTTOM_PREVENT_REMOVE.equals(key)) return DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE;

@@ -578,7 +578,22 @@ object ModernKeyLabelHooks {
 
     private fun installKeyboardCanvasHooks(): Int {
         val simpleNames = arrayOf(
-            "S1ChineseT9Keyboard"
+            "S1ChineseT9Keyboard",
+            "S2ChineseQwertyKeyboard",
+            "S3EnglishQwertyKeyboard",
+            "S4NumberKeyboard",
+            "S5SymbolKeyboard",
+            "S8DoublePinT9Keyboard",
+            "S9DoublePinQwertyKeyboard",
+            "S12EnglishNumberSymbolKeyboard",
+            "S13ChineseNumberSymbolKeyboard",
+            "S17WuBiQwertyKeyboard",
+            "S26PureNumberKeyboard",
+            "S27HandwriteFindWordT9Keyboard",
+            "S28HandwriteFindWordT26Keyboard",
+            "HandWriteKeyboard",
+            "HandWriteFullScreenKeyboard",
+            "ImeHandWriteKeyboardView"
         )
         var count = 0
         simpleNames.forEach { simpleName ->

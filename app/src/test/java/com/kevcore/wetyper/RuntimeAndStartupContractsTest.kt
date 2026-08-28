@@ -272,15 +272,29 @@ class MaterialStartupRecoveryPolicyTest {
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
         assertEquals(MaterialStartupRecoveryPolicy.REASON_FIRST_START, decision.attemptReason)
     }
-    @Test fun crashAfterSwitchRecoversToIndependentSafeSurfaceAndKeepsRequestedForDiagnostics() {
+    @Test fun staleAttemptUsesSafeRendererAndPreservesRequestedSelection() {
         val decision = MaterialStartupRecoveryPolicy.decide(
             snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         )
         assertTrue(decision.shouldRecover)
         assertFalse(decision.shouldSetAttemptMarker)
-        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, decision.effectiveEffect)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
+        assertTrue(decision.restoreLastKnownGood)
         assertEquals(MaterialStartupRecoveryPolicy.REASON_UNCLEARED_ATTEMPT, decision.attemptReason)
+    }
+    @Test fun persistedLiquidGlassStartsNormallyAndMarksTheMaterialAttempt() {
+        val decision = MaterialStartupRecoveryPolicy.decide(
+            snap(requested = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS)
+        )
+        assertFalse(decision.shouldRecover)
+        assertTrue(decision.shouldSetAttemptMarker)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS, decision.effectiveEffect)
+        assertEquals(
+            SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+            decision.attemptRequestedEffect
+        )
+        assertEquals(MaterialStartupRecoveryPolicy.REASON_FIRST_START, decision.attemptReason)
     }
     @Test fun consecutiveStartupAfterRecoveryDoesNotRetryRecoveredMaterial() {
         val decision = MaterialStartupRecoveryPolicy.decide(
@@ -291,14 +305,28 @@ class MaterialStartupRecoveryPolicyTest {
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
     }
-    @Test fun unclearAttemptRestoresLastKnownGoodWhenAvailable() {
+    @Test fun staleAttemptAlwaysFallsBackWithoutChangingTheRecoveredSelection() {
         val decision = MaterialStartupRecoveryPolicy.decide(
             snap(marker = true, requested = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, lkg = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
         )
         assertTrue(decision.shouldRecover)
         assertTrue(decision.restoreLastKnownGood)
-        assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.effectiveEffect)
+        assertFalse(decision.shouldSetAttemptMarker)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, decision.effectiveEffect)
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS, decision.recoveredRequestedEffect)
+    }
+    @Test fun recoveredMaterialIsNotRetriedOnTheNextColdStart() {
+        val decision = MaterialStartupRecoveryPolicy.decide(
+            snap(
+                requested = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+                recovered = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS
+            )
+        )
+        assertTrue(decision.shouldRecover)
+        assertFalse(decision.shouldSetAttemptMarker)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, decision.effectiveEffect)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS, decision.recoveredRequestedEffect)
+        assertEquals(MaterialStartupRecoveryPolicy.REASON_PREVIOUS_RECOVERY, decision.attemptReason)
     }
     @Test fun successfulStableFrameClearsMarkerAndStoresLastKnownGood() {
         val update = MaterialStartupRecoveryPolicy.success(SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS)
@@ -320,6 +348,30 @@ class MaterialStartupRecoveryPolicyTest {
         val decision = MaterialStartupRecoveryPolicy.decide(snap(requested = 99))
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, decision.effectiveEffect)
         assertNull(decision.recoveredRequestedEffect)
+    }
+    @Test fun legacyRecoveryRestoresLiquidSelectionOnlyOnce() {
+        assertEquals(
+            SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+            MaterialStartupRecoveryPolicy.restoreLegacyRecoveredSelection(
+                canonicalEffect = SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL,
+                recoveredEffect = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+                alreadyMigrated = false
+            )
+        )
+        assertNull(
+            MaterialStartupRecoveryPolicy.restoreLegacyRecoveredSelection(
+                canonicalEffect = SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL,
+                recoveredEffect = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+                alreadyMigrated = true
+            )
+        )
+        assertNull(
+            MaterialStartupRecoveryPolicy.restoreLegacyRecoveredSelection(
+                canonicalEffect = SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS,
+                recoveredEffect = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS,
+                alreadyMigrated = false
+            )
+        )
     }
 }
 // Source: OptionalRestartConsentPolicyTest.kt
@@ -677,11 +729,10 @@ class StartupMotionPolicyTest {
         motion: Int = 2,
         reduce: Boolean = false,
         enabled: Boolean = true,
-        powerSave: Boolean = false,
         capable: Boolean = true,
         cold: Boolean = true
     ) = StartupMotionPolicy.decide(
-        StartupMotionPolicy.Input(render, motion, reduce, enabled, powerSave, capable, cold)
+        StartupMotionPolicy.Input(render, motion, reduce, enabled, capable, cold)
     )
     @Test fun highestRealRenderAndMotionSettingsAllowFullEntrance() {
         assertEquals(StartupMotionPolicy.Mode.Full, decide())
@@ -693,14 +744,37 @@ class StartupMotionPolicyTest {
         assertEquals(StartupMotionPolicy.Mode.Fade, decide(render = 0))
         assertEquals(StartupMotionPolicy.Mode.Fade, decide(motion = 0))
     }
-    @Test fun accessibilityPowerAndCapabilityConstraintsDegradeToFade() {
+    @Test fun accessibilityAndCapabilityConstraintsDegradeToFade() {
         assertEquals(StartupMotionPolicy.Mode.Fade, decide(reduce = true))
-        assertEquals(StartupMotionPolicy.Mode.Fade, decide(powerSave = true))
         assertEquals(StartupMotionPolicy.Mode.Fade, decide(capable = false))
     }
     @Test fun rebuildResumeAndDisabledSystemAnimationsDoNotReplay() {
         assertEquals(StartupMotionPolicy.Mode.None, decide(cold = false))
         assertEquals(StartupMotionPolicy.Mode.None, decide(enabled = false))
+    }
+
+    @Test fun batterySaverNeverChangesAnimationRenderingOrMaterialPolicies() {
+        val sourcePaths = listOf(
+            "src/main/java/com/kevcore/wetyper/StartupMotionPolicy.kt",
+            "src/main/java/com/kevcore/wetyper/ui/splash/HyperOsFluidBackground.kt",
+            "src/main/java/com/kevcore/wetyper/ui/splash/WeTyperSplashHost.kt",
+            "src/main/java/com/kmodules/wxswipe/SettingsActivity.kt"
+        )
+        val forbiddenSignals = listOf(
+            "PowerManager",
+            "isPowerSaveMode",
+            "ACTION_POWER_SAVE_MODE_CHANGED",
+            "BatteryManager",
+            "batterySaver",
+            "powerSaveMode"
+        )
+
+        sourcePaths.forEach { path ->
+            val source = File(path).readText()
+            forbiddenSignals.forEach { signal ->
+                assertFalse("$path must not auto-degrade visuals for $signal", source.contains(signal))
+            }
+        }
     }
 }
 

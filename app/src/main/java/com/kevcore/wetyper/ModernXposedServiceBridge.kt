@@ -38,6 +38,9 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
     private var service: XposedService? = null
 
     @Volatile
+    private var remoteAccessAvailable: Boolean = false
+
+    @Volatile
     private var readyCallback: (() -> Unit)? = null
 
     fun register(onReady: () -> Unit) {
@@ -52,15 +55,19 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
     override fun onServiceBind(boundService: XposedService) {
         val currentGeneration = generation.incrementAndGet()
         preferenceCache.clear()
-        if (!supportsRemoteAccess(boundService)) {
-            service = null
-            return
-        }
         service = boundService
-        worker.execute {
-            PREFERENCE_GROUPS.forEach { group ->
-                remotePreferencesOrNull(group)
+        remoteAccessAvailable = supportsRemoteAccess(boundService)
+        if (remoteAccessAvailable) {
+            worker.execute {
+                PREFERENCE_GROUPS.forEach { group ->
+                    remotePreferencesOrNull(group)
+                }
+                dispatchReady(currentGeneration)
             }
+        } else {
+            // NPatch local mode may expose framework metadata without remote
+            // preferences. Keep the service for diagnostics and activation
+            // detection even when remote configuration is unavailable.
             dispatchReady(currentGeneration)
         }
     }
@@ -69,11 +76,13 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
         if (service !== deadService) return
         generation.incrementAndGet()
         service = null
+        remoteAccessAvailable = false
         preferenceCache.clear()
     }
 
     fun remotePreferencesOrNull(name: String): SharedPreferences? {
         preferenceCache[name]?.let { return it }
+        if (!remoteAccessAvailable) return null
         val currentService = service ?: return null
         return runCatching {
             currentService.getRemotePreferences(name)
@@ -85,6 +94,7 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
     }
 
     fun openRemoteFileOrNull(name: String): ParcelFileDescriptor? {
+        if (!remoteAccessAvailable) return null
         val currentService = service ?: return null
         return runCatching {
             currentService.openRemoteFile(name)
@@ -94,6 +104,7 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
     }
 
     fun listRemoteFilesOrNull(): Array<String>? {
+        if (!remoteAccessAvailable) return null
         val currentService = service ?: return null
         return runCatching {
             currentService.listRemoteFiles()
@@ -102,7 +113,8 @@ object ModernXposedServiceBridge : XposedServiceHelper.OnServiceListener {
         }.getOrNull()
     }
 
-    fun isRemoteAccessAvailable(): Boolean = service != null
+    fun isRemoteAccessAvailable(): Boolean =
+        service != null && remoteAccessAvailable
 
     fun serviceSnapshot(): ServiceSnapshot? {
         val currentService = service ?: return null

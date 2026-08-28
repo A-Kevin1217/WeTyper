@@ -41,11 +41,26 @@ internal object DynamicImeScopeController {
         return packages
     }
 
-    private fun isMiuiBottomEnabled(context: Context): Boolean =
-        ActionConfig.prefs(context).getBoolean(
-            ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
-            ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+    private fun isMiuiBottomEnabled(context: Context): Boolean {
+        val prefs = ActionConfig.prefs(context)
+        val enabled = SystemBottomBarPolicy.enabledFromStoredValues(
+            hasUnifiedValue = prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+            unifiedValue = prefs.getBoolean(
+                ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+            ),
+            legacyMiuiValue = prefs.getBoolean(
+                ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+            ),
+            legacyUniversalValue = prefs.getBoolean(
+                ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+            )
         )
+        return enabled &&
+            SystemBottomBarPolicy.currentAdapter() == SystemBottomBarAdapter.MIUI
+    }
 
     internal object DynamicImeScopePolicy {
         fun missingScopes(

@@ -20,7 +20,7 @@ object ModernActionSettings {
     private var broadcastAppearanceOverride: Boolean? = null
 
     @Volatile
-    private var runtimeModuleActivated = false
+    private var runtimeModuleActivated = ActionConfig.DEFAULT_MODULE_ACTIVATED
 
     @Volatile
     private var runtimeAppearanceEnabled = ActionConfig.DEFAULT_UI_APPEARANCE_ENABLED
@@ -33,6 +33,21 @@ object ModernActionSettings {
 
     @Volatile
     private var hostSwipeModeResolved = false
+
+    /**
+     * The status receiver writes through ActionConfig's device/credential
+     * precedence view. Readers in the injected process must use the same view.
+     */
+    fun hookStatusPreferences(context: Context): SharedPreferences =
+        ActionConfig.statusPrefs(context)
+
+    fun moduleUserEnabled(context: Context): Boolean {
+        val preferences = ActionConfig.prefs(context)
+        return preferences.getBoolean(
+            ActionConfig.KEY_MODULE_USER_ENABLED,
+            ActionConfig.DEFAULT_MODULE_USER_ENABLED
+        )
+    }
 
     @Volatile
     private var keyDisplayCustomizationEnabledCache: Boolean? = null
@@ -76,7 +91,7 @@ object ModernActionSettings {
         )
         runtimeModuleActivated = userEnabled && preferences.getBoolean(
             ActionConfig.KEY_MODULE_ACTIVATED,
-            false
+            ActionConfig.DEFAULT_MODULE_ACTIVATED
         )
         runtimeAppearanceEnabled = runtimeModuleActivated && preferences.getBoolean(
             ActionConfig.KEY_UI_APPEARANCE_ENABLED,
@@ -108,7 +123,7 @@ object ModernActionSettings {
             )
             runtimeModuleActivated = userEnabled && bundle.getBoolean(
                 ActionConfig.KEY_MODULE_ACTIVATED,
-                false
+                ActionConfig.DEFAULT_MODULE_ACTIVATED
             )
         }
         broadcastAppearanceOverride = if (bundle.containsKey(ActionConfig.KEY_UI_APPEARANCE_ENABLED)) {
@@ -128,6 +143,7 @@ object ModernActionSettings {
     }
 
     fun invalidateRuntimeCaches() {
+        ImeActionKeyColorRuntime.invalidateConfiguredFillAlphaCache()
         keyDisplayCustomizationEnabledCache = null
         keyDisplayColorActiveCache = null
         keyLayoutCustomizationEnabledCache = null
@@ -143,6 +159,9 @@ object ModernActionSettings {
     fun invalidateRuntimeCaches(changedKeys: Set<String>) {
         val runtimeKeys = changedKeys.filterNot { it == ActionConfig.KEY_CONFIG_VERSION }
         if (runtimeKeys.isEmpty()) return
+        if (runtimeKeys.any { it == ActionConfig.KEY_UI_KEY_BG_ALPHA }) {
+            ImeActionKeyColorRuntime.invalidateConfiguredFillAlphaCache()
+        }
         if (runtimeKeys.any(::isGlobalRuntimeGateKey)) {
             invalidateRuntimeCaches()
             return
@@ -435,19 +454,30 @@ object ModernActionSettings {
         ActionConfig.bindHookContext(context)
     }
 
-    fun isMiuiBottomEnabled(): Boolean = isBottomBarAppearanceEnabled() &&
-        ActionConfig.getBooleanForHook(
-            ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
-            ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+    fun isSystemBottomEnabled(): Boolean = isBottomBarAppearanceEnabled() &&
+        SystemBottomBarPolicy.enabledFromStoredValues(
+            hasUnifiedValue = ActionConfig.hasRawHookConfig(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+            unifiedValue = ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+            ),
+            legacyMiuiValue = ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+            ),
+            legacyUniversalValue = ActionConfig.getBooleanForHook(
+                ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+            )
         )
 
-    fun isOppoBottomEnabled(): Boolean = isBottomBarAppearanceEnabled() &&
-        ActionConfig.getBooleanForHook(
-            ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
-            ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
-        )
+    fun isMiuiBottomEnabled(): Boolean =
+        isSystemBottomEnabled() &&
+            SystemBottomBarPolicy.currentAdapter() == SystemBottomBarAdapter.MIUI
 
-    fun isSystemBottomEnabled(): Boolean = isOppoBottomEnabled()
+    fun isOppoBottomEnabled(): Boolean =
+        isSystemBottomEnabled() &&
+            SystemBottomBarPolicy.currentAdapter() == SystemBottomBarAdapter.UNIVERSAL
 
     fun bottomBarIconPreset(): Int = SystemBottomBarIconPolicy.sanitizePreset(
         ActionConfig.getIntForHook(
@@ -476,20 +506,11 @@ object ModernActionSettings {
         ActionConfig.DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE
     )
 
-    fun isMiuiColorEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED,
-        ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED
-    )
+    fun isMiuiColorEnabled(): Boolean = isMiuiBottomEnabled()
 
-    fun isSystemBottomColorEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED,
-        ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED
-    )
+    fun isSystemBottomColorEnabled(): Boolean = isSystemBottomEnabled()
 
-    fun isSystemBottomAutoColorEnabled(): Boolean = ActionConfig.getBooleanForHook(
-        ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR,
-        ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR
-    )
+    fun isSystemBottomAutoColorEnabled(): Boolean = isSystemBottomEnabled()
 
     fun systemBottomCustomColor(): Int = ActionConfig.getIntForHook(
         ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR,

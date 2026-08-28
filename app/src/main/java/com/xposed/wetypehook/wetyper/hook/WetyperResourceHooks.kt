@@ -2213,16 +2213,18 @@ internal object WeTypeResourceHooks {
 
             fun replace(param: HookParam) {
                 if (!shouldReplaceKeyboardBackgroundDrawable()) return
-                val resources = when (val owner = param.thisObject) {
+                val owner = param.thisObject
+                val resources = when (owner) {
                     is Resources -> owner
                     is TypedArray -> owner.resources
                     else -> return
                 }
-                val resId = if (param.thisObject is TypedArray) {
-                    val index = param.args.getOrNull(0) as? Int ?: return
-                    (param.thisObject as TypedArray).getResourceId(index, 0)
-                } else {
-                    param.args.getOrNull(0) as? Int ?: return
+                val resId = when (owner) {
+                    is TypedArray -> {
+                        val index = param.args.getOrNull(0) as? Int ?: return
+                        owner.getResourceId(index, 0)
+                    }
+                    else -> param.args.getOrNull(0) as? Int ?: return
                 }
                 if (resId !in resolved || !isWeTypeResource(resources, resId)) return
                 param.result = ColorDrawable(Color.TRANSPARENT)
@@ -3081,16 +3083,23 @@ internal object WeTypeResourceHooks {
                 name = attrName
                 type = "int"
             }
-        }.firstOrNull { fieldData ->
-            fieldData.declaredClassName.startsWith(HOST_RESOURCE_CLASS_PREFIX) &&
-                expectedAttrId?.let { expected ->
-                    runCatching {
-                        val field = fieldData.getFieldInstance(classLoader)
-                        field.isAccessible = true
-                        field.getInt(null) == expected
-                    }.getOrDefault(false)
-                } ?: (fieldData.declaredClassName == WETYPE_ATTR_R_CLASS)
-        }
+        }.asSequence()
+            .filter { fieldData ->
+                fieldData.declaredClassName.startsWith(HOST_RESOURCE_CLASS_PREFIX) &&
+                    expectedAttrId?.let { expected ->
+                        runCatching {
+                            val field = fieldData.getFieldInstance(classLoader)
+                            field.isAccessible = true
+                            field.getInt(null) == expected
+                        }.getOrDefault(false)
+                    } ?: (fieldData.declaredClassName == WETYPE_ATTR_R_CLASS)
+            }
+            .minWithOrNull(
+                compareBy<FieldData>(
+                    { if (it.declaredClassName == WETYPE_ATTR_R_CLASS) 0 else 1 },
+                    FieldData::declaredClassName
+                )
+            )
     }
 
     private fun isPotentialSemanticDividerDrawerClass(clazz: Class<*>): Boolean {
@@ -4333,7 +4342,7 @@ internal object WeTypeResourceHooks {
     }
 
     private fun keyDisplayVirtualResourceId(resourceName: String): Int =
-        0x7f7a0000.toInt() or (resourceName.hashCode() and 0x0000ffff)
+        0x7f7a0000 or (resourceName.hashCode() and 0x0000ffff)
 
     private fun keyDisplayIconDataSignature(data: String): String {
         if (data.isBlank()) return ""
@@ -7391,6 +7400,8 @@ internal object WeTypeResourceHooks {
         bindCandidateBackgroundStyleOwner(container, backgroundStyle, descriptor)
         bindCandidateItemRootBackgroundStyleOwner(itemRoot, backgroundStyle, descriptor)
         if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+            captureCandidateOriginalCorner(container, descriptor)
+            captureCandidateOriginalCorner(itemRoot, descriptor)
             applyCandidateCorner(container, backgroundStyle.corner, descriptor)
             applyCandidateCorner(itemRoot, backgroundStyle.corner, descriptor)
         } else {
@@ -7438,6 +7449,7 @@ internal object WeTypeResourceHooks {
                 candidateBackgroundStyles[view] = style
                 candidateStyleResources[view] = resources
                 if (ModernActionSettings.isCandidateAppearanceEnabled()) {
+                    captureCandidateOriginalCorner(view, descriptor)
                     applyCandidateCorner(view, style.corner, descriptor)
                 }
             }
@@ -7575,7 +7587,7 @@ internal object WeTypeResourceHooks {
         descriptor: CandidateBindingDescriptor
     ): List<Any> = candidateTextOwnerFieldValues(itemRoot, descriptor)
         .singleOrNull()
-        ?.let { listOf(it as Any) }
+        ?.let(::listOf)
         .orEmpty()
 
     private fun candidateTextOwnerFieldValues(
@@ -7763,16 +7775,43 @@ internal object WeTypeResourceHooks {
         }
     }
 
+    private fun captureCandidateOriginalCorner(
+        container: Any,
+        descriptor: CandidateBindingDescriptor
+    ) {
+        if (candidateOriginalCorners.containsKey(container) ||
+            candidateAppliedCorners.containsKey(container)
+        ) return
+        val current = descriptor.cornerSetter?.let {
+            runCatching {
+                val getter = resolveKotlinPropertyGetter(descriptor.selfViewBaseClass, "cornerSize")
+                    ?: return@runCatching null
+                (getter.invoke(container) as? Number)?.toInt()
+            }.getOrNull()
+        } ?: descriptor.legacyCornerField?.let { field ->
+            runCatching { field.getInt(container) }.getOrNull()
+        }
+        current?.let { candidateOriginalCorners.putIfAbsent(container, it) }
+    }
+
     private fun restoreCandidateCorner(container: Any, descriptor: CandidateBindingDescriptor) {
         val originalCorner = candidateOriginalCorners[container] ?: return
-        descriptor.cornerSetter?.let { setter ->
-            runCatching { setter.invoke(container, originalCorner) }
-            candidateAppliedCorners.remove(container)
-            return
-        }
-        descriptor.legacyCornerField?.let { field ->
-            runCatching { field.setInt(container, originalCorner) }
-            candidateAppliedCorners.remove(container)
+        // Restoring a host-owned value must bypass the setter hook. Otherwise the hook sees the
+        // restore as a fresh host write and immediately replaces it with the configured radius.
+        val previousWriteDepth = candidateCornerWriteDepth.get() ?: 0
+        candidateCornerWriteDepth.set(previousWriteDepth + 1)
+        try {
+            descriptor.cornerSetter?.let { setter ->
+                runCatching { setter.invoke(container, originalCorner) }
+                candidateAppliedCorners.remove(container)
+                return
+            }
+            descriptor.legacyCornerField?.let { field ->
+                runCatching { field.setInt(container, originalCorner) }
+                candidateAppliedCorners.remove(container)
+            }
+        } finally {
+            candidateCornerWriteDepth.set(previousWriteDepth)
         }
     }
 
@@ -7795,42 +7834,89 @@ internal object WeTypeResourceHooks {
     private fun refreshBoundCandidateItems() {
         val descriptor = resolvedCandidateBindingDescriptor ?: return
         val boundItems = synchronized(candidateBoundItemPositions) {
-            candidateBoundItemPositions.entries.map { it.key to it.value }
+            candidateBoundItemPositions.keys.toList()
         }
-        boundItems.forEach { (itemRoot, position) ->
+        boundItems.forEach { itemRoot ->
             val refresh = Runnable {
-                bindCandidateItemStyles(itemRoot, position, descriptor)
-                applyCandidateBackgroundLeftMargin(itemRoot, position, descriptor)
-                (itemRoot as? View)?.let {
-                    it.requestLayout()
-                    it.invalidate()
+                // Recycler-style candidate rows can change position without changing the item object.
+                // Resolve it again before applying first-candidate-only color, inset and radius.
+                val currentPosition = resolveCandidateItemPosition(itemRoot, null, descriptor)
+                    ?: candidateBoundItemPositions[itemRoot]
+                    ?: return@Runnable
+                val previousPosition = candidateBoundItemPositions[itemRoot]
+                if (previousPosition != null && previousPosition != currentPosition) {
+                    restoreCandidateItemVisualState(itemRoot, descriptor)
                 }
+                bindCandidateItemStyles(itemRoot, currentPosition, descriptor)
+                applyCandidateBackgroundLeftMargin(itemRoot, currentPosition, descriptor)
                 val container = runCatching {
                     descriptor.childLookupMethod.invoke(itemRoot, descriptor.containerId) as? View
                 }.getOrNull()
-                container?.let {
-                    container.requestLayout()
-                    container.invalidate()
+                val textViews = buildList {
+                    descriptor.textId?.let { textId ->
+                        runCatching { descriptor.childLookupMethod.invoke(itemRoot, textId) as? View }
+                            .getOrNull()?.let(::add)
+                    }
+                    candidateTextOwners(itemRoot, descriptor).forEach { candidate ->
+                        (candidate as? View)?.let { view -> if (view !in this) add(view) }
+                    }
                 }
-                descriptor.textId?.let { textId ->
-                    runCatching { descriptor.childLookupMethod.invoke(itemRoot, textId) as? View }
-                        .getOrNull()
-                        ?.invalidate()
+                (itemRoot as? View)?.let { view ->
+                    view.requestLayout()
+                    view.invalidate()
                 }
-                candidateTextOwners(itemRoot, descriptor).forEach { candidate ->
-                    (candidate as? View)?.invalidate()
+                container?.let { view ->
+                    view.requestLayout()
+                    view.invalidate()
                 }
-                runCatching {
-                    descriptor.hostViewGetter?.invoke(itemRoot) as? View
-                }.getOrNull()?.let { hostView ->
-                    hostView.requestLayout()
-                    hostView.invalidate()
+                textViews.forEach { view ->
+                    view.requestLayout()
+                    view.invalidate()
                 }
+                runCatching { descriptor.hostViewGetter?.invoke(itemRoot) as? View }
+                    .getOrNull()?.let { hostView ->
+                        hostView.requestLayout()
+                        hostView.invalidate()
+                    }
             }
-            val hostView = runCatching {
-                descriptor.hostViewGetter?.invoke(itemRoot) as? View
-            }.getOrNull()
+            val hostView = runCatching { descriptor.hostViewGetter?.invoke(itemRoot) as? View }
+                .getOrNull()
             if (hostView != null) hostView.post(refresh) else refresh.run()
+        }
+    }
+
+    private fun restoreCandidateItemVisualState(
+        itemRoot: Any,
+        descriptor: CandidateBindingDescriptor
+    ) {
+        restoreCandidateItemInset(itemRoot, descriptor)
+        val container = runCatching {
+            descriptor.childLookupMethod.invoke(itemRoot, descriptor.containerId)
+        }.getOrNull()
+        container?.let {
+            restoreCandidateCorner(it, descriptor)
+            candidateBackgroundStyles.remove(it)
+            candidateStyleResources.remove(it)
+            candidateFallbackFirstState.remove(it)
+            candidateOriginalCorners.remove(it)
+            candidateAppliedCorners.remove(it)
+        }
+        restoreCandidateCorner(itemRoot, descriptor)
+        candidateBackgroundStyles.remove(itemRoot)
+        candidateStyleResources.remove(itemRoot)
+        candidateFallbackFirstState.remove(itemRoot)
+        candidateOriginalCorners.remove(itemRoot)
+        candidateAppliedCorners.remove(itemRoot)
+        descriptor.textId?.let { textId ->
+            runCatching { descriptor.childLookupMethod.invoke(itemRoot, textId) }
+                .getOrNull()?.let { text ->
+                    candidateTextStyles.remove(text)
+                    candidateStyleResources.remove(text)
+                }
+        }
+        candidateTextOwnerFieldValues(itemRoot, descriptor).forEach { text ->
+            candidateTextStyles.remove(text)
+            candidateStyleResources.remove(text)
         }
     }
 

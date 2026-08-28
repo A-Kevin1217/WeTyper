@@ -442,7 +442,7 @@ class HomeEntryAndCandidateContractsTest {
         assertTrue(group.contains("alpha(if (contentEnabled) 1f else 0.46f)"))
         assertTrue(group.contains("matchParentSize()"))
         assertFalse(group.contains("FilledTonalIconButton("))
-        assertTrue(group.contains("painterResource(R.drawable.ic_expand_line)"))
+        assertTrue(group.contains("painterResource(R.drawable.ic_iconify_expand_more)"))
         assertTrue(group.contains(".size(48.dp)"))
         assertTrue(group.contains("indication = null"))
         assertTrue(group.contains(".size(36.dp)"))

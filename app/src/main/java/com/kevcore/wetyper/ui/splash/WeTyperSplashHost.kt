@@ -4,8 +4,6 @@ import android.app.Activity
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -21,11 +19,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -42,23 +40,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.kevcore.wetyper.R
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
 internal object WeTyperSplashMotion {
     const val MIN_EXIT_START_MILLIS = 1_350L
     const val MAX_EXIT_START_MILLIS = 2_400L
-    const val EXIT_DURATION_MILLIS = 340
-    const val BACKGROUND_BRIDGE_DURATION_MILLIS = 180
-    const val CONTENT_COMPOSITION_DELAY_MILLIS = 800L
+    const val EXIT_DURATION_MILLIS = 240
+    const val BACKGROUND_BRIDGE_DURATION_MILLIS = 150
+    const val CONTENT_COMPOSITION_DELAY_MILLIS = 16L
+    const val ICON_START_DELAY_MILLIS = 0L
     const val ICON_INTERNAL_DELAY_MILLIS = 72L
-    const val ICON_HALO_DURATION_MILLIS = 320
-    const val ICON_DETAIL_DURATION_MILLIS = 880
+    const val ICON_ALPHA_DURATION_MILLIS = 180
+    const val ICON_SCALE_DURATION_MILLIS = 280
+    const val ICON_TRANSLATION_DURATION_MILLIS = 260
+    const val ICON_HALO_DURATION_MILLIS = 300
+    const val ICON_DETAIL_DURATION_MILLIS = 760
+    const val FLUID_LAYER_DELAY_FRAMES = 2
 }
 
+private val SplashEntranceEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val SplashExitEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 @Composable
@@ -68,21 +70,25 @@ internal fun WeTyperSplashHost(
     onSplashFirstFrame: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
-    var splashVisible by rememberSaveable { mutableStateOf(true) }
-    var contentPrepared by remember { mutableStateOf(!splashVisible) }
-    var contentCompositionReleased by remember { mutableStateOf(!splashVisible) }
+    // Splash visibility belongs to this Activity instance. Restoring an old true value
+    // after the destination has already been composed can resurrect a stale splash layer.
+    var splashMounted by remember { mutableStateOf(true) }
+    var splashVisible by remember { mutableStateOf(true) }
+    var contentPrepared by remember { mutableStateOf(false) }
+    var contentCompositionReleased by remember { mutableStateOf(false) }
     var destinationLaidOut by remember { mutableStateOf(false) }
     var destinationRendered by remember { mutableStateOf(false) }
     var iconAnimationFinished by remember { mutableStateOf(false) }
     var exitStarted by remember { mutableStateOf(false) }
-    val exitProgress = remember { Animatable(if (splashVisible) 0f else 1f) }
+    val exitProgress = remember { Animatable(0f) }
     val splashStartedAt = remember { SystemClock.uptimeMillis() }
     val latestOnSplashFirstFrame = rememberUpdatedState(onSplashFirstFrame)
+    val latestContentReady = rememberUpdatedState(contentReady)
     val density = LocalDensity.current
     val destinationStartOffsetPx = with(density) { 10.dp.toPx() }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (!destinationRendered) {
+        if (splashMounted) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -90,21 +96,62 @@ internal fun WeTyperSplashHost(
             )
         }
 
-        LaunchedEffect(splashVisible) {
-            if (!splashVisible) {
-                contentCompositionReleased = true
-                return@LaunchedEffect
-            }
+        LaunchedEffect(Unit) {
             withFrameNanos { }
             latestOnSplashFirstFrame.value()
             delay(WeTyperSplashMotion.CONTENT_COMPOSITION_DELAY_MILLIS)
             contentCompositionReleased = true
-        }
 
-        LaunchedEffect(contentReady, contentCompositionReleased, splashVisible) {
-            if (!contentPrepared && contentReady && (contentCompositionReleased || !splashVisible)) {
-                contentPrepared = true
+            // Keep all exit conditions in one frame-driven coordinator. This avoids a
+            // reactive effect returning on an intermediate state and never being resumed.
+            var maximumReleaseFrames = 0
+            while (splashMounted && !exitStarted) {
+                val elapsed = SystemClock.uptimeMillis() - splashStartedAt
+                val maximumReached =
+                    elapsed >= WeTyperSplashMotion.MAX_EXIT_START_MILLIS
+
+                // Compose the destination as soon as the first frame is released. Its data
+                // readiness controls the normal exit path, but must not prevent the destination
+                // from establishing a measured layer underneath the splash.
+                if (!contentPrepared && contentCompositionReleased) {
+                    contentPrepared = true
+                }
+                if (maximumReached) {
+                    maximumReleaseFrames++
+                }
+
+                val minimumDurationReached =
+                    elapsed >= WeTyperSplashMotion.MIN_EXIT_START_MILLIS
+                val normalExitReady =
+                    destinationRendered && latestContentReady.value && iconAnimationFinished
+                val protectedExitReady =
+                    maximumReached && maximumReleaseFrames >= 2
+                if (
+                    minimumDurationReached &&
+                    (normalExitReady || protectedExitReady)
+                ) {
+                    break
+                }
+                withFrameNanos { }
             }
+
+            if (!splashMounted || exitStarted) return@LaunchedEffect
+
+            exitStarted = true
+            exitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = WeTyperSplashMotion.EXIT_DURATION_MILLIS,
+                    easing = SplashExitEasing
+                )
+            )
+            // Keep one fully transparent frame before removing the layer so the icon
+            // bitmap cannot remain as a faint retained surface.
+            exitProgress.snapTo(1f)
+            splashVisible = false
+            withFrameNanos { }
+            splashMounted = false
+            contentCompositionReleased = true
         }
 
         LaunchedEffect(destinationLaidOut) {
@@ -115,38 +162,7 @@ internal fun WeTyperSplashHost(
             destinationRendered = true
         }
 
-        LaunchedEffect(destinationRendered, iconAnimationFinished, splashVisible) {
-            if (!splashVisible || !destinationRendered || exitStarted) {
-                return@LaunchedEffect
-            }
-
-            val exitDeadline = if (iconAnimationFinished) {
-                WeTyperSplashMotion.MIN_EXIT_START_MILLIS
-            } else {
-                WeTyperSplashMotion.MAX_EXIT_START_MILLIS
-            }
-            val elapsed = SystemClock.uptimeMillis() - splashStartedAt
-            delay((exitDeadline - elapsed).coerceAtLeast(0L))
-
-            val maximumReached =
-                SystemClock.uptimeMillis() - splashStartedAt >=
-                    WeTyperSplashMotion.MAX_EXIT_START_MILLIS
-            if (!destinationRendered || exitStarted || (!iconAnimationFinished && !maximumReached)) {
-                return@LaunchedEffect
-            }
-
-            exitStarted = true
-            exitProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = WeTyperSplashMotion.EXIT_DURATION_MILLIS,
-                    easing = SplashExitEasing
-                )
-            )
-            splashVisible = false
-        }
-
-        if (contentPrepared || !splashVisible) {
+        if (contentPrepared || !splashMounted) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -166,7 +182,7 @@ internal fun WeTyperSplashHost(
             )
         }
 
-        if (splashVisible) {
+        if (splashMounted) {
             WeTyperSplashScreen(
                 exitProgress = { exitProgress.value },
                 modifier = Modifier
@@ -195,15 +211,16 @@ private fun WeTyperSplashScreen(
 ) {
     val latestOnIconAnimationFinished = rememberUpdatedState(onIconAnimationFinished)
     val context = LocalContext.current
-    val bridgeAlpha = remember { Animatable(1f) }
-    val haloAlpha = remember { Animatable(0f) }
-    val haloScale = remember { Animatable(0.92f) }
-    val detailProgress = remember { Animatable(0f) }
-    val detailProgressProvider = remember(detailProgress) {
-        { detailProgress.value }
+    val entranceProgress = remember { Animatable(0f) }
+    val detailProgressProvider = remember(entranceProgress) {
+        {
+            val detailStart = WeTyperSplashMotion.ICON_INTERNAL_DELAY_MILLIS /
+                WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+            val progress = entranceProgress.value
+            ((progress - detailStart) / (1f - detailStart)).coerceIn(0f, 1f)
+        }
     }
     val density = LocalDensity.current
-    val iconExitDistancePx = with(density) { 8.dp.toPx() }
 
     DisposableEffect(context) {
         val window = (context as? Activity)?.window
@@ -224,47 +241,14 @@ private fun WeTyperSplashScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        bridgeAlpha.animateTo(
-            targetValue = 0f,
+        entranceProgress.animateTo(
+            targetValue = 1f,
             animationSpec = tween(
-                durationMillis = WeTyperSplashMotion.BACKGROUND_BRIDGE_DURATION_MILLIS,
-                easing = FastOutSlowInEasing
+                durationMillis = WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS,
+                easing = SplashEntranceEasing
             )
         )
-    }
-
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        coroutineScope {
-            launch {
-                haloAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = WeTyperSplashMotion.ICON_HALO_DURATION_MILLIS
-                    )
-                )
-            }
-            launch {
-                haloScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = WeTyperSplashMotion.ICON_HALO_DURATION_MILLIS,
-                        easing = FastOutSlowInEasing
-                    )
-                )
-            }
-            launch {
-                delay(WeTyperSplashMotion.ICON_INTERNAL_DELAY_MILLIS)
-                detailProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS,
-                        easing = LinearEasing
-                    )
-                )
-                latestOnIconAnimationFinished.value()
-            }
-        }
+        latestOnIconAnimationFinished.value()
     }
 
     HyperOsFluidBackground(
@@ -272,55 +256,101 @@ private fun WeTyperSplashScreen(
         playing = true,
         motionSpeed = 1.15f,
         pointOffset = 0.22f,
-        colorTransitionSeconds = 2.0f
+        colorTransitionSeconds = 2.0f,
+        dynamicLayerDelayFrames = WeTyperSplashMotion.FLUID_LAYER_DELAY_FRAMES
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
+            val entrance = entranceProgress.value
+            val bridgeProgress = (
+                entrance /
+                    (
+                        WeTyperSplashMotion.BACKGROUND_BRIDGE_DURATION_MILLIS /
+                            WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+                        )
+                ).coerceIn(0f, 1f)
+            val haloProgress = (
+                entrance /
+                    (
+                        WeTyperSplashMotion.ICON_HALO_DURATION_MILLIS /
+                            WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+                        )
+                ).coerceIn(0f, 1f)
+            val iconAlpha = 0.78f + 0.22f * (
+                entrance /
+                    (
+                        WeTyperSplashMotion.ICON_ALPHA_DURATION_MILLIS /
+                            WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+                        )
+                ).coerceIn(0f, 1f)
+            val iconScale = 0.985f + 0.015f * (
+                entrance /
+                    (
+                        WeTyperSplashMotion.ICON_SCALE_DURATION_MILLIS /
+                            WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+                        )
+                ).coerceIn(0f, 1f)
+            val iconTranslationY = 1.5f * (
+                1f - (
+                    entrance /
+                        (
+                            WeTyperSplashMotion.ICON_TRANSLATION_DURATION_MILLIS /
+                                WeTyperSplashMotion.ICON_DETAIL_DURATION_MILLIS.toFloat()
+                            )
+                    ).coerceIn(0f, 1f)
+                )
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
-                        alpha = bridgeAlpha.value
+                        alpha = 1f - SplashEntranceEasing.transform(bridgeProgress)
                     }
                     .background(Color(0xFF071124))
             )
 
-            Canvas(
+            Box(
                 modifier = Modifier
                     .size(220.dp)
                     .graphicsLayer {
-                        alpha = haloAlpha.value
-                        scaleX = haloScale.value
-                        scaleY = haloScale.value
+                        val halo = SplashEntranceEasing.transform(haloProgress)
+                        alpha = halo
+                        scaleX = 0.92f + 0.08f * halo
+                        scaleY = 0.92f + 0.08f * halo
                     }
-            ) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF4B93ED).copy(alpha = 0.10f),
-                            Color(0xFF6969D8).copy(alpha = 0.045f),
-                            Color(0xFF405B9A).copy(alpha = 0.018f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = size.minDimension * 0.5f
-                    ),
-                    radius = size.minDimension * 0.5f
-                )
-            }
+                    .drawWithCache {
+                        val haloBrush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF4B93ED).copy(alpha = 0.10f),
+                                Color(0xFF6969D8).copy(alpha = 0.045f),
+                                Color(0xFF405B9A).copy(alpha = 0.018f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width / 2f, size.height / 2f),
+                            radius = size.minDimension * 0.5f
+                        )
+                        onDrawBehind {
+                            drawCircle(
+                                brush = haloBrush,
+                                radius = size.minDimension * 0.5f
+                            )
+                        }
+                    }
+            )
 
             SplashAppIcon(
                 size = iconSize,
                 detailProgress = detailProgressProvider,
                 modifier = Modifier.graphicsLayer {
-                    val progress = exitProgress()
-                    val scale = 1f - 0.035f * progress
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = -iconExitDistancePx * progress
-                    alpha = 1f - 0.08f * progress
+                    val exit = exitProgress().coerceIn(0f, 1f)
+                    val exitScale = 1f - 0.035f * exit
+                    scaleX = iconScale * exitScale
+                    scaleY = iconScale * exitScale
+                    translationY = with(density) {
+                        (iconTranslationY - 8f * exit).dp.toPx()
+                    }
+                    alpha = iconAlpha
                 }
             )
         }

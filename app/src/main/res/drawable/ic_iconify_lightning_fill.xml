@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Iconify: si:lightning-fill -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M13.133,2.379A1,1 0,0 1,14.903 3.164L13.848,9.5H17.667A1,1 0,0 1,18.451 11.121L10.534,21.121A1,1 0,0 1,8.764 20.336L9.819,14H6A1,1 0,0 1,5.217 12.379Z" />
+</vector>

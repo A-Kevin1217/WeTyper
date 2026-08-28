@@ -22,7 +22,6 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.os.Bundle
 import android.os.SystemClock
@@ -42,6 +41,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -52,6 +52,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -78,7 +79,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,6 +90,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -129,15 +130,19 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button as MaterialButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.text.KeyboardOptions
@@ -150,7 +155,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton as MaterialTextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -167,6 +174,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -180,6 +188,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -189,6 +198,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
@@ -218,23 +228,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType as ComposeHapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -272,18 +279,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.ujhhgtg.wekit.ui.content.FloatingBottomBar
+import dev.ujhhgtg.wekit.ui.content.FloatingBottomBarDefaults
+import dev.ujhhgtg.wekit.ui.content.FloatingBottomBarMode
 import com.kevcore.wetyper.AboutHeaderActionLayoutPolicy
 import com.kevcore.wetyper.ActivationSuccessNotificationPolicy
-import com.kevcore.wetyper.BottomBarMode
-import com.kevcore.wetyper.BottomBarModePolicy
 import com.kevcore.wetyper.FontMode
 import com.kevcore.wetyper.FontModePolicy
 import com.kevcore.wetyper.LogoModePolicy
+import com.kevcore.wetyper.SystemBottomBarPolicy
 import com.kevcore.wetyper.DynamicColorExpression
 import com.kevcore.wetyper.HostRuntimeDefaultsClient
 import com.kevcore.wetyper.HostRuntimeDefaultsResult
@@ -296,8 +306,11 @@ import com.kevcore.wetyper.placeUpLabelInkInsideKey
 import com.kevcore.wetyper.SettingsBottomBarIndicatorPolicy
 import com.kevcore.wetyper.SettingsBackgroundSamplingPolicy
 import com.kevcore.wetyper.SettingsBlurPreferencePolicy
+import com.kevcore.wetyper.FloatingBottomBarGlassPolicy
 import com.kevcore.wetyper.MaterialStartupRecoveryPolicy
 import com.kevcore.wetyper.SettingsCrashDiagnostics
+import com.kevcore.wetyper.SettingsIconMaterialPolicy
+import com.kevcore.wetyper.SettingsRenderMotionPolicy
 import com.kevcore.wetyper.SettingsSurfaceMaterialPolicy
 import com.kevcore.wetyper.SettingsTabletLayoutPolicy
 import com.kevcore.wetyper.ui.about.AboutInfoProvider
@@ -305,6 +318,7 @@ import com.kevcore.wetyper.ui.about.AboutModuleState
 import com.kevcore.wetyper.ui.about.AboutUiState
 import com.kevcore.wetyper.ui.about.normalizeAboutVersionName
 import com.kevcore.wetyper.ui.splash.HyperOsFluidBackground
+import com.kevcore.wetyper.ui.splash.HyperOsFluidBackgroundProfile
 import com.kevcore.wetyper.ui.splash.WeTyperSplashHost
 import com.xposed.wetypehook.ModuleActivationTracker
 import kotlinx.coroutines.CoroutineStart
@@ -337,6 +351,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
@@ -358,11 +373,16 @@ private fun keyDisplayPreferenceKeyIdsForPrefs(keyId: String): Set<String> =
 
 class SettingsActivity : ComponentActivity() {
     private var startupPrefs by mutableStateOf<SharedPreferences?>(null)
+    private var startupBottomBarEffect by mutableIntStateOf(
+        SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+    )
     private var deferredStartupLaunched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Install the Compose splash before opening SharedPreferences. A first process start can
+        // load preferences from disk, and doing that here would delay the first app-owned frame.
         var contentInstalled = false
         try {
             configureEdgeToEdge()
@@ -378,7 +398,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                 ) {
                     preparedPrefs?.let {
-                        WeTyperSettingsApp(it)
+                        WeTyperSettingsApp(it, startupBottomBarEffect)
                     }
                 }
             }
@@ -395,7 +415,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     ) {
                         preparedPrefs?.let {
-                            WeTyperSettingsApp(it)
+                            WeTyperSettingsApp(it, startupBottomBarEffect)
                         }
                     }
                 }
@@ -464,13 +484,8 @@ class SettingsActivity : ComponentActivity() {
 
     private fun launchStartupPreparation() {
         lifecycleScope.launch {
-            val preparedPrefs = withContext(Dispatchers.IO) {
-                val prefs = runCatching {
-                    ActionConfig.prefs(applicationContext)
-                }.getOrElse { failure ->
-                    Log.e("WeTyperSettings", "settings_startup_preferences_fallback", failure)
-                    getSharedPreferences(ActionConfig.PREFS_NAME, Context.MODE_PRIVATE)
-                }
+            val (preparedPrefs, preparedBottomBarEffect) = withContext(Dispatchers.IO) {
+                val prefs = startupPrefs ?: readStartupPrefs()
 
                 runCatching {
                     ensureDefaults(prefs)
@@ -478,27 +493,37 @@ class SettingsActivity : ComponentActivity() {
                     Log.e("WeTyperSettings", "settings_deferred_defaults_failed", failure)
                 }
 
-                runCatching {
-                    applyMaterialStartupRecovery(
-                        prefs,
-                        explicitUserAttempt = false,
-                        stage = "startup_background_prepare"
+                val effectiveEffect = runCatching {
+                    applyAndPersistSettingsMaterialStartupPolicy(prefs)
+                }.getOrElse { failure ->
+                    Log.e(
+                        "WeTyperSettings",
+                        "settings_material_startup_policy_failed",
+                        failure
                     )
-                }.onFailure { failure ->
-                    Log.e("WeTyperSettings", "settings_deferred_material_recovery_failed", failure)
+                    SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
                 }
-
-                prefs
+                prefs to effectiveEffect
             }
 
             SettingsCrashDiagnostics.attachPreferences(preparedPrefs)
             (application as? WeTyperApplication)?.onSettingsPreferencesPrepared(preparedPrefs)
             SettingsCrashDiagnostics.updateLifecycle("startup_preferences_ready")
+            startupBottomBarEffect = preparedBottomBarEffect
             startupPrefs = preparedPrefs
             if (!deferredStartupLaunched) {
                 deferredStartupLaunched = true
                 launchDeferredStartup(preparedPrefs)
             }
+        }
+    }
+
+    private fun readStartupPrefs(): SharedPreferences {
+        return runCatching {
+            ActionConfig.prefs(applicationContext)
+        }.getOrElse { failure ->
+            Log.e("WeTyperSettings", "settings_startup_preferences_fallback", failure)
+            getSharedPreferences(ActionConfig.PREFS_NAME, Context.MODE_PRIVATE)
         }
     }
 
@@ -613,54 +638,60 @@ class SettingsActivity : ComponentActivity() {
     private fun ensureDefaults(prefs: SharedPreferences) {
         val editor = prefs.edit()
         var changed = false
-        val miuiDecision = MiuiBottomBarPolicy.initializationDecision(
-            existingEnabled = if (prefs.contains(ActionConfig.KEY_MIUI_BOTTOM_ENABLED)) {
-                prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED)
-            } else {
-                null
-            },
-            alreadyInitialized = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_INITIALIZED, false),
-            targetDevice = MiuiBottomBarPolicy.isTargetDevice(MiuiBottomBarPolicy.currentDeviceSignals()),
-            oppoEnabled = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED)
+        val systemBottomBarEnabled = SystemBottomBarPolicy.enabledFromStoredValues(
+            hasUnifiedValue = prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+            unifiedValue = prefs.getBoolean(
+                ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+            ),
+            legacyMiuiValue = prefs.getBoolean(
+                ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+            ),
+            legacyUniversalValue = prefs.getBoolean(
+                ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+            )
         )
-        var effectiveMiuiEnabled = prefs.getBoolean(
-            ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
-            ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
-        )
-        if (miuiDecision.enabledToPersist != null) {
-            effectiveMiuiEnabled = miuiDecision.enabledToPersist
-            editor.putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiDecision.enabledToPersist)
-            if (miuiDecision.disableOppo) {
-                editor.putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, false)
-            }
+        val legacyFlags = SystemBottomBarPolicy.legacyFlags(systemBottomBarEnabled)
+        if (
+            !prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED) ||
+            prefs.getBoolean(
+                ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+            ) != systemBottomBarEnabled
+        ) {
+            editor.putBoolean(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED, systemBottomBarEnabled)
             changed = true
         }
-        if (miuiDecision.markInitialized) {
+        if (
+            prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED) !=
+                legacyFlags.miuiEnabled
+        ) {
+            editor.putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, legacyFlags.miuiEnabled)
+            changed = true
+        }
+        if (
+            prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED) !=
+                legacyFlags.universalEnabled
+        ) {
+            editor.putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, legacyFlags.universalEnabled)
+            changed = true
+        }
+        if (
+            prefs.getBoolean(
+                ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_UI_APPEARANCE_BOTTOM_BAR_ENABLED
+            ) != systemBottomBarEnabled
+        ) {
+            editor.putBoolean(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, systemBottomBarEnabled)
+            changed = true
+        }
+        if (!prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_INITIALIZED, false)) {
             editor.putBoolean(ActionConfig.KEY_MIUI_BOTTOM_INITIALIZED, true)
             changed = true
         }
-        val oppoDecision = OppoBottomBarPolicy.initializationDecision(
-            existingEnabled = if (prefs.contains(ActionConfig.KEY_OPPO_BOTTOM_ENABLED)) {
-                if (miuiDecision.disableOppo) false else prefs.getBoolean(
-                    ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
-                    ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
-                )
-            } else {
-                null
-            },
-            alreadyInitialized = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, false),
-            targetDevice = OppoBottomBarPolicy.isUniversalFamily(OppoBottomBarPolicy.currentDeviceSignals()) &&
-                !effectiveMiuiEnabled,
-            miuiEnabled = effectiveMiuiEnabled
-        )
-        if (oppoDecision.enabledToPersist != null) {
-            editor.putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoDecision.enabledToPersist)
-            if (oppoDecision.disableMiui) {
-                editor.putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, false)
-            }
-            changed = true
-        }
-        if (oppoDecision.markInitialized) {
+        if (!prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, false)) {
             editor.putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)
             changed = true
         }
@@ -1021,17 +1052,37 @@ private val LocalSettingsHazeState = compositionLocalOf<HazeState?> { null }
 private val LocalSettingsUiEngine = compositionLocalOf { 0 }
 private val LocalSettingsBackgroundEnabled = compositionLocalOf { false }
 private val LocalSettingsCardBlurPercent = compositionLocalOf { SettingsBlurPreferencePolicy.DEFAULT_CARD_BLUR_PERCENT }
-private val LocalSettingsInterfaceEffect = compositionLocalOf { SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID }
+private val LocalSettingsInterfaceEffect = compositionLocalOf { SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL }
 private val LocalSettingsInterfaceEffectSetter = compositionLocalOf<(Int) -> Unit> { {} }
+private val LocalSettingsCardEffect = compositionLocalOf { SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID }
+private val LocalSettingsCardEffectSetter = compositionLocalOf<(Int) -> Unit> { {} }
 private val LocalSettingsSurfacePlan = compositionLocalOf {
     SettingsSurfaceMaterialPolicy.plan(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID)
 }
 private val LocalSettingsEffectiveSurfaceRenderer = compositionLocalOf { SettingsSurfaceMaterialPolicy.Renderer.FollowSolid }
 private val LocalSettingsSurfaceDepth = compositionLocalOf { 0 }
-private val LocalSettingsCardGlassEnabled = compositionLocalOf { true }
+private val LocalSettingsCardGlassEnabled = compositionLocalOf { false }
 private val LocalSettingsCardSolidOpacity = compositionLocalOf { 255 }
 private val LocalSettingsRenderQuality = compositionLocalOf { 1 }
+private val LocalSettingsRenderQualityFine = compositionLocalOf { 100 }
 private val LocalSettingsMotionSpeed = compositionLocalOf { 1 }
+private val LocalSettingsMotionFine = compositionLocalOf { 100 }
+private val LocalSettingsRenderMotion = compositionLocalOf {
+    SettingsRenderMotionPolicy.Params()
+}
+private val LocalSettingsCardGlass = compositionLocalOf {
+    SettingsCardGlassPolicy.Params()
+}
+private val LocalSettingsCardGlassSetter =
+    compositionLocalOf<(SettingsCardGlassPolicy.Params) -> Unit> { {} }
+private val LocalSettingsIconMaterial = compositionLocalOf {
+    SettingsIconMaterialPolicy.Params()
+}
+private val LocalSettingsBottomBarGlass = compositionLocalOf {
+    FloatingBottomBarGlassPolicy.Params()
+}
+private val LocalSettingsBottomBarGlassSetter =
+    compositionLocalOf<(FloatingBottomBarGlassPolicy.Params) -> Unit> { {} }
 private val LocalSettingsPageKey = compositionLocalOf { 0 }
 private val LocalSettingsPageMotionLayer = compositionLocalOf { 0 }
 
@@ -1044,10 +1095,23 @@ private fun readSettingsCardBlurPercent(prefs: SharedPreferences): Int =
 
 private const val KEY_SETTINGS_RENDER_QUALITY = "settings_render_quality"
 private const val KEY_SETTINGS_MOTION_SPEED = "settings_motion_speed"
+private const val KEY_SETTINGS_RENDER_QUALITY_FINE = "settings_render_quality_fine_v1"
+private const val KEY_SETTINGS_MOTION_FINE = "settings_motion_fine_v1"
 private const val MODULE_RELOAD_RESULT_TIMEOUT_MS = 15_000L
 private const val AUTO_ACTIVATION_REFRESH_TIMEOUT_MS = 3_500L
+private const val ABOUT_SOURCE_URL = "https://github.com/A-Kevin1217/WeTyper"
+private const val ABOUT_FEEDBACK_URL = "https://support.qq.com/product/1221"
+private const val ABOUT_CHANGELOG_URL = "https://www.coolapk.com/u/34879510"
+private const val KEY_AUTO_CHECK_UPDATE = "settings_auto_check_update_v1"
+private const val DEFAULT_AUTO_CHECK_UPDATE = true
+private val FRAMEWORK_MANAGER_PACKAGES = listOf(
+    "org.lsposed.manager",
+    "top.nkbe.npatch",
+    "org.lsposed.lspatch"
+)
 private const val KEY_SETTINGS_CARD_SOLID_OPACITY = "settings_card_solid_opacity"
 private const val KEY_SETTINGS_BOTTOM_BAR_EFFECT = "settings_bottom_bar_effect"
+private const val KEY_SETTINGS_CARD_EFFECT = "settings_card_effect_v1"
 private const val KEY_SETTINGS_THEME_MODE = "settings_theme_mode"
 private const val KEY_FIRST_INSTALL_GUIDE_ACCEPTED = "first_install_guide_accepted_v1"
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed_v1"
@@ -1065,6 +1129,39 @@ private const val KEY_ONBOARDING_COMPLETED_APP_VERSION = "onboarding_completed_a
 private const val ONBOARDING_TERMS_VERSION = "2026-08-16"
 private const val ONBOARDING_PRIVACY_VERSION = "2026-08-16"
 private const val ONBOARDING_DISCLAIMER_VERSION = "2026-08-16"
+private val ONBOARDING_STATE_KEYS = arrayOf(
+    KEY_FIRST_INSTALL_GUIDE_ACCEPTED,
+    KEY_ONBOARDING_COMPLETED,
+    KEY_ONBOARDING_TERMS_ACCEPTED,
+    KEY_ONBOARDING_PRIVACY_ACCEPTED,
+    KEY_ONBOARDING_DISCLAIMER_ACCEPTED,
+    KEY_ONBOARDING_TERMS_VERSION,
+    KEY_ONBOARDING_PRIVACY_VERSION,
+    KEY_ONBOARDING_DISCLAIMER_VERSION,
+    KEY_ONBOARDING_TERMS_ACCEPTED_AT,
+    KEY_ONBOARDING_PRIVACY_ACCEPTED_AT,
+    KEY_ONBOARDING_DISCLAIMER_ACCEPTED_AT,
+    KEY_ONBOARDING_COMPLETED_AT,
+    KEY_ONBOARDING_COMPLETED_APP_VERSION
+)
+
+private fun readSettingsCardEffect(prefs: SharedPreferences): Int {
+    return SettingsSurfaceMaterialPolicy.sanitizeCardEffect(
+        when {
+            prefs.contains(KEY_SETTINGS_CARD_EFFECT) ->
+                prefs.getInt(KEY_SETTINGS_CARD_EFFECT, SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID)
+            else -> SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID
+        }
+    )
+}
+
+private fun readAndMigrateSettingsCardEffect(prefs: SharedPreferences): Int {
+    val effect = readSettingsCardEffect(prefs)
+    if (!prefs.contains(KEY_SETTINGS_CARD_EFFECT) || prefs.getInt(KEY_SETTINGS_CARD_EFFECT, effect) != effect) {
+        prefs.edit().putInt(KEY_SETTINGS_CARD_EFFECT, effect).apply()
+    }
+    return effect
+}
 
 private fun readOnboardingCompleted(prefs: SharedPreferences): Boolean =
     prefs.getBoolean(
@@ -1100,7 +1197,7 @@ private const val KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT = "settings_background_blu
 private const val KEY_SETTINGS_BACKGROUND_BRIGHTNESS = "settings_background_brightness"
 private const val KEY_SETTINGS_BACKGROUND_SCALE_MODE = "settings_background_scale_mode"
 private const val KEY_SETTINGS_BACKGROUND_CARD_EXPANDED = "settings_background_card_expanded_v265"
-private const val KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED = "settings_interface_effect_strength_expanded_v268"
+private const val KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED = "settings_interface_effect_expanded_v1"
 private const val KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED = "settings_experimental_features_expanded_v266"
 private const val KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED = "settings_sound_feedback_expanded_v270"
 private const val KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED = "settings_haptic_feedback_expanded_v270"
@@ -1115,16 +1212,64 @@ private const val KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED = "settings_key_t
 private const val KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED = "settings_color_appearance_expanded_v270"
 private const val KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED = "settings_key_display_appearance_expanded_v449"
 private const val KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED = "settings_logo_font_appearance_expanded_v270"
+private const val KEY_SETTINGS_ICON_MATERIAL_EXPANDED = "settings_icon_material_expanded_v1"
+private const val KEY_SETTINGS_RENDER_MOTION_EXPANDED = "settings_render_motion_expanded_v1"
+private const val KEY_SETTINGS_CARD_GLASS_EXPANDED = "settings_card_glass_expanded_v1"
+private const val KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED = "settings_bottom_bar_glass_expanded_v1"
 private val SETTINGS_VISUAL_RECOMPOSITION_KEYS = setOf(
     "settings_color_spec",
     "settings_palette_style",
     "settings_ui_engine",
     KEY_SETTINGS_THEME_MODE,
     KEY_SETTINGS_BOTTOM_BAR_EFFECT,
+    FloatingBottomBarGlassPolicy.KEY_BLUR,
+    FloatingBottomBarGlassPolicy.KEY_TINT,
+    FloatingBottomBarGlassPolicy.KEY_COLOR,
+    FloatingBottomBarGlassPolicy.KEY_HIGHLIGHT,
+    FloatingBottomBarGlassPolicy.KEY_EDGE,
+    FloatingBottomBarGlassPolicy.KEY_SHADOW,
+    FloatingBottomBarGlassPolicy.KEY_INDICATOR,
+    FloatingBottomBarGlassPolicy.KEY_INDICATOR_SOFTNESS,
+    FloatingBottomBarGlassPolicy.KEY_REFRACTION,
+    FloatingBottomBarGlassPolicy.KEY_CAPSULE_STRETCH,
+    FloatingBottomBarGlassPolicy.KEY_CAPSULE_PRESS,
+    FloatingBottomBarGlassPolicy.KEY_HIGHLIGHT_FOLLOW,
+    FloatingBottomBarGlassPolicy.KEY_PANEL_ELASTICITY,
+    FloatingBottomBarGlassPolicy.KEY_RESPONSE,
+    FloatingBottomBarGlassPolicy.KEY_DAMPING,
+    KEY_SETTINGS_CARD_EFFECT,
     KEY_SETTINGS_CARD_BLUR_AMOUNT,
     KEY_SETTINGS_CARD_SOLID_OPACITY,
+    SettingsIconMaterialPolicy.KEY_EFFECT,
+    SettingsIconMaterialPolicy.KEY_COLOR_MODE,
+    SettingsIconMaterialPolicy.KEY_GRADIENT_START,
+    SettingsIconMaterialPolicy.KEY_GRADIENT_END,
+    SettingsIconMaterialPolicy.KEY_GLASS_ALPHA,
+    SettingsIconMaterialPolicy.KEY_BLUR_PERCENT,
+    SettingsIconMaterialPolicy.KEY_BORDER_ALPHA,
+    SettingsIconMaterialPolicy.KEY_SHADOW_ALPHA,
+    SettingsIconMaterialPolicy.KEY_SHADOW_BLUR_DP,
+    SettingsIconMaterialPolicy.KEY_SHADOW_OFFSET_DP,
     KEY_SETTINGS_RENDER_QUALITY,
     KEY_SETTINGS_MOTION_SPEED,
+    KEY_SETTINGS_RENDER_QUALITY_FINE,
+    KEY_SETTINGS_MOTION_FINE,
+    SettingsRenderMotionPolicy.KEY_RENDER_BLUR,
+    SettingsRenderMotionPolicy.KEY_RENDER_DETAIL,
+    SettingsRenderMotionPolicy.KEY_RENDER_REFRACTION,
+    SettingsRenderMotionPolicy.KEY_RENDER_HIGHLIGHT,
+    SettingsRenderMotionPolicy.KEY_MOTION_ENTRY,
+    SettingsRenderMotionPolicy.KEY_MOTION_SETTLE,
+    SettingsRenderMotionPolicy.KEY_MOTION_SPRING,
+    SettingsRenderMotionPolicy.KEY_MOTION_STAGGER,
+    SettingsCardGlassPolicy.KEY_BLUR,
+    SettingsCardGlassPolicy.KEY_TINT,
+    SettingsCardGlassPolicy.KEY_TEMPERATURE,
+    SettingsCardGlassPolicy.KEY_BACKGROUND_SOFTNESS,
+    SettingsCardGlassPolicy.KEY_HIGHLIGHT,
+    SettingsCardGlassPolicy.KEY_BORDER,
+    SettingsCardGlassPolicy.KEY_SHADOW,
+    SettingsCardGlassPolicy.KEY_NOISE,
     "settings_page_background_path",
     "settings_page_background_name",
     KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT,
@@ -1149,7 +1294,7 @@ private val APPEARANCE_SECTION_GATE_KEYS = listOf(
 )
 private val SETTINGS_EXPANDABLE_DEFAULT_CLOSED_KEYS = listOf(
     KEY_SETTINGS_BACKGROUND_CARD_EXPANDED,
-    KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED,
+    KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED,
     KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED,
     KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED,
     KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED,
@@ -1163,7 +1308,11 @@ private val SETTINGS_EXPANDABLE_DEFAULT_CLOSED_KEYS = listOf(
     KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED,
     KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED,
     KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED,
-    KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED
+    KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED,
+    KEY_SETTINGS_ICON_MATERIAL_EXPANDED,
+    KEY_SETTINGS_RENDER_MOTION_EXPANDED,
+    KEY_SETTINGS_CARD_GLASS_EXPANDED,
+    KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED
 )
 private fun SharedPreferences.settingsExpandedOrDefault(key: String): Boolean = if (contains(key)) getBoolean(key, false) else false
 
@@ -1196,8 +1345,9 @@ private object SettingsSceneShapeTokens {
 
 private const val SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID = SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID
 private const val SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS = SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS
-private const val SETTINGS_BOTTOM_BAR_FOLLOW_TONAL = SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID
-private const val SETTINGS_BOTTOM_BAR_FROSTED_GLASS = SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS
+private const val SETTINGS_BOTTOM_BAR_FOLLOW_TONAL = SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+private const val SETTINGS_BOTTOM_BAR_FROSTED_GLASS = SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS
+private const val SETTINGS_BOTTOM_BAR_LIQUID_GLASS = SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS
 
 private val SETTINGS_RENDER_QUALITY_SUMMARIES = listOf("效率 · 降低模糊与折射", "均衡 · 保持默认视觉", "精致 · 提升玻璃与光效")
 private val SETTINGS_MOTION_SPEED_SUMMARIES = listOf("快速 · 缩短过渡", "均衡 · 默认节奏", "优雅 · 延长动效")
@@ -1229,23 +1379,134 @@ private fun settingsWallpaperContentScale(mode: Int): ContentScale = when (sanit
     else -> ContentScale.Fit
 }
 
-private fun settingsRenderQualityScale(quality: Int): Float = when (quality.coerceIn(0, 2)) {
+private fun settingsRenderQualityScale(quality: Int, finePercent: Int = 100): Float {
+    val preset = when (quality.coerceIn(0, 2)) {
     0 -> 0.55f
     1 -> 1.0f
     else -> 1.24f
+    }
+    return (
+        preset * finePercent.coerceIn(
+            SettingsRenderMotionPolicy.MIN_PERCENT,
+            SettingsRenderMotionPolicy.MAX_PERCENT
+        ) / 100f
+    ).coerceIn(0.40f, 1.45f)
 }
 
-private fun settingsMotionScale(speed: Int): Float = when (speed.coerceIn(0, 2)) {
+private fun settingsMotionScale(speed: Int, finePercent: Int = 100): Float {
+    val preset = when (speed.coerceIn(0, 2)) {
     0 -> 0.72f
     1 -> 1.0f
     else -> 1.16f
+    }
+    return (
+        preset * finePercent.coerceIn(
+            SettingsRenderMotionPolicy.MIN_PERCENT,
+            SettingsRenderMotionPolicy.MAX_PERCENT
+        ) / 100f
+    ).coerceIn(0.55f, 1.40f)
 }
 
-private fun settingsMotionDuration(baseMs: Int, speed: Int): Int =
-    (baseMs * settingsMotionScale(speed)).roundToInt().coerceAtLeast(42)
+private fun settingsMotionDuration(baseMs: Int, speed: Int, finePercent: Int = 100): Int =
+    (baseMs * settingsMotionScale(speed, finePercent)).roundToInt().coerceAtLeast(42)
 
-private fun settingsMotionSpringStiffness(base: Float, speed: Int): Float =
-    (base / settingsMotionScale(speed)).coerceIn(80f, 1_200f)
+private fun settingsMotionSpringStiffness(base: Float, speed: Int, finePercent: Int = 100): Float =
+    (base / settingsMotionScale(speed, finePercent)).coerceIn(80f, 1_200f)
+
+private fun settingsSmoothStep(start: Float, end: Float, value: Float): Float {
+    val range = (end - start).coerceAtLeast(0.001f)
+    val t = ((value - start) / range).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun aboutTopBarBlurTransition(collapseProgress: Float): Float =
+    settingsSmoothStep(
+        start = 0f,
+        end = 0.14f,
+        value = collapseProgress
+    )
+
+internal fun aboutTopBarTitleTransition(collapseProgress: Float): Float =
+    settingsSmoothStep(
+        start = 0.78f,
+        end = 1f,
+        value = collapseProgress
+    )
+
+private const val AboutDetailsTopBarDesignBlurStrength = 350f
+private const val AboutDetailsTopBarMaxBlurDp = 56f
+
+internal fun aboutTopBarEffectiveBlurDp(
+    designStrength: Float,
+    density: Float
+): Float {
+    val normalizedStrength =
+        (designStrength / AboutDetailsTopBarDesignBlurStrength).coerceIn(0f, 1f)
+    // Haze receives the radius in dp. Keep the visual maximum density-independent so the
+    // about page does not become noticeably sharper or heavier across screen densities.
+    return AboutDetailsTopBarMaxBlurDp * normalizedStrength
+}
+
+internal fun aboutTopBarGaussianFalloffProgress(fraction: Float): Float {
+    val normalized = fraction.coerceIn(0f, 1f)
+    // Bias the transition toward the lower half, then use smootherstep so both ends
+    // have zero slope. Haze interpolates from full blur to zero using this progress.
+    val biased = normalized.toDouble().pow(1.45).toFloat()
+    return biased * biased * biased * (biased * (biased * 6f - 15f) + 10f)
+}
+
+private val AboutDetailsToolbarHeight = 56.dp
+private val AboutDetailsTopBarFeatherHeight = 72.dp
+private val AboutDetailsTopBarFeatherOverlap = 12.dp
+private val AboutDetailsTopBarTransparentTail = 14.dp
+
+private val LegacyMaterialStartupKeysV272 = arrayOf(
+    "settings_material_startup_attempt_v272",
+    "settings_material_startup_attempt_requested_effect_v272",
+    "settings_material_startup_attempt_reason_v272",
+    "settings_material_startup_attempt_stage_v272",
+    "settings_material_last_known_good_effect_v272",
+    "settings_material_recovered_requested_effect_v272",
+    "settings_material_recovered_reason_v272"
+)
+
+private fun migrateLegacyMaterialRecoverySelection(prefs: SharedPreferences) {
+    if (prefs.getBoolean(MaterialStartupRecoveryPolicy.KEY_LEGACY_RECOVERY_MIGRATED, false)) {
+        return
+    }
+    val legacyRecoveredKey = "settings_material_recovered_requested_effect_v272"
+    val canonical = if (prefs.contains(KEY_SETTINGS_BOTTOM_BAR_EFFECT)) {
+        prefs.getInt(
+            KEY_SETTINGS_BOTTOM_BAR_EFFECT,
+            SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+        )
+    } else {
+        null
+    }
+    val legacyRecovered = if (prefs.contains(legacyRecoveredKey)) {
+        prefs.getInt(
+            legacyRecoveredKey,
+            SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+        )
+    } else {
+        null
+    }
+    val restored = MaterialStartupRecoveryPolicy.restoreLegacyRecoveredSelection(
+        canonicalEffect = canonical,
+        recoveredEffect = legacyRecovered,
+        alreadyMigrated = false
+    )
+    prefs.edit().apply {
+        restored?.let { putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, it) }
+        putBoolean(MaterialStartupRecoveryPolicy.KEY_LEGACY_RECOVERY_MIGRATED, true)
+        LegacyMaterialStartupKeysV272.forEach(::remove)
+    }.apply()
+    if (restored != null) {
+        SettingsCrashDiagnostics.recordEvent(
+            "settings_material_legacy_selection_restored effect=$restored"
+        )
+    }
+}
 
 private fun materialStartupSnapshot(prefs: SharedPreferences, explicitUserAttempt: Boolean): MaterialStartupRecoveryPolicy.Snapshot {
     val hasCanonical = prefs.contains(KEY_SETTINGS_BOTTOM_BAR_EFFECT)
@@ -1272,9 +1533,14 @@ private fun applyMaterialStartupRecovery(
     stage: String = "policy",
     logger: (String) -> Unit = { event -> Log.i("WeTyperSettings", event) }
 ): Int {
+    migrateLegacyMaterialRecoverySelection(prefs)
     val decision = MaterialStartupRecoveryPolicy.decide(materialStartupSnapshot(prefs, explicitUserAttempt))
+    // Recovery changes only this process' renderer. The user's selected effect remains persisted
+    // so it can be retried explicitly after the app has opened on the stable tonal renderer.
     prefs.edit().apply {
-        putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, decision.effectiveEffect)
+        if (!decision.shouldRecover) {
+            putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, decision.effectiveEffect)
+        }
         if (decision.shouldSetAttemptMarker) {
             putBoolean(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER, true)
             putInt(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REQUESTED_EFFECT, decision.attemptRequestedEffect)
@@ -1286,7 +1552,10 @@ private fun applyMaterialStartupRecovery(
             remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REASON)
             remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_STAGE)
         }
-        if (decision.shouldRecover && decision.recoveredRequestedEffect != null) {
+        if (explicitUserAttempt) {
+            remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT)
+            remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON)
+        } else if (decision.shouldRecover && decision.recoveredRequestedEffect != null) {
             putInt(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT, decision.recoveredRequestedEffect)
             putString(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON, decision.attemptReason)
         }
@@ -1302,17 +1571,37 @@ private fun applyMaterialStartupRecovery(
 private fun applyAndPersistSettingsMaterialStartupPolicy(prefs: SharedPreferences): Int =
     applyMaterialStartupRecovery(prefs, explicitUserAttempt = false, stage = "startup_policy")
 
+private fun readSettingsBottomBarEffect(prefs: SharedPreferences): Int =
+    SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(
+        prefs.getInt(
+            KEY_SETTINGS_BOTTOM_BAR_EFFECT,
+            SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+        )
+    )
+
 private fun markSettingsMaterialStartupSuccess(prefs: SharedPreferences, effect: Int) {
     val update = MaterialStartupRecoveryPolicy.success(effect)
-    prefs.edit()
-        .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER)
-        .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REQUESTED_EFFECT)
-        .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REASON)
-        .remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_STAGE)
-        .putInt(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_EFFECT, update.lastKnownGoodEffect)
-        .remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT)
-        .remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON)
-        .apply()
+    val recoveredEffect = if (prefs.contains(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT)) {
+        SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(
+            prefs.getInt(
+                MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT,
+                SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL
+            )
+        )
+    } else {
+        null
+    }
+    prefs.edit().apply {
+        remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER)
+        remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REQUESTED_EFFECT)
+        remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_REASON)
+        remove(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_STAGE)
+        putInt(MaterialStartupRecoveryPolicy.KEY_LAST_KNOWN_GOOD_EFFECT, update.lastKnownGoodEffect)
+        if (recoveredEffect == null || recoveredEffect == update.lastKnownGoodEffect) {
+            remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REQUESTED_EFFECT)
+            remove(MaterialStartupRecoveryPolicy.KEY_RECOVERED_REASON)
+        }
+    }.apply()
     SettingsCrashDiagnostics.recordEvent("settings_material_startup_success effect=${update.lastKnownGoodEffect}")
     Log.i("WeTyperSettings", "settings_material_startup_success")
 }
@@ -1322,7 +1611,8 @@ private fun settingsQualityDp(baseDp: Int, quality: Int): Int =
 
 @Composable
 internal fun WeTyperSettingsApp(
-    prefs: SharedPreferences
+    prefs: SharedPreferences,
+    initialBottomBarEffect: Int = readSettingsBottomBarEffect(prefs)
 ) {
     val context = LocalContext.current
     val settingsPrefs = remember(prefs, context) {
@@ -1389,7 +1679,15 @@ internal fun WeTyperSettingsApp(
     SideEffect {
         activity?.applySettingsSystemBarAppearance(effectiveDark)
     }
+    // The page source is shared by the floating bar and page cards. Wallpaper blur uses a
+    // separate graph so its consumer cannot feed back into the live page sample.
     val hazeState = rememberHazeState()
+    val backgroundHazeState = rememberHazeState()
+    var settingsBottomBarEffect by remember(settingsPrefs, initialBottomBarEffect) {
+        mutableIntStateOf(
+            SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(initialBottomBarEffect)
+        )
+    }
     val cardBlurPercent = readSettingsCardBlurPercent(settingsPrefs)
     val backgroundBlurAmount = SettingsBackgroundSamplingPolicy.sanitizeBlurPercent(
         settingsPrefs.getInt(
@@ -1401,8 +1699,11 @@ internal fun WeTyperSettingsApp(
     val backgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
         settingsPrefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
     )
-    var settingsBottomBarEffect by remember(settingsPrefs, themeRevision) {
-        mutableIntStateOf(applyAndPersistSettingsMaterialStartupPolicy(prefs))
+    var settingsBottomBarGlass by remember(settingsPrefs, themeRevision) {
+        mutableStateOf(FloatingBottomBarGlassPolicy.read(settingsPrefs))
+    }
+    var settingsCardEffect by remember(prefs, themeRevision) {
+        mutableIntStateOf(readAndMigrateSettingsCardEffect(prefs))
     }
     SideEffect {
         SettingsCrashDiagnostics.recordMaterialInitialization(settingsBottomBarEffect, "compose_material_surface")
@@ -1423,20 +1724,34 @@ internal fun WeTyperSettingsApp(
             SettingsCrashDiagnostics.recordMainThreadProbe(expectedDelayMs, started, SystemClock.uptimeMillis())
         }
     }
-    LaunchedEffect(settingsPrefs, settingsBottomBarEffect) {
-        awaitFrame()
-        awaitFrame()
-        SettingsCrashDiagnostics.recordEvent("settings_material_stable_frame effect=$settingsBottomBarEffect")
-        markSettingsMaterialStartupSuccess(prefs, settingsBottomBarEffect)
+    // Keep the attempt marker through actual rendered frames. A render-thread failure during
+    // startup then leaves evidence for the next launch instead of entering a crash loop.
+    LaunchedEffect(settingsBottomBarEffect) {
+        repeat(30) { awaitFrame() }
+        SettingsCrashDiagnostics.recordEvent(
+            "settings_material_stable_frames effect=$settingsBottomBarEffect frames=30"
+        )
+        withContext(Dispatchers.IO) {
+            markSettingsMaterialStartupSuccess(prefs, settingsBottomBarEffect)
+        }
     }
-    // The visible selector is canonical; card and bottom-bar renderers consume the same effect
-    // through separate policies.
-    val cardGlassEnabled = settingsBottomBarEffect != SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID
+    val cardGlassEnabled = SettingsSurfaceMaterialPolicy.cardGlassEnabledFor(settingsCardEffect)
     val cardSolidOpacity = settingsPrefs.getInt(KEY_SETTINGS_CARD_SOLID_OPACITY, 255).coerceIn(0, 255)
     val uiEngine = settingsPrefs.getInt("settings_ui_engine", 0).coerceIn(0, 1)
     val renderQuality = settingsPrefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2)
     val motionSpeed = settingsPrefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2)
-    val backgroundHazeStyle = remember(colorScheme, backgroundBlurAmount, renderQuality) {
+    val renderMotion = remember(settingsPrefs, themeRevision) {
+        SettingsRenderMotionPolicy.read(settingsPrefs)
+    }
+    var settingsCardGlass by remember(settingsPrefs, themeRevision) {
+        mutableStateOf(SettingsCardGlassPolicy.read(settingsPrefs))
+    }
+    val renderQualityFine = SettingsRenderMotionPolicy.renderFine(renderMotion)
+    val motionFine = SettingsRenderMotionPolicy.motionFine(renderMotion)
+    val iconMaterial = remember(settingsPrefs, themeRevision) {
+        SettingsIconMaterialPolicy.read(settingsPrefs)
+    }
+    val backgroundHazeStyle = remember(colorScheme, backgroundBlurAmount, renderQuality, renderQualityFine) {
         HazeStyle(
             backgroundColor = colorScheme.background,
             tint = HazeTint(
@@ -1445,7 +1760,7 @@ internal fun WeTyperSettingsApp(
                 )
             ),
             blurRadius = SettingsBlurPreferencePolicy.materialBlurDp(20, backgroundBlurAmount, renderQuality).dp,
-            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality) * if (backgroundBlurAmount <= 0) 0f else 1f)
+            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality, renderQualityFine) * if (backgroundBlurAmount <= 0) 0f else 1f)
                 .coerceIn(0.0f, 0.08f),
             fallbackTint = HazeTint(
                 colorScheme.surfaceVariant.copy(alpha = 0.42f)
@@ -1453,7 +1768,10 @@ internal fun WeTyperSettingsApp(
         )
     }
     MaterialTheme(colorScheme = colorScheme) {
-        val settingsSurfacePlan = SettingsSurfaceMaterialPolicy.plan(settingsBottomBarEffect)
+        val settingsSurfacePlan = SettingsSurfaceMaterialPolicy.plan(
+            cardEffect = settingsCardEffect,
+            bottomBarEffect = settingsBottomBarEffect
+        )
         CompositionLocalProvider(
             LocalSettingsHazeState provides hazeState,
             LocalSettingsUiEngine provides uiEngine,
@@ -1461,84 +1779,108 @@ internal fun WeTyperSettingsApp(
             LocalSettingsCardBlurPercent provides cardBlurPercent,
             LocalSettingsInterfaceEffect provides settingsBottomBarEffect,
             LocalSettingsInterfaceEffectSetter provides { effect ->
-                settingsBottomBarEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
+                settingsBottomBarEffect = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effect)
+                prefs.edit().putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, settingsBottomBarEffect).apply()
+            },
+            LocalSettingsCardEffect provides settingsCardEffect,
+            LocalSettingsCardEffectSetter provides { effect ->
+                settingsCardEffect = SettingsSurfaceMaterialPolicy.sanitizeCardEffect(effect)
+                prefs.edit().putInt(KEY_SETTINGS_CARD_EFFECT, settingsCardEffect).apply()
             },
             LocalSettingsSurfacePlan provides settingsSurfacePlan,
             LocalSettingsEffectiveSurfaceRenderer provides settingsSurfacePlan.primaryRenderer,
             LocalSettingsCardGlassEnabled provides cardGlassEnabled,
             LocalSettingsCardSolidOpacity provides cardSolidOpacity,
             LocalSettingsRenderQuality provides renderQuality,
-            LocalSettingsMotionSpeed provides motionSpeed
+            LocalSettingsRenderQualityFine provides renderQualityFine,
+            LocalSettingsMotionSpeed provides motionSpeed,
+            LocalSettingsMotionFine provides motionFine,
+            LocalSettingsRenderMotion provides renderMotion,
+            LocalSettingsCardGlass provides SettingsCardGlassPolicy.sanitize(settingsCardGlass),
+            LocalSettingsCardGlassSetter provides { next ->
+                val safe = SettingsCardGlassPolicy.sanitize(next)
+                settingsCardGlass = safe
+                SettingsCardGlassPolicy.write(settingsPrefs.edit(), safe).apply()
+            },
+            LocalSettingsIconMaterial provides iconMaterial,
+            LocalSettingsBottomBarGlass provides FloatingBottomBarGlassPolicy.sanitize(settingsBottomBarGlass),
+            LocalSettingsBottomBarGlassSetter provides { next ->
+                val safe = FloatingBottomBarGlassPolicy.sanitize(next)
+                settingsBottomBarGlass = safe
+                FloatingBottomBarGlassPolicy.write(settingsPrefs.edit(), safe).apply()
+            }
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                ) {
-                val pageBase = when (settingsSurfacePlan.effectiveRenderer) {
-                    SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass ->
-                        lerp(colorScheme.background, colorScheme.surface, 0.16f)
-                    else -> colorScheme.background
-                }
-                Box(Modifier.fillMaxSize().background(pageBase))
-                if (settingsSurfacePlan.effectiveRenderer != SettingsSurfaceMaterialPolicy.Renderer.FollowSolid) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .drawWithCache {
-                                val ambient = Brush.linearGradient(
-                                    listOf(
-                                        colorScheme.primary.copy(alpha = if (effectiveDark) 0.055f else 0.075f),
-                                        Color.Transparent,
-                                        colorScheme.tertiary.copy(alpha = if (effectiveDark) 0.045f else 0.065f)
-                                    ),
-                                    start = Offset(0f, 0f),
-                                    end = Offset(size.width, size.height)
-                                )
-                                onDrawBehind { drawRect(ambient) }
-                            }
-                    )
-                }
-                if (backgroundAvailable) {
-                    // This private Haze source contains only the pristine wallpaper. It is placed
-                    // before every card/dialog/bar and never receives composed UI, preventing the
-                    // page blur slider from feeding material consumers back into their own source.
+            WeTyperSettingsScreen(
+                prefs = settingsPrefs,
+                colors = colors,
+                hazeState = hazeState,
+                backgroundContent = {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    val pageBase = when (settingsSurfacePlan.effectiveRenderer) {
+                        SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass ->
+                            lerp(colorScheme.background, colorScheme.surface, 0.16f)
+                        else -> colorScheme.background
+                    }
+                    // The outer screen source captures this whole page, including cards and the
+                    // live bottom content. Do not add a second source with the page state here:
+                    // nested sources made the bar resolve the wallpaper layer instead of the
+                    // current page.
                     Box(Modifier.fillMaxSize()) {
-                        val wallpaperHazeModifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(state = hazeState, zIndex = 0f)
-                        if (backgroundBitmap != null) {
-                            key(backgroundResource?.cacheKey.orEmpty(), backgroundScaleMode) {
-                            Image(
-                                bitmap = backgroundBitmap,
-                                contentDescription = null,
-                                contentScale = settingsWallpaperContentScale(backgroundScaleMode),
-                                modifier = wallpaperHazeModifier
-                            )
-                            }
-                        } else {
-                            backgroundResource?.takeIf { it.kind == SettingsBackgroundResourceKind.Video }?.let { videoResource ->
-                                key(videoResource.cacheKey, backgroundScaleMode) {
-                                SettingsVideoBackground(
-                                    resource = videoResource,
-                                    scaleMode = backgroundScaleMode,
-                                    onInvalidResource = {
-                                        backgroundResource = null
-                                        clearInvalidSettingsBackgroundPreference(settingsPrefs, videoResource.path)
-                                    },
-                                    modifier = wallpaperHazeModifier
-                                )
+                        Box(Modifier.fillMaxSize().background(pageBase))
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .drawWithCache {
+                                    val ambient = Brush.linearGradient(
+                                        listOf(
+                                            colorScheme.primary.copy(alpha = if (effectiveDark) 0.055f else 0.075f),
+                                            Color.Transparent,
+                                            colorScheme.tertiary.copy(alpha = if (effectiveDark) 0.045f else 0.065f)
+                                        ),
+                                        start = Offset(0f, 0f),
+                                        end = Offset(size.width, size.height)
+                                    )
+                                    onDrawBehind { drawRect(ambient) }
+                                }
+                        )
+                        if (backgroundAvailable) {
+                            val wallpaperModifier = Modifier.fillMaxSize()
+                            if (backgroundBitmap != null) {
+                                key(backgroundResource?.cacheKey.orEmpty(), backgroundScaleMode) {
+                                    Image(
+                                        bitmap = backgroundBitmap,
+                                        contentDescription = null,
+                                        contentScale = settingsWallpaperContentScale(backgroundScaleMode),
+                                        modifier = wallpaperModifier
+                                    )
+                                }
+                            } else {
+                                backgroundResource?.takeIf { it.kind == SettingsBackgroundResourceKind.Video }?.let { videoResource ->
+                                    key(videoResource.cacheKey, backgroundScaleMode) {
+                                        SettingsVideoBackground(
+                                            resource = videoResource,
+                                            scaleMode = backgroundScaleMode,
+                                            onInvalidResource = {
+                                                backgroundResource = null
+                                                clearInvalidSettingsBackgroundPreference(settingsPrefs, videoResource.path)
+                                            },
+                                            modifier = wallpaperModifier
+                                        )
+                                    }
                                 }
                             }
                         }
-                        if (backgroundBitmap != null && SettingsBackgroundSamplingPolicy.shouldRenderPageBlur(backgroundBlurAmount, true)) {
-                            key(backgroundResource?.cacheKey.orEmpty(), backgroundBlurAmount, renderQuality, backgroundScaleMode) {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .hazeEffect(state = hazeState, style = backgroundHazeStyle)
-                                )
-                            }
+                    }
+                    if (backgroundBitmap != null && SettingsBackgroundSamplingPolicy.shouldRenderPageBlur(backgroundBlurAmount, true)) {
+                        key(backgroundResource?.cacheKey.orEmpty(), backgroundBlurAmount, renderQuality, backgroundScaleMode) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .hazeEffect(
+                                        state = backgroundHazeState,
+                                        style = backgroundHazeStyle
+                                    )
+                            )
                         }
                     }
                     val brightnessOffset = (backgroundBrightness - 50) / 50f
@@ -1549,21 +1891,12 @@ internal fun WeTyperSettingsApp(
                                 .background(
                                     if (brightnessOffset < 0f) Color.Black.copy(alpha = -brightnessOffset * 0.72f)
                                     else Color.White.copy(alpha = brightnessOffset * 0.42f)
-                                )
+                            )
                         )
                     }
+                    }
                 }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color.Transparent
-                ) {
-                    WeTyperSettingsScreen(
-                        prefs = settingsPrefs,
-                        colors = colors
-                    )
-                }
-            }
+            )
         }
     }
 }
@@ -2342,7 +2675,7 @@ private object ConfigSelection {
                 leaf(APPEARANCE_EXPANDED_CANDIDATE, "候选展开面板", "适配展开界面的根背景、拼音栏、首笔画栏和删除键", ConfigCategory.KEYBOARD_APPEARANCE),
                 leaf(APPEARANCE_POPUP, "按键气泡", "按下气泡背景、文本色与不透明度", ConfigCategory.KEYBOARD_APPEARANCE),
                 leaf(APPEARANCE_TOOLBAR_ICON, "工具栏图标", "调整候选工具区图标背景颜色、不透明度及浅深色复制", ConfigCategory.KEYBOARD_APPEARANCE),
-                leaf(APPEARANCE_BOTTOM_BAR, "系统底栏", "MIUI/OPPO 底栏优化、图标替换与自定义资源", ConfigCategory.KEYBOARD_APPEARANCE),
+                leaf(APPEARANCE_BOTTOM_BAR, "系统底栏", "统一控制系统底栏，自动识别系统并管理动态取色、图标替换与自定义资源", ConfigCategory.KEYBOARD_APPEARANCE),
                 leaf(APPEARANCE_LOGO_FONT, "Logo 与字体", "切换工具栏 Logo 模式，并选择跟随系统或自定义字体", ConfigCategory.KEYBOARD_APPEARANCE)
             )
         ),
@@ -2616,12 +2949,25 @@ private enum class WallpaperTarget(
     )
 }
 
+private enum class SettingsDetailPanel {
+    CardGlass,
+    BottomBarGlass,
+    IconMaterial,
+    RenderMotion
+}
+
 @Composable
 private fun WeTyperSettingsScreen(
     prefs: SharedPreferences,
-    colors: M3Palette
+    colors: M3Palette,
+    hazeState: HazeState,
+    backgroundContent: @Composable BoxScope.() -> Unit
 ) {
+    val settingsBottomBarEffect = LocalSettingsInterfaceEffect.current
     val interfaceEffectSetter = LocalSettingsInterfaceEffectSetter.current
+    val cardEffectSetter = LocalSettingsCardEffectSetter.current
+    val cardGlassSetter = LocalSettingsCardGlassSetter.current
+    val bottomBarGlassSetter = LocalSettingsBottomBarGlassSetter.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     var feedback by remember { mutableStateOf("等待操作") }
@@ -2629,14 +2975,15 @@ private fun WeTyperSettingsScreen(
         mutableStateOf(!readOnboardingCompleted(prefs))
     }
     var onboardingAutoActivationRequested by rememberSaveable { mutableStateOf(false) }
+    var mainAutoActivationRequested by rememberSaveable { mutableStateOf(false) }
     var actionResetToken by remember { mutableIntStateOf(0) }
     var actionKeyboardTab by remember { mutableIntStateOf(0) }
     var qwertyPreviewEnglish by remember { mutableStateOf(false) }
     var globalThemeTab by remember { mutableIntStateOf(0) }
     // Keep the selected page across Logo picker/settings subpages instead of rebuilding page 0.
     var settingsPage by rememberSaveable { mutableIntStateOf(0) }
-    var bottomBarTargetPage by rememberSaveable { mutableIntStateOf(0) }
     var showAboutDetailsPage by rememberSaveable { mutableStateOf(false) }
+    var aboutDetailsOpenRevision by rememberSaveable { mutableIntStateOf(0) }
     var settingsSearchQuery by remember { mutableStateOf("") }
     val settingsSearchResults = remember(settingsSearchQuery) {
         SettingsSearchIndexPolicy.search(settingsSearchQuery)
@@ -2883,26 +3230,27 @@ private fun WeTyperSettingsScreen(
             }
         }
     }
-    var miuiBottomEnabled by remember(appearanceResetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
-    }
-    var oppoBottomEnabled by remember(appearanceResetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED))
-    }
-    var systemBottomColorEnabled by remember(appearanceResetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED))
-    }
-    var systemBottomAutoColor by remember(appearanceResetToken) {
-        mutableStateOf(prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR))
+    var systemBottomEnabled by remember(appearanceResetToken) {
+        mutableStateOf(
+            SystemBottomBarPolicy.enabledFromStoredValues(
+                hasUnifiedValue = prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+                unifiedValue = prefs.getBoolean(
+                    ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                    ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+                ),
+                legacyMiuiValue = prefs.getBoolean(
+                    ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                    ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+                ),
+                legacyUniversalValue = prefs.getBoolean(
+                    ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                    ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+                )
+            )
+        )
     }
     var systemBottomCustomColor by remember(appearanceResetToken) {
         mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR))
-    }
-    var systemBottomSampleBlur by remember(appearanceResetToken) {
-        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR).coerceIn(0, 100))
-    }
-    var systemBottomColorBlend by remember(appearanceResetToken) {
-        mutableIntStateOf(prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND).coerceIn(0, 100))
     }
     var bottomBarIconPreset by remember(appearanceResetToken) {
         mutableIntStateOf(SystemBottomBarIconPolicy.sanitizePreset(
@@ -2996,16 +3344,15 @@ private fun WeTyperSettingsScreen(
     var silentBackgroundEnabled by remember {
         mutableStateOf(SilentBackgroundPreference.read(prefs))
     }
-    var disableHotUpdate by remember {
-        mutableStateOf(prefs.getBoolean("disable_hot_update", false))
+    var autoCheckUpdateEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean(KEY_AUTO_CHECK_UPDATE, DEFAULT_AUTO_CHECK_UPDATE)
+        )
     }
     DisposableEffect(prefs) {
         val silentBackgroundListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == SilentBackgroundPreference.KEY || key == SilentBackgroundPreference.UPDATED_AT_KEY) {
                 silentBackgroundEnabled = SilentBackgroundPreference.read(prefs)
-            }
-            if (key == "disable_hot_update") {
-                disableHotUpdate = prefs.getBoolean("disable_hot_update", false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(silentBackgroundListener)
@@ -3032,8 +3379,30 @@ private fun WeTyperSettingsScreen(
     var settingsMotionSpeed by remember {
         mutableIntStateOf(prefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2))
     }
-    var settingsBottomBarEffect by remember {
-        mutableIntStateOf(applyAndPersistSettingsMaterialStartupPolicy(prefs))
+    var settingsRenderQualityFine by remember {
+        mutableIntStateOf(
+            SettingsRenderMotionPolicy.renderFine(SettingsRenderMotionPolicy.read(prefs))
+        )
+    }
+    var settingsMotionFine by remember {
+        mutableIntStateOf(
+            SettingsRenderMotionPolicy.motionFine(SettingsRenderMotionPolicy.read(prefs))
+        )
+    }
+    var settingsRenderMotion by remember {
+        mutableStateOf(SettingsRenderMotionPolicy.read(prefs))
+    }
+    var settingsBottomBarGlass by remember {
+        mutableStateOf(FloatingBottomBarGlassPolicy.read(prefs))
+    }
+    var settingsCardEffect by remember {
+        mutableIntStateOf(readSettingsCardEffect(prefs))
+    }
+    var settingsCardGlass by remember {
+        mutableStateOf(SettingsCardGlassPolicy.read(prefs))
+    }
+    var settingsIconMaterial by remember {
+        mutableStateOf(SettingsIconMaterialPolicy.read(prefs))
     }
     var settingsBackgroundPath by remember {
         mutableStateOf(prefs.getString("settings_page_background_path", "").orEmpty())
@@ -3201,9 +3570,23 @@ private fun WeTyperSettingsScreen(
     var showImportCategoryDialog by remember { mutableStateOf(false) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var showInterfaceEffectMenu by remember { mutableStateOf(false) }
-    var interfaceEffectStrengthExpanded by remember {
-        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED))
+    var showCardEffectMenu by remember { mutableStateOf(false) }
+    var interfaceEffectExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED))
     }
+    var bottomBarGlassExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED))
+    }
+    var cardGlassExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_CARD_GLASS_EXPANDED))
+    }
+    var iconMaterialExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_ICON_MATERIAL_EXPANDED))
+    }
+    var renderMotionExpanded by remember {
+        mutableStateOf(prefs.settingsExpandedOrDefault(KEY_SETTINGS_RENDER_MOTION_EXPANDED))
+    }
+    var settingsDetailPanel by rememberSaveable { mutableStateOf<SettingsDetailPanel?>(null) }
     var clipboardHistoryEntries by remember { mutableStateOf<List<ClipboardExportEntry>>(emptyList()) }
     var clipboardHistoryBusy by remember { mutableStateOf(false) }
     val dictionaryRoot = remember(context) { WeTypeDictionaryRoot(context) }
@@ -3273,6 +3656,34 @@ private fun WeTyperSettingsScreen(
         prefs.edit().putBoolean(key, expanded).apply()
     }
 
+    fun closeSettingsDetailPanel() {
+        settingsDetailPanel = null
+        cardGlassExpanded = false
+        bottomBarGlassExpanded = false
+        iconMaterialExpanded = false
+        renderMotionExpanded = false
+        prefs.edit()
+            .putBoolean(KEY_SETTINGS_CARD_GLASS_EXPANDED, false)
+            .putBoolean(KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED, false)
+            .putBoolean(KEY_SETTINGS_ICON_MATERIAL_EXPANDED, false)
+            .putBoolean(KEY_SETTINGS_RENDER_MOTION_EXPANDED, false)
+            .apply()
+    }
+
+    fun openSettingsDetailPanel(panel: SettingsDetailPanel) {
+        settingsDetailPanel = panel
+        cardGlassExpanded = panel == SettingsDetailPanel.CardGlass
+        bottomBarGlassExpanded = panel == SettingsDetailPanel.BottomBarGlass
+        iconMaterialExpanded = panel == SettingsDetailPanel.IconMaterial
+        renderMotionExpanded = panel == SettingsDetailPanel.RenderMotion
+        prefs.edit()
+            .putBoolean(KEY_SETTINGS_CARD_GLASS_EXPANDED, cardGlassExpanded)
+            .putBoolean(KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED, bottomBarGlassExpanded)
+            .putBoolean(KEY_SETTINGS_ICON_MATERIAL_EXPANDED, iconMaterialExpanded)
+            .putBoolean(KEY_SETTINGS_RENDER_MOTION_EXPANDED, renderMotionExpanded)
+            .apply()
+    }
+
     fun persistAppearanceExpandedStates() {
         prefs.edit()
             .putBoolean(KEY_SETTINGS_WINDOW_APPEARANCE_EXPANDED, windowAppearanceExpanded)
@@ -3315,11 +3726,17 @@ private fun WeTyperSettingsScreen(
             }
             3 -> {
                 settingsBackgroundCardExpanded = false
-                interfaceEffectStrengthExpanded = false
+                interfaceEffectExpanded = false
+                closeSettingsDetailPanel()
+                showInterfaceEffectMenu = false
+                showCardEffectMenu = false
                 experimentalFeaturesExpanded = false
                 prefs.edit()
                     .putBoolean(KEY_SETTINGS_BACKGROUND_CARD_EXPANDED, false)
-                    .putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED, false)
+                    .putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED, false)
+                    .putBoolean(KEY_SETTINGS_CARD_GLASS_EXPANDED, false)
+                    .putBoolean(KEY_SETTINGS_ICON_MATERIAL_EXPANDED, false)
+                    .putBoolean(KEY_SETTINGS_RENDER_MOTION_EXPANDED, false)
                     .putBoolean(KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED, false)
                     .apply()
             }
@@ -3344,12 +3761,7 @@ private fun WeTyperSettingsScreen(
         return true
     }
 
-    fun openUpdateUrl(updateInfo: UpdateController.UpdateInfo) {
-        if (disableHotUpdate) {
-            updatePrompt = null
-            publishTopbarStatus("更新检查已屏蔽")
-            return
-        }
+    fun openUpdateDownloadUrl(updateInfo: UpdateController.UpdateInfo) {
         val url = updateInfo.downloadUrl.trim()
         if (url.isBlank()) {
             publishTopbarStatus("更新链接为空")
@@ -3463,7 +3875,7 @@ private fun WeTyperSettingsScreen(
                     successMessage = result.message,
                     publishSuccess = true
                 )
-                activationMessage = if (nowActivated) null else "❌ 激活状态未同步，请重试"
+                activationMessage = if (nowActivated) null else "激活状态未同步，请重试"
                 if (nowActivated) {
                     afterActivated?.invoke()
                 }
@@ -3471,21 +3883,21 @@ private fun WeTyperSettingsScreen(
             is ActivationManager.ActivationResult.Invalid -> {
                 refreshActivationRuntimeState(false)
                 if (publishFailures || wasActivated) {
-                    activationMessage = "❌ ${result.message}"
+                    activationMessage = result.message
                     publishTopbarStatus(result.message)
                 }
             }
             is ActivationManager.ActivationResult.InvalidFormat -> {
                 refreshActivationRuntimeState(false)
                 if (publishFailures) {
-                    activationMessage = "❌ ${result.message}"
+                    activationMessage = result.message
                     publishTopbarStatus(result.message)
                 }
             }
             is ActivationManager.ActivationResult.Error -> {
                 refreshActivationRuntimeState(wasActivated)
                 if (publishFailures || wasActivated) {
-                    activationMessage = "❌ ${result.message}"
+                    activationMessage = result.message
                     publishTopbarStatus(result.message)
                 }
             }
@@ -3526,9 +3938,9 @@ private fun WeTyperSettingsScreen(
                     afterSuccess?.invoke()
                     null
                 }
-                is ActivationManager.ActivationResult.Invalid -> "❌ " + result.message
-                is ActivationManager.ActivationResult.InvalidFormat -> "❌ " + result.message
-                is ActivationManager.ActivationResult.Error -> "❌ " + result.message
+                is ActivationManager.ActivationResult.Invalid -> result.message
+                is ActivationManager.ActivationResult.InvalidFormat -> result.message
+                is ActivationManager.ActivationResult.Error -> result.message
             }
         }
     }
@@ -3805,13 +4217,8 @@ private fun WeTyperSettingsScreen(
                 .putString(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_NAME, clipboardWallpaperName)
                 .putBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED, emojiWallpaperEnabled)
                 .putString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, emojiWallpaperName)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)
-                .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, systemBottomColorEnabled)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, systemBottomAutoColor)
+                .putSystemBottomBarConfiguration(systemBottomEnabled)
                 .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, systemBottomCustomColor)
-                .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, systemBottomSampleBlur.coerceIn(0, 100))
-                .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, systemBottomColorBlend.coerceIn(0, 100))
                 .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset))
                 .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, bottomBarCustomBackIconPath)
                 .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, bottomBarCustomBackIconName)
@@ -3828,8 +4235,20 @@ private fun WeTyperSettingsScreen(
                 .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, customLogoName)
                 .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
                 .remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
-        ).commit()
-        syncPersonalizationPrefs(context, prefs, appearanceEnabled)
+        ).let { editor ->
+            if (restartIme) {
+                editor.commit()
+            } else {
+                editor.apply()
+                true
+            }
+        }
+        syncPersonalizationPrefs(
+            context = context,
+            prefs = prefs,
+            appearanceEnabled = appearanceEnabled,
+            synchronous = restartIme
+        )
         ActionConfig.makePrefsReadable(context)
         broadcast(if (restartIme) ActionConfig.ACTION_RESTART_IME else ActionConfig.ACTION_RELOAD)
         publishTopbarStatus(
@@ -3850,7 +4269,8 @@ private fun WeTyperSettingsScreen(
         }
         softSaveJob?.cancel()
         softSaveJob = scope.launch {
-            delay(16L)
+            // Coalesce slider/toggle bursts into one preference snapshot and one reload.
+            delay(180L)
             performSettingsSave(false)
             softSaveJob = null
         }
@@ -3858,53 +4278,7 @@ private fun WeTyperSettingsScreen(
 
     fun saveAppearanceRuntimeSettings() {
         if (!requireActivated()) return
-        softSaveJob?.cancel()
-        softSaveJob = null
-        val saved = bump(
-            prefs.edit()
-                .putBoolean(ActionConfig.KEY_UI_APPEARANCE_ENABLED, appearanceEnabled)
-                .also { editor ->
-                    APPEARANCE_SECTION_GATE_KEYS.forEach { key ->
-                        editor.putBoolean(key, appearanceSectionEnabled[key] ?: defaultBooleanForPref(key))
-                    }
-                }
-                .putInt(ActionConfig.KEY_UI_BG_COLOR_COUNT, backgroundColorCount.coerceIn(1, 3))
-                .putInt(ActionConfig.KEY_UI_BG_GRADIENT_TYPE, backgroundGradientType.coerceIn(0, 3))
-                .putInt(ActionConfig.KEY_UI_BG_GRADIENT_EFFECT, backgroundGradientEffect.coerceIn(0, 4))
-                .putBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_ENABLED, wallpaperEnabled)
-                .putString(ActionConfig.KEY_UI_BG_WALLPAPER_MAIN_NAME, wallpaperName)
-                .putBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_ENABLED, clipboardWallpaperEnabled)
-                .putString(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_NAME, clipboardWallpaperName)
-                .putBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED, emojiWallpaperEnabled)
-                .putString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, emojiWallpaperName)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)
-                .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, systemBottomColorEnabled)
-                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, systemBottomAutoColor)
-                .putInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, systemBottomCustomColor)
-                .putInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, systemBottomSampleBlur.coerceIn(0, 100))
-                .putInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, systemBottomColorBlend.coerceIn(0, 100))
-                .putInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset))
-                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH, bottomBarCustomBackIconPath)
-                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_NAME, bottomBarCustomBackIconName)
-                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH, bottomBarCustomRecentIconPath)
-                .putString(ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_NAME, bottomBarCustomRecentIconName)
-                .putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)
-                .putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)
-                .putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)
-                .putBoolean(ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED, systemFontEnabled && !customFontEnabled)
-                .putBoolean(ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED, customFontEnabled && customFontAvailable)
-                .putString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, customFontName)
-                .putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, customLogoEnabled && customLogoAvailable)
-                .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_PATH, customLogoPath)
-                .putString(ActionConfig.KEY_UI_CUSTOM_LOGO_NAME, customLogoName)
-                .putBoolean(ActionConfig.KEY_UI_BRAND_COLOR_DIRECT, true)
-                .remove(ActionConfig.KEY_UI_CANDIDATE_PINYIN_BOTTOM_PADDING)
-        ).commit()
-        syncPersonalizationPrefs(context, prefs, appearanceEnabled)
-        ActionConfig.makePrefsReadable(context)
-        broadcast(ActionConfig.ACTION_RELOAD)
-        if (!saved) publishTopbarStatus("外观设置保存失败")
+        saveSettings(false)
     }
 
     fun setAppearanceSectionEnabled(key: String, enabled: Boolean) {
@@ -4301,13 +4675,22 @@ private fun WeTyperSettingsScreen(
         clipboardWallpaperName = prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_CLIPBOARD_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_CLIPBOARD_NAME
         emojiWallpaperEnabled = prefs.getBoolean(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_ENABLED, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_ENABLED)
         emojiWallpaperName = prefs.getString(ActionConfig.KEY_UI_BG_WALLPAPER_EMOJI_NAME, ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME) ?: ActionConfig.DEFAULT_UI_BG_WALLPAPER_EMOJI_NAME
-        miuiBottomEnabled = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED)
-        oppoBottomEnabled = prefs.getBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED) && !miuiBottomEnabled
-        systemBottomColorEnabled = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED)
-        systemBottomAutoColor = prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR)
+        systemBottomEnabled = SystemBottomBarPolicy.enabledFromStoredValues(
+            hasUnifiedValue = prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+            unifiedValue = prefs.getBoolean(
+                ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+            ),
+            legacyMiuiValue = prefs.getBoolean(
+                ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+            ),
+            legacyUniversalValue = prefs.getBoolean(
+                ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+            )
+        )
         systemBottomCustomColor = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR, ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR)
-        systemBottomSampleBlur = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR, ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR).coerceIn(0, 100)
-        systemBottomColorBlend = prefs.getInt(ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND, ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND).coerceIn(0, 100)
         bottomBarIconPreset = SystemBottomBarIconPolicy.sanitizePreset(
             prefs.getInt(ActionConfig.KEY_BOTTOM_BAR_ICON_PRESET, ActionConfig.DEFAULT_BOTTOM_BAR_ICON_PRESET)
         )
@@ -4339,13 +4722,20 @@ private fun WeTyperSettingsScreen(
             .coerceIn(SETTINGS_THEME_MODE_SYSTEM, SETTINGS_THEME_MODE_DARK)
         settingsRenderQuality = prefs.getInt(KEY_SETTINGS_RENDER_QUALITY, 1).coerceIn(0, 2)
         settingsMotionSpeed = prefs.getInt(KEY_SETTINGS_MOTION_SPEED, 1).coerceIn(0, 2)
+        settingsRenderMotion = SettingsRenderMotionPolicy.read(prefs)
+        settingsRenderQualityFine = SettingsRenderMotionPolicy.renderFine(settingsRenderMotion)
+        settingsMotionFine = SettingsRenderMotionPolicy.motionFine(settingsRenderMotion)
         settingsBackgroundPath = prefs.getString("settings_page_background_path", "").orEmpty()
         settingsBackgroundName = prefs.getString("settings_page_background_name", "").orEmpty()
         settingsBackgroundScaleMode = sanitizeSettingsBackgroundScaleMode(
             prefs.getInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         )
         settingsCardBlurPercent = readSettingsCardBlurPercent(prefs)
-        settingsBottomBarEffect = applyAndPersistSettingsMaterialStartupPolicy(prefs)
+        interfaceEffectSetter(readSettingsBottomBarEffect(prefs))
+        settingsBottomBarGlass = FloatingBottomBarGlassPolicy.read(prefs)
+        settingsCardEffect = readSettingsCardEffect(prefs)
+        settingsCardGlass = SettingsCardGlassPolicy.read(prefs)
+        settingsIconMaterial = SettingsIconMaterialPolicy.read(prefs)
         settingsBackgroundBlurAmount = SettingsBackgroundSamplingPolicy.sanitizeBlurPercent(
             prefs.getInt(
                 KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT,
@@ -4362,8 +4752,14 @@ private fun WeTyperSettingsScreen(
     fun applyImportedConfig() {
         bump(prefs.edit()).commit()
         refreshLocalStateFromPrefs()
-        interfaceEffectStrengthExpanded =
-            prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)
+        interfaceEffectExpanded =
+            prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED)
+        cardGlassExpanded =
+            prefs.settingsExpandedOrDefault(KEY_SETTINGS_CARD_GLASS_EXPANDED)
+        iconMaterialExpanded =
+            prefs.settingsExpandedOrDefault(KEY_SETTINGS_ICON_MATERIAL_EXPANDED)
+        renderMotionExpanded =
+            prefs.settingsExpandedOrDefault(KEY_SETTINGS_RENDER_MOTION_EXPANDED)
         val importedAppearance = readAppearanceEnabled(context, prefs)
         syncPersonalizationPrefs(context, prefs, importedAppearance)
         isActivated = ActivationManager.isActivated(context)
@@ -4682,22 +5078,28 @@ private fun WeTyperSettingsScreen(
         if (showFirstInstallGuide && !isActivated && !activationLoading && !onboardingAutoActivationRequested) {
             onboardingAutoActivationRequested = true
             refreshActivationFromStoredOrDevice(autoActivateMissing = true)
-        } else if (!showFirstInstallGuide && !isActivated) {
+        } else if (!showFirstInstallGuide && !isActivated && !activationLoading && !mainAutoActivationRequested) {
+            mainAutoActivationRequested = true
             refreshActivationFromStoredOrDevice(autoActivateMissing = true)
         }
     }
 
-    LaunchedEffect(silentBackgroundEnabled, disableHotUpdate, showFirstInstallGuide) {
-        if (disableHotUpdate || showFirstInstallGuide) {
+    LaunchedEffect(autoCheckUpdateEnabled, showFirstInstallGuide) {
+        if (showFirstInstallGuide) {
             updatePrompt = null
             return@LaunchedEffect
         }
-        if (silentBackgroundEnabled && !disableHotUpdate) {
-            when (val result = UpdateController.checkForUpdate(context)) {
-                is UpdateController.CheckResult.ForceUpdate,
-                is UpdateController.CheckResult.OptionalUpdate -> updatePrompt = result
-                else -> Unit
-            }
+        val result = UpdateController.checkForUpdate(context)
+        if (
+            UpdateController.shouldShowPrompt(
+                result = result,
+                automaticCheckEnabled = autoCheckUpdateEnabled,
+                trigger = UpdateController.CheckTrigger.Automatic
+            )
+        ) {
+            updatePrompt = result
+        } else if (result is UpdateController.CheckResult.OptionalUpdate) {
+            updatePrompt = null
         }
     }
 
@@ -4771,7 +5173,7 @@ private fun WeTyperSettingsScreen(
         )
     }
 
-    updatePrompt.takeUnless { disableHotUpdate || showFirstInstallGuide }?.let { prompt ->
+    updatePrompt.takeUnless { showFirstInstallGuide }?.let { prompt ->
         val forceUpdate = prompt is UpdateController.CheckResult.ForceUpdate
         val updateInfo = when (prompt) {
             is UpdateController.CheckResult.ForceUpdate -> prompt.updateInfo
@@ -4788,7 +5190,7 @@ private fun WeTyperSettingsScreen(
                 if (!forceUpdate) updatePrompt = null
             },
             onUpdate = {
-                openUpdateUrl(updateInfo)
+                openUpdateDownloadUrl(updateInfo)
                 if (!forceUpdate) updatePrompt = null
             }
         )
@@ -4804,37 +5206,67 @@ private fun WeTyperSettingsScreen(
             showAboutDetailsPage = false
         }
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
-        if (settingsReadOnly) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .settingsSceneMaterial(
-                        SettingsSurfaceMaterialPolicy.Scene.OperationFeedback,
-                        colors.primaryContainer,
-                        SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
-                        modifierFallbackAlpha = 0.92f
-                    ),
-                color = Color.Transparent,
-                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
-            ) {
-                M3Text(
-                    "当前无可验证网络：保留现有 Hook，设置只读",
-                    colors.onPrimaryContainer,
-                    13,
-                    FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    maxLines = 2
-                )
-            }
-        }
         val availableWidthDp = maxWidth.value.roundToInt()
         val availableHeightDp = maxHeight.value.roundToInt()
+        val bottomBarWidth = SettingsTabletLayoutPolicy.bottomBarWidthDp(availableWidthDp).dp
+        val motionSpeed = LocalSettingsMotionSpeed.current
+        val motionFine = LocalSettingsMotionFine.current
+        // Keep page and bottom-bar state outside both sampling nodes so the live page source and
+        // the glass consumer can remain siblings without changing selection or visibility state.
+        val settingsPageListStates = List(4) { pageIndex ->
+            rememberSaveable(
+                key = "settings-page-list-state-$pageIndex",
+                saver = androidx.compose.foundation.lazy.LazyListState.Saver
+            ) {
+                androidx.compose.foundation.lazy.LazyListState()
+            }
+        }
+        val listState = settingsPageListStates[
+            settingsPage.coerceIn(0, settingsPageListStates.lastIndex)
+        ]
+        val settingsPageLabels = remember { listOf("快捷", "面板", "外观", "模块") }
+        fun selectSettingsPage(index: Int) {
+            val page = index.coerceIn(0, settingsPageLabels.lastIndex)
+            settingsPage = page
+        }
+        Box(
+            // Haze captures the complete page scene. The bottom bar is composed after this Box,
+            // keeping the material graph one-way and excluding the consumer from its own source.
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState, zIndex = 0f),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            backgroundContent()
+            // The Haze source stops before the liquid bar; this page content is the live sample.
+            if (settingsReadOnly) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .settingsSceneMaterial(
+                            SettingsSurfaceMaterialPolicy.Scene.OperationFeedback,
+                            colors.primaryContainer,
+                            SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
+                            modifierFallbackAlpha = 0.92f
+                        ),
+                    color = Color.Transparent,
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
+                ) {
+                    M3Text(
+                        "当前无可验证网络：保留现有 Hook，设置只读",
+                        colors.onPrimaryContainer,
+                        13,
+                        FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        maxLines = 2
+                    )
+                }
+            }
         val responsiveTwoPane = SettingsTabletLayoutPolicy.usesTwoPane(availableWidthDp, availableHeightDp)
         // Appearance cards need the requested symmetric landscape pairing even on phones whose
         // usable width falls just below the general tablet threshold after system insets/scaling.
@@ -4843,13 +5275,6 @@ private fun WeTyperSettingsScreen(
         val contentWidth = SettingsTabletLayoutPolicy.contentWidthDp(availableWidthDp).dp
         val headerWidth = SettingsTabletLayoutPolicy.headerWidthDp(availableWidthDp).dp
         val readingContentWidth = if (responsiveTwoPane) contentWidth else SettingsTabletLayoutPolicy.readingContentWidthDp(availableWidthDp).dp
-        val bottomBarWidth = SettingsTabletLayoutPolicy.bottomBarWidthDp(availableWidthDp).dp
-        val motionSpeed = LocalSettingsMotionSpeed.current
-        // LazyListState's saver preserves the exact page scroll anchor while an external Logo
-        // picker or configuration subpage temporarily stops/recreates this activity.
-        val listState = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
-            androidx.compose.foundation.lazy.LazyListState()
-        }
         val searchAnchorRequesters = remember { mutableMapOf<String, BringIntoViewRequester>() }
         val searchAnchorPositions = remember { mutableStateMapOf<String, Float>() }
         fun clearSearchHighlight() {
@@ -4879,9 +5304,9 @@ private fun WeTyperSettingsScreen(
                 searchHighlightVisible = false
                 if (searchHighlightAnchor == anchor) searchHighlightAnchor = null
             } else {
-                delay(settingsMotionDuration(1_150, motionSpeed).toLong())
+                delay(settingsMotionDuration(1_150, motionSpeed, motionFine).toLong())
                 searchHighlightVisible = false
-                delay(settingsMotionDuration(220, motionSpeed).toLong())
+                delay(settingsMotionDuration(220, motionSpeed, motionFine).toLong())
                 if (searchHighlightAnchor == anchor) searchHighlightAnchor = null
             }
         }
@@ -4915,41 +5340,6 @@ private fun WeTyperSettingsScreen(
                     }
                 }
         }
-        val bottomBarVisible by remember(listState) {
-            derivedStateOf { !listState.isScrollInProgress || !listState.lastScrolledForward }
-        }
-        val bottomBarVisibilityProgress by animateFloatAsState(
-            targetValue = if (bottomBarVisible) 1f else 0f,
-            animationSpec = tween(
-                durationMillis = settingsMotionDuration(if (bottomBarVisible) 180 else 140, motionSpeed),
-                easing = FastOutSlowInEasing
-            ),
-            label = "settings-bottom-bar-visibility"
-        )
-        val settingsPageLabels = remember { listOf("快捷", "面板", "外观", "关于") }
-        LaunchedEffect(bottomBarTargetPage, settingsPage, motionSpeed) {
-            val target = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex)
-            if (target == settingsPage) return@LaunchedEffect
-            if (motionSpeed != 0) {
-                delay(settingsMotionDuration(160, motionSpeed).toLong())
-            }
-            if (bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex) == target && settingsPage != target) {
-                settingsPage = target
-                listState.scrollToItem(0)
-            }
-        }
-        val bottomBarSelectedPosition by animateFloatAsState(
-            targetValue = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat(),
-            animationSpec = if (motionSpeed == 0) {
-                snap()
-            } else {
-                tween(
-                    durationMillis = settingsMotionDuration(120, motionSpeed),
-                    easing = FastOutSlowInEasing
-                )
-            },
-            label = "settings-bottom-bar-selected-position"
-        )
         val settingsPageSubtitles = remember { listOf("手势与按键", "面板与反馈", "键盘外观与主题", "") }
         LaunchedEffect(settingsPage) {
             SettingsCrashDiagnostics.updatePage(settingsPageLabels[settingsPage.coerceIn(0, settingsPageLabels.lastIndex)])
@@ -4979,6 +5369,7 @@ private fun WeTyperSettingsScreen(
                         colors = colors,
                         pageTitle = settingsPageLabels[settingsPage.coerceIn(0, settingsPageLabels.lastIndex)],
                         pageSubtitle = settingsPageSubtitles[settingsPage.coerceIn(0, settingsPageSubtitles.lastIndex)],
+                        isModulePage = settingsPage == 3,
                         isActivated = isActivated,
                         moduleUserEnabled = moduleUserEnabled,
                         moduleToggleInProgress = moduleToggleInProgress,
@@ -5001,7 +5392,7 @@ private fun WeTyperSettingsScreen(
                     onSearchQueryChange = { settingsSearchQuery = it },
                     onSearchResultClick = { entry ->
                         val target = SettingsSearchIndexPolicy.navigationTarget(entry, settingsSearchQuery)
-                        bottomBarTargetPage = target.page
+                        selectSettingsPage(target.page)
                         focusedSearchTarget = target
                         requestSearchHighlight(target)
                         when (target.destination) {
@@ -5034,7 +5425,7 @@ private fun WeTyperSettingsScreen(
                             }
                             SettingsSearchIndexPolicy.Destination.SettingsUi -> {
                                 settingsBackgroundCardExpanded = target.cardAnchor == "settings-ui-background"
-                                interfaceEffectStrengthExpanded = target.cardAnchor == "settings-ui-effect"
+                                interfaceEffectExpanded = target.cardAnchor == "settings-ui-effect"
                             }
                             SettingsSearchIndexPolicy.Destination.ExperimentalClipboardHistory,
                             SettingsSearchIndexPolicy.Destination.ExperimentalRootDictionary -> {
@@ -5074,6 +5465,7 @@ private fun WeTyperSettingsScreen(
                         if (settingsPage == 3) {
                             settingsSearchExpanded = false
                             focusManager.clearFocus(force = true)
+                            aboutDetailsOpenRevision++
                             showAboutDetailsPage = true
                         }
                     }
@@ -5089,7 +5481,7 @@ private fun WeTyperSettingsScreen(
                         title = { M3Text("激活信息", colors.onSurface, 20, FontWeight.SemiBold) },
                         text = {
                             Column {
-                                M3Text("状态：已激活 ✅", colors.success, 15)
+                                M3Text("状态：已激活", colors.success, 15)
                                 Spacer(Modifier.height(8.dp))
                                 if (info?.licenseKey != null) {
                                     M3Text("激活码：${info.licenseKey}", colors.onSurface, 14)
@@ -5172,9 +5564,9 @@ private fun WeTyperSettingsScreen(
                             },
                             transitionSpec = {
                                 (slideInHorizontally(initialOffsetX = { it / 7 }) +
-                                    fadeIn(tween(settingsMotionDuration(180, motionSpeed), easing = FastOutSlowInEasing))) togetherWith
+                                    fadeIn(tween(settingsMotionDuration(180, motionSpeed, motionFine), easing = FastOutSlowInEasing))) togetherWith
                                     (slideOutHorizontally(targetOffsetX = { -it / 8 }) +
-                                        fadeOut(tween(settingsMotionDuration(140, motionSpeed), easing = FastOutSlowInEasing)))
+                                        fadeOut(tween(settingsMotionDuration(140, motionSpeed, motionFine), easing = FastOutSlowInEasing)))
                             },
                             label = "keyboard-preview-layout"
                         ) { previewLayout ->
@@ -6038,14 +6430,12 @@ private fun WeTyperSettingsScreen(
                                 modifier = Modifier.searchCardAnchor("appearance-bottom-bar").searchHighlight("appearance-bottom-bar"),
                                 title = "系统底栏",
                                 summary = when {
-                                    miuiBottomEnabled -> "适配：MIUI · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
-                                    oppoBottomEnabled -> "适配：通用 · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
-                                    else -> "适配：关闭 · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
+                                    systemBottomEnabled -> "自动适配：${SystemBottomBarPolicy.labelFor(SystemBottomBarPolicy.currentAdapter())} · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
+                                    else -> "已关闭 · 图标：${SystemBottomBarIconPolicy.labelForPreset(bottomBarIconPreset)}"
                                 },
                                 expanded = bottomBarAppearanceExpanded,
                                 colors = colors,
-                                contentEnabled = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED]
-                                    ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED),
+                                contentEnabled = systemBottomEnabled,
                                 onToggle = {
                                     setExpandedPreference(
                                         KEY_SETTINGS_BOTTOM_BAR_APPEARANCE_EXPANDED,
@@ -6054,129 +6444,33 @@ private fun WeTyperSettingsScreen(
                                 },
                                 trailingContent = {
                                     AppearanceSectionSwitch(
-                                        checked = appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED]
-                                            ?: defaultBooleanForPref(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED),
+                                        checked = systemBottomEnabled,
                                         title = "系统底栏",
                                         colors = colors
-                                    ) { setAppearanceSectionEnabled(ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED, it) }
+                                    ) { enabled ->
+                                        systemBottomEnabled = enabled
+                                        appearanceSectionEnabled[ActionConfig.KEY_UI_APPEARANCE_BOTTOM_BAR_ENABLED] = enabled
+                                        saveAppearanceRuntimeSettings()
+                                    }
                                 }
                             ) {
                                 ToolboxItemSurface(colors = colors) {
                                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                        M3Text("适配类型", colors.onSurface, 15, FontWeight.SemiBold)
+                                        M3Text("自动适配", colors.onSurface, 15, FontWeight.SemiBold)
                                         Spacer(Modifier.height(3.dp))
-                                        M3Text("通用适配 ColorOS、realme UI、荣耀/HarmonyOS 等系统底栏；再次点击当前类型可关闭", colors.onSurfaceVariant, 12, maxLines = 2)
+                                        M3Text(
+                                            SystemBottomBarPolicy.labelFor(SystemBottomBarPolicy.currentAdapter()),
+                                            colors.primary,
+                                            14,
+                                            FontWeight.SemiBold
+                                        )
                                         Spacer(Modifier.height(10.dp))
-                                        val bottomBarType = when (BottomBarModePolicy.fromLegacy(miuiBottomEnabled, oppoBottomEnabled)) {
-                                            BottomBarMode.MIUI -> 0
-                                            BottomBarMode.OPPO -> 1
-                                            BottomBarMode.OFF -> -1
-                                        }
-                                        InlineSegmentedTabs(
-                                            labels = listOf("MIUI", "通用"),
-                                            selectedIndex = bottomBarType,
-                                            colors = colors,
-                                            onSelect = { selected ->
-                                                val next = if (selected == bottomBarType) -1 else selected
-                                                val enableMiui = next == 0
-                                                val enableOppo = next == 1
-                                                if (prefs.edit()
-                                                        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)
-                                                        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_INITIALIZED, true)
-                                                        .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)
-                                                        .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)
-                                                        .commit()
-                                                ) {
-                                                    miuiBottomEnabled = enableMiui
-                                                    oppoBottomEnabled = enableOppo
-                                                    saveAppearanceRuntimeSettings()
-                                                }
-                                            }
+                                        M3Text(
+                                            "根据当前系统自动选择 MIUI / HyperOS 或通用底栏适配，不需要手动指定类型",
+                                            colors.onSurfaceVariant,
+                                            12,
+                                            maxLines = 2
                                         )
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                ToolboxItemSurface(colors = colors) {
-                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                        TaskSwitchLine(
-                                            title = "底栏颜色",
-                                            summary = "让系统底栏内容跟随键盘背景、壁纸或模糊层自动反色",
-                                            checked = systemBottomColorEnabled,
-                                            colors = colors
-                                        ) { enabled ->
-                                            systemBottomColorEnabled = enabled
-                                            prefs.edit()
-                                                .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, enabled)
-                                                .commit()
-                                            saveAppearanceRuntimeSettings()
-                                        }
-                                        if (systemBottomColorEnabled) {
-                                            Spacer(Modifier.height(6.dp))
-                                            TaskSwitchLine(
-                                                title = "跟随键盘背景",
-                                                summary = "优先使用键盘底栏源色，再从壁纸、渐变和模糊背景采样",
-                                                checked = systemBottomAutoColor,
-                                                colors = colors
-                                            ) { enabled ->
-                                                systemBottomAutoColor = enabled
-                                                prefs.edit()
-                                                    .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, enabled)
-                                                    .commit()
-                                                saveAppearanceRuntimeSettings()
-                                            }
-                                        }
-                                    }
-                                }
-                                if (systemBottomColorEnabled && systemBottomAutoColor) {
-                                    Spacer(Modifier.height(10.dp))
-                                    SliderPrefRow(
-                                        prefs = prefs,
-                                        key = ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR,
-                                        title = "采样平滑",
-                                        unit = "%",
-                                        min = 0,
-                                        max = 100,
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) {
-                                        systemBottomSampleBlur = prefs.getInt(
-                                            ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR,
-                                            ActionConfig.DEFAULT_MIUI_BOTTOM_SAMPLE_BLUR
-                                        ).coerceIn(0, 100)
-                                        saveAppearanceRuntimeSettings()
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    SliderPrefRow(
-                                        prefs = prefs,
-                                        key = ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND,
-                                        title = "动态混合强度",
-                                        unit = "%",
-                                        min = 0,
-                                        max = 100,
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) {
-                                        systemBottomColorBlend = prefs.getInt(
-                                            ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND,
-                                            ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_BLEND
-                                        ).coerceIn(0, 100)
-                                        saveAppearanceRuntimeSettings()
-                                    }
-                                }
-                                if (systemBottomColorEnabled && !systemBottomAutoColor) {
-                                    Spacer(Modifier.height(10.dp))
-                                    ColorPrefRow(
-                                        prefs = prefs,
-                                        key = ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR,
-                                        title = "手动底栏底色",
-                                        resetToken = appearanceResetToken,
-                                        colors = colors
-                                    ) {
-                                        systemBottomCustomColor = prefs.getInt(
-                                            ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR,
-                                            ActionConfig.DEFAULT_MIUI_BOTTOM_CUSTOM_COLOR
-                                        )
-                                        saveAppearanceRuntimeSettings()
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -6184,7 +6478,7 @@ private fun WeTyperSettingsScreen(
                                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                         M3Text("图标替换", colors.onSurface, 15, FontWeight.SemiBold)
                                         Spacer(Modifier.height(3.dp))
-                                        M3Text("独立控制系统底栏左侧与右侧图标，和底栏适配类型分开保存", colors.onSurfaceVariant, 12, maxLines = 2)
+                                        M3Text("独立控制系统底栏左右图标，适配方式由系统自动判断", colors.onSurfaceVariant, 12, maxLines = 2)
                                         Spacer(Modifier.height(10.dp))
                                         InlineSegmentedTabs(
                                             labels = listOf("关闭", "VIVO", "iOS", "自定义"),
@@ -6587,70 +6881,277 @@ private fun WeTyperSettingsScreen(
                             .searchHighlight("settings-ui-render-quality")
                             .searchHighlight("settings-ui-motion-speed"),
                         effect = settingsBottomBarEffect,
-                        effectiveRenderer = LocalSettingsSurfacePlan.current.effectiveRenderer,
+                        cardEffect = settingsCardEffect,
                         uiEngine = settingsUiEngine,
-                        cardBlurPercent = settingsCardBlurPercent,
-                        solidOpacity = settingsCardSolidOpacity,
+                        iconMaterial = settingsIconMaterial,
+                        cardGlass = settingsCardGlass,
+                        bottomBarGlass = settingsBottomBarGlass,
                         renderQuality = settingsRenderQuality,
                         motionSpeed = settingsMotionSpeed,
+                        renderMotion = settingsRenderMotion,
                         colors = colors,
+                        expanded = interfaceEffectExpanded,
                         menuExpanded = showInterfaceEffectMenu,
-                        strengthExpanded = interfaceEffectStrengthExpanded,
+                        cardMenuExpanded = showCardEffectMenu,
+                        iconMaterialExpanded = iconMaterialExpanded,
+                        cardGlassExpanded = cardGlassExpanded,
+                        bottomBarGlassExpanded = bottomBarGlassExpanded,
+                        renderMotionExpanded = renderMotionExpanded,
+                        onExpandedChange = { expanded ->
+                            interfaceEffectExpanded = expanded
+                            if (!expanded) {
+                                showInterfaceEffectMenu = false
+                                showCardEffectMenu = false
+                                closeSettingsDetailPanel()
+                            }
+                            prefs.edit()
+                                .putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED, expanded)
+                                .putBoolean(
+                                    KEY_SETTINGS_CARD_GLASS_EXPANDED,
+                                    if (expanded) cardGlassExpanded else false
+                                )
+                                .putBoolean(
+                                    KEY_SETTINGS_ICON_MATERIAL_EXPANDED,
+                                    if (expanded) iconMaterialExpanded else false
+                                )
+                                .putBoolean(
+                                    KEY_SETTINGS_BOTTOM_BAR_GLASS_EXPANDED,
+                                    if (expanded) bottomBarGlassExpanded else false
+                                )
+                                .putBoolean(
+                                    KEY_SETTINGS_RENDER_MOTION_EXPANDED,
+                                    if (expanded) renderMotionExpanded else false
+                                )
+                                .apply()
+                        },
                         onMenuExpandedChange = { showInterfaceEffectMenu = it },
-                        onStrengthExpandedChange = { expanded ->
-                            interfaceEffectStrengthExpanded = expanded
-                            prefs.edit().putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED, expanded).apply()
+                        onCardMenuExpandedChange = { showCardEffectMenu = it },
+                        onCardGlassExpandedChange = { expanded ->
+                            if (expanded) {
+                                openSettingsDetailPanel(SettingsDetailPanel.CardGlass)
+                            } else {
+                                closeSettingsDetailPanel()
+                            }
+                        },
+                        onIconMaterialExpandedChange = { expanded ->
+                            if (expanded) {
+                                openSettingsDetailPanel(SettingsDetailPanel.IconMaterial)
+                            } else {
+                                closeSettingsDetailPanel()
+                            }
+                        },
+                        onBottomBarGlassExpandedChange = { expanded ->
+                            if (expanded) {
+                                openSettingsDetailPanel(SettingsDetailPanel.BottomBarGlass)
+                            } else {
+                                closeSettingsDetailPanel()
+                            }
+                        },
+                        onRenderMotionExpandedChange = { expanded ->
+                            if (expanded) {
+                                openSettingsDetailPanel(SettingsDetailPanel.RenderMotion)
+                            } else {
+                                closeSettingsDetailPanel()
+                            }
                         },
                         onEffectSelect = { effect ->
                             showInterfaceEffectMenu = false
-                            val requestedEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
-                            settingsBottomBarEffect = requestedEffect
+                            val requestedEffect = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effect)
                             interfaceEffectSetter(requestedEffect)
-                            prefs.edit()
-                                .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, requestedEffect)
-                                .apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "bottom_bar_material_commit",
+                                fields = mapOf("effect" to requestedEffect)
+                            )
                             publishTopbarStatus(
                                 "已应用界面效果：${bottomBarEffectLabel(requestedEffect)}"
                             )
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                val recoveredEffect = applyMaterialStartupRecovery(
-                                    prefs,
-                                    explicitUserAttempt = true,
-                                    stage = "user_interface_effect_select"
-                                )
-                                val safeRecoveredEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(recoveredEffect)
-                                if (safeRecoveredEffect != settingsBottomBarEffect) {
-                                    settingsBottomBarEffect = safeRecoveredEffect
-                                    interfaceEffectSetter(safeRecoveredEffect)
+                                val recoveredEffect = withContext(Dispatchers.IO) {
+                                    applyMaterialStartupRecovery(
+                                        prefs,
+                                        explicitUserAttempt = true,
+                                        stage = "user_interface_effect_select"
+                                    )
                                 }
-                                prefs.edit()
-                                    .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, safeRecoveredEffect)
-                                    .apply()
+                                val safeRecoveredEffect = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(recoveredEffect)
+                                if (safeRecoveredEffect != requestedEffect) {
+                                    interfaceEffectSetter(safeRecoveredEffect)
+                                    PersistentDebugLogger.event(
+                                        tag = "Appearance",
+                                        name = "bottom_bar_material_recovered",
+                                        fields = mapOf(
+                                            "requested_effect" to requestedEffect,
+                                            "effective_effect" to safeRecoveredEffect
+                                        ),
+                                        level = "WARN"
+                                    )
+                                }
+                                withContext(Dispatchers.IO) {
+                                    prefs.edit()
+                                        .putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, safeRecoveredEffect)
+                                        .apply()
+                                }
                             }
                         },
-                        onCardBlurChange = { percent ->
-                            settingsCardBlurPercent = SettingsBlurPreferencePolicy.sanitizePercent(percent)
+                        onCardEffectSelect = { effect ->
+                            showCardEffectMenu = false
+                            val requestedEffect = SettingsSurfaceMaterialPolicy.sanitizeCardEffect(effect)
+                            settingsCardEffect = requestedEffect
+                            cardEffectSetter(requestedEffect)
+                            val glassExpanded = requestedEffect ==
+                                SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS &&
+                                cardGlassExpanded
+                            if (!glassExpanded) {
+                                cardGlassExpanded = false
+                            }
+                            prefs.edit()
+                                .putInt(KEY_SETTINGS_CARD_EFFECT, requestedEffect)
+                                .putBoolean(KEY_SETTINGS_CARD_GLASS_EXPANDED, glassExpanded)
+                                .apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "card_material_commit",
+                                fields = mapOf("effect" to requestedEffect)
+                            )
+                            publishTopbarStatus(
+                                "已应用卡片样式：${bottomBarEffectLabel(requestedEffect)}"
+                            )
                         },
-                        onCardBlurDragEnd = {
-                            prefs.edit().putInt(KEY_SETTINGS_CARD_BLUR_AMOUNT, settingsCardBlurPercent).apply()
+                        onCardGlassChange = { next ->
+                            val safe = SettingsCardGlassPolicy.sanitize(next)
+                            settingsCardGlass = safe
+                            cardGlassSetter(safe)
                         },
-                        onSolidOpacityChange = { settingsCardSolidOpacity = it.coerceIn(0, 255) },
-                        onSolidOpacityDragEnd = {
-                            prefs.edit().putInt(KEY_SETTINGS_CARD_SOLID_OPACITY, settingsCardSolidOpacity).apply()
+                        onCardGlassCommit = { next ->
+                            val safe = SettingsCardGlassPolicy.sanitize(next)
+                            settingsCardGlass = safe
+                            cardGlassSetter(safe)
+                            SettingsCardGlassPolicy.write(prefs.edit(), safe).apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "card_glass_commit",
+                                fields = mapOf(
+                                    "blur" to safe.blur,
+                                    "tint" to safe.tint,
+                                    "temperature" to safe.temperature,
+                                    "softness" to safe.backgroundSoftness,
+                                    "highlight" to safe.highlight,
+                                    "border" to safe.border,
+                                    "shadow" to safe.shadow,
+                                    "noise" to safe.noise
+                                )
+                            )
+                        },
+                        onIconMaterialChange = { next ->
+                            settingsIconMaterial = SettingsIconMaterialPolicy.sanitize(next)
+                        },
+                        onIconMaterialCommit = { next ->
+                            val safe = SettingsIconMaterialPolicy.sanitize(next)
+                            settingsIconMaterial = safe
+                            SettingsIconMaterialPolicy.write(prefs.edit(), safe).apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "icon_material_commit",
+                                fields = mapOf(
+                                    "effect" to safe.effect,
+                                    "color_mode" to safe.colorMode,
+                                    "blur_percent" to safe.blurPercent,
+                                    "glass_alpha" to safe.glassAlpha
+                                )
+                            )
+                        },
+                        onBottomBarGlassChange = { next ->
+                            val safe = FloatingBottomBarGlassPolicy.sanitize(next)
+                            settingsBottomBarGlass = safe
+                            bottomBarGlassSetter(safe)
+                        },
+                        onBottomBarGlassCommit = { next ->
+                            val safe = FloatingBottomBarGlassPolicy.sanitize(next)
+                            settingsBottomBarGlass = safe
+                            bottomBarGlassSetter(safe)
+                            FloatingBottomBarGlassPolicy.write(prefs.edit(), safe).apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "bottom_bar_glass_commit",
+                                fields = mapOf(
+                                    "blur" to safe.blur,
+                                    "tint" to safe.tint,
+                                    "color" to safe.color,
+                                    "highlight" to safe.highlight,
+                                    "edge" to safe.edge,
+                                    "indicator" to safe.indicator,
+                                    "response" to safe.response,
+                                    "damping" to safe.damping
+                                )
+                            )
                         },
                         onRenderQualitySelect = { index ->
                             val next = index.coerceIn(0, 2)
-                            if (next != settingsRenderQuality) {
+                            if (next != settingsRenderQuality || SettingsRenderMotionPolicy.renderFine(settingsRenderMotion) != 100) {
                                 settingsRenderQuality = next
-                                prefs.edit().putInt(KEY_SETTINGS_RENDER_QUALITY, next).apply()
+                                settingsRenderMotion = settingsRenderMotion.copy(
+                                    renderBlur = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    renderDetail = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    renderRefraction = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    renderHighlight = SettingsRenderMotionPolicy.DEFAULT_PERCENT
+                                )
+                                val renderFine = SettingsRenderMotionPolicy.renderFine(settingsRenderMotion)
+                                prefs.edit()
+                                    .putInt(KEY_SETTINGS_RENDER_QUALITY, next)
+                                    .putInt(KEY_SETTINGS_RENDER_QUALITY_FINE, renderFine)
+                                    .let { SettingsRenderMotionPolicy.write(it, settingsRenderMotion) }
+                                    .apply()
                             }
                         },
                         onMotionSpeedSelect = { index ->
                             val next = index.coerceIn(0, 2)
-                            if (next != settingsMotionSpeed) {
+                            if (next != settingsMotionSpeed || SettingsRenderMotionPolicy.motionFine(settingsRenderMotion) != 100) {
                                 settingsMotionSpeed = next
-                                prefs.edit().putInt(KEY_SETTINGS_MOTION_SPEED, next).apply()
+                                settingsRenderMotion = settingsRenderMotion.copy(
+                                    motionEntry = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    motionSettle = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    motionSpring = SettingsRenderMotionPolicy.DEFAULT_PERCENT,
+                                    motionStagger = SettingsRenderMotionPolicy.DEFAULT_PERCENT
+                                )
+                                val motionFine = SettingsRenderMotionPolicy.motionFine(settingsRenderMotion)
+                                prefs.edit()
+                                    .putInt(KEY_SETTINGS_MOTION_SPEED, next)
+                                    .putInt(KEY_SETTINGS_MOTION_FINE, motionFine)
+                                    .let { SettingsRenderMotionPolicy.write(it, settingsRenderMotion) }
+                                    .apply()
                             }
+                        },
+                        onRenderMotionChange = { next ->
+                            val safe = SettingsRenderMotionPolicy.sanitize(next)
+                            settingsRenderMotion = safe
+                            settingsRenderQualityFine = SettingsRenderMotionPolicy.renderFine(safe)
+                            settingsMotionFine = SettingsRenderMotionPolicy.motionFine(safe)
+                        },
+                        onRenderMotionCommit = { next ->
+                            val safe = SettingsRenderMotionPolicy.sanitize(next)
+                            settingsRenderMotion = safe
+                            settingsRenderQualityFine = SettingsRenderMotionPolicy.renderFine(safe)
+                            settingsMotionFine = SettingsRenderMotionPolicy.motionFine(safe)
+                            prefs.edit()
+                                .putInt(KEY_SETTINGS_RENDER_QUALITY_FINE, settingsRenderQualityFine)
+                                .putInt(KEY_SETTINGS_MOTION_FINE, settingsMotionFine)
+                                .let { SettingsRenderMotionPolicy.write(it, safe) }
+                                .apply()
+                            PersistentDebugLogger.event(
+                                tag = "Appearance",
+                                name = "render_motion_commit",
+                                fields = mapOf(
+                                    "render_blur" to safe.renderBlur,
+                                    "render_detail" to safe.renderDetail,
+                                    "render_refraction" to safe.renderRefraction,
+                                    "render_highlight" to safe.renderHighlight,
+                                    "motion_entry" to safe.motionEntry,
+                                    "motion_settle" to safe.motionSettle,
+                                    "motion_spring" to safe.motionSpring,
+                                    "motion_stagger" to safe.motionStagger
+                                )
+                            )
                         }
                     )
                     M3Divider(colors)
@@ -6751,27 +7252,28 @@ private fun WeTyperSettingsScreen(
                 })
                 }
             }
-            }
         }
         }
+        }
+        }
+        // Source layer stops before the liquid bar, excluding the material consumer itself.
         }
         FloatingSettingsBottomBar(
             labels = settingsPageLabels,
-            selectedIndex = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex),
-            animatedSelectedPosition = bottomBarSelectedPosition,
+            selectedIndex = settingsPage.coerceIn(0, settingsPageLabels.lastIndex),
             colors = colors,
             effectType = settingsBottomBarEffect,
-            visible = bottomBarVisible && !showAboutDetailsPage,
+            visible = !showAboutDetailsPage,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
                 .width(bottomBarWidth)
                 .navigationBarsPadding()
-                .padding(bottom = 12.dp)
-                .graphicsLayer {
-                    // Visibility may fade, but the floating bar never lifts, drops, or scales.
-                    // Selection/material response is owned below and remains strictly planar.
-                    alpha = bottomBarVisibilityProgress
-                },
+                .padding(bottom = 12.dp),
             onCollapseExpandedGroups = ::collapseExpandedGroups,
             onSelect = { index ->
                 val page = index.coerceIn(0, settingsPageLabels.lastIndex)
@@ -6779,7 +7281,7 @@ private fun WeTyperSettingsScreen(
                     settingsSearchExpanded = false
                     focusManager.clearFocus(force = true)
                 }
-                bottomBarTargetPage = page
+                selectSettingsPage(page)
             }
         )
         }
@@ -6788,6 +7290,8 @@ private fun WeTyperSettingsScreen(
                 colors = colors,
                 debugLogEnabled = debugLogEnabled,
                 debugLogMaxMb = debugLogMaxMb,
+                autoCheckUpdateEnabled = autoCheckUpdateEnabled,
+                openRevision = aboutDetailsOpenRevision,
                 onBack = { showAboutDetailsPage = false },
                 onOpenUrl = { url ->
                     openExternalUrlSafely(context, url) { publishTopbarStatus("无法打开链接") }
@@ -6806,6 +7310,18 @@ private fun WeTyperSettingsScreen(
                         }
                         is UpdateController.CheckResult.Error -> result.message
                         UpdateController.CheckResult.UpToDate -> "已是最新版本"
+                    }
+                },
+                onAutoCheckUpdateEnabledChange = { enabled ->
+                    autoCheckUpdateEnabled = enabled
+                    prefs.edit()
+                        .putBoolean(KEY_AUTO_CHECK_UPDATE, enabled)
+                        .apply()
+                    if (
+                        !enabled &&
+                        updatePrompt is UpdateController.CheckResult.OptionalUpdate
+                    ) {
+                        updatePrompt = null
                     }
                 },
                 onDebugLogEnabledChange = { enabled ->
@@ -6952,6 +7468,29 @@ private fun settingsCardContentPadding(): PaddingValues {
     )
 }
 
+private fun usesSettingsCardGlassOptics(scene: SettingsSurfaceMaterialPolicy.Scene): Boolean =
+    when (scene) {
+        SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
+        SettingsSurfaceMaterialPolicy.Scene.ExpandableCard,
+        SettingsSurfaceMaterialPolicy.Scene.SearchResult,
+        SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay -> true
+        else -> false
+    }
+
+private fun settingsCardGlassTemperatureColor(
+    containerColor: Color,
+    accentColor: Color,
+    params: SettingsCardGlassPolicy.Params
+): Color {
+    val bias = SettingsCardGlassPolicy.temperatureBias(params)
+    val temperatureTarget = if (bias < 0f) {
+        lerp(Color(0xFFDCEEFF), accentColor, 0.10f)
+    } else {
+        Color(0xFFFFE9D8)
+    }
+    return lerp(containerColor, temperatureTarget, abs(bias) * 0.18f)
+}
+
 @Composable
 private fun Modifier.settingsSceneMaterial(
     scene: SettingsSurfaceMaterialPolicy.Scene,
@@ -6965,6 +7504,8 @@ private fun Modifier.settingsSceneMaterial(
     val material3Ui = uiRenderer == SettingsThemeRendererPolicy.Renderer.Material3
     val miuixUi = uiRenderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val renderQuality = LocalSettingsRenderQuality.current
+    val renderQualityFine = LocalSettingsRenderQualityFine.current
+    val cardGlass = SettingsCardGlassPolicy.sanitize(LocalSettingsCardGlass.current)
     val requestedRenderer = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PageBackground -> plan.effectiveRenderer
         SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
@@ -6995,32 +7536,16 @@ private fun Modifier.settingsSceneMaterial(
         materialBlurPercent = LocalSettingsCardBlurPercent.current,
         renderQuality = renderQuality
     )
-    val motionSpeed = LocalSettingsMotionSpeed.current
-    var glassPointerDown by remember { mutableStateOf(false) }
-    var glassTouchX by remember { mutableFloatStateOf(0.50f) }
-    var glassTouchY by remember { mutableFloatStateOf(0.38f) }
-    val glassTouchProgress by animateFloatAsState(
-        targetValue = if (
-            renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
-            motionSpeed != 0 &&
-            glassPointerDown
-        ) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = settingsMotionSpringStiffness(520f, motionSpeed),
-            visibilityThreshold = 0.001f
-        ),
-        label = "settings-frosted-surface-touch"
-    )
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val outlineColor = MaterialTheme.colorScheme.outline
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceTintColor = MaterialTheme.colorScheme.surfaceTint
-    val frostedOptics = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics(
-        tokens = tokens,
-        quality = renderQuality,
-        isLight = isLight,
-        interactionProgress = glassTouchProgress
+    val usesCardOptics = usesSettingsCardGlassOptics(scene) &&
+        renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
+    val cardTemperatureColor = settingsCardGlassTemperatureColor(
+        containerColor = containerColor,
+        accentColor = primaryColor,
+        params = cardGlass
     )
     val opacityFactor = when (scene) {
         SettingsSurfaceMaterialPolicy.Scene.PrimaryCard,
@@ -7035,21 +7560,104 @@ private fun Modifier.settingsSceneMaterial(
         SettingsSurfaceMaterialPolicy.Scene.OperationFeedback -> 1f
     }
     val effectiveFallbackAlpha = modifierFallbackAlpha * opacityFactor
+    val hazeState = LocalSettingsHazeState.current
+    val cardGlassEnabled = LocalSettingsCardGlassEnabled.current
+    val hazeActive = renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
+        cardGlassEnabled &&
+        hazeState != null &&
+        (usesCardOptics || (tokens.allowBlur && renderQuality > 0))
+    val activeHazeState = if (hazeActive) hazeState else null
+    val hazeStyle = if (usesCardOptics) {
+        rememberSettingsCardHazeStyle(
+            containerColor = containerColor,
+            accentColor = primaryColor,
+            params = cardGlass,
+            fallbackAlpha = effectiveFallbackAlpha
+        )
+    } else {
+        remember(
+            containerColor,
+            tokens,
+            renderQuality,
+            renderQualityFine,
+            effectiveFallbackAlpha,
+            miuixUi
+        ) {
+            val fineScale = renderQualityFine.coerceIn(
+                SettingsRenderMotionPolicy.MIN_PERCENT,
+                SettingsRenderMotionPolicy.MAX_PERCENT
+            ) / 100f
+            HazeStyle(
+                backgroundColor = if (miuixUi) Color.Transparent else containerColor,
+                tint = HazeTint(
+                    containerColor.copy(alpha = if (miuixUi) 0.18f else 0.12f)
+                ),
+                blurRadius = tokens.blurRadiusDp.times(fineScale).coerceAtLeast(3.5f).dp,
+                noiseFactor = (
+                    0.012f * settingsRenderQualityScale(renderQuality, renderQualityFine)
+                    ).coerceIn(0.0f, 0.025f),
+                fallbackTint = HazeTint(
+                    containerColor.copy(
+                        alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha
+                    )
+                )
+            )
+        }
+    }
     val fallback = when (renderer) {
         SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> containerColor.copy(alpha = effectiveFallbackAlpha)
-        SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha)
+        SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> if (usesCardOptics) {
+            cardTemperatureColor.copy(
+                alpha = SettingsCardGlassPolicy.fallbackAlpha(cardGlass) *
+                    effectiveFallbackAlpha
+            )
+        } else {
+            containerColor.copy(alpha = tokens.fallbackSurfaceAlpha * effectiveFallbackAlpha)
+        }
     }
-    val materialBase = clip(shape).background(fallback)
-    return materialBase
+    val materialBase = if (activeHazeState != null) {
+        Modifier.hazeEffect(state = activeHazeState, style = hazeStyle) {
+            // Keep the sampling edge tied to the surface shape while the content
+            // changes size. A second offscreen clip here makes Haze rebuild its
+            // buffer during every expansion frame.
+            blurredEdgeTreatment = BlurredEdgeTreatment(shape)
+        }
+    } else {
+        Modifier.background(fallback)
+    }
+
+    val cardShadow = if (usesCardOptics) {
+        Modifier.graphicsLayer {
+            this.shape = shape
+            clip = false
+            shadowElevation = SettingsCardGlassPolicy.shadowElevationDp(cardGlass).dp.toPx()
+            val shadowColor = Color.Black.copy(
+                alpha = SettingsCardGlassPolicy.shadowAlpha(cardGlass)
+            )
+            ambientShadowColor = shadowColor
+            spotShadowColor = shadowColor
+        }
+    } else {
+        Modifier
+    }
+
+    return this
+        .then(cardShadow)
+        .clip(shape)
+        .then(materialBase)
         .drawWithCache {
             val radius = tokens.cornerRadiusDp.dp.toPx()
-            val highlight = Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = tokens.highlightAlpha), Color.Transparent)
-            )
-            val primary = containerColor
-            val tertiary = if (containerColor.luminance() >= 0.5f) lerp(containerColor, Color.Black, 0.34f) else lerp(containerColor, Color.White, 0.34f)
             val border = when (renderer) {
-                SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> Color.White.copy(alpha = if (isLight) 0.16f else 0.09f)
+                SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass -> Color.White.copy(
+                    alpha = if (usesCardOptics) {
+                        SettingsCardGlassPolicy.borderAlpha(cardGlass) *
+                            if (isLight) 0.86f else 0.68f
+                    } else if (isLight) {
+                        0.12f
+                    } else {
+                        0.075f
+                    }
+                )
                 SettingsSurfaceMaterialPolicy.Renderer.FollowSolid -> outlineColor.copy(
                     alpha = if (miuixUi) {
                         tokens.borderAlpha.coerceAtMost(if (isLight) 0.10f else 0.14f)
@@ -7084,93 +7692,47 @@ private fun Modifier.settingsSceneMaterial(
                     )
                 )
             } else null
-            val frostedSheen = if (renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass) {
-                Brush.linearGradient(
-                    listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = frostedOptics.sheenAlpha),
-                        primaryColor.copy(alpha = frostedOptics.sheenAlpha * if (isLight) 0.38f else 0.52f),
-                        Color.Transparent
-                    ),
-                    start = Offset(-size.width * 0.10f, -size.height * 0.16f),
-                    end = Offset(size.width * 0.82f, size.height * 1.04f)
+            val frostedSoftening = if (usesCardOptics) {
+                val softness = SettingsCardGlassPolicy.backgroundSoftnessAlpha(cardGlass) *
+                    if (isLight) 0.52f else 0.40f
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to cardTemperatureColor.copy(alpha = softness),
+                        0.58f to cardTemperatureColor.copy(alpha = softness * 0.72f),
+                        1f to cardTemperatureColor.copy(alpha = softness * 0.42f)
+                    )
                 )
             } else null
-            val frostedTouchBloom = if (
-                renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
-                glassTouchProgress > 0.001f
-            ) {
-                Brush.radialGradient(
-                    listOf(
-                        Color.White.copy(alpha = glassTouchProgress * frostedOptics.touchBloomAlpha * if (isLight) 1.00f else 0.72f),
-                        primaryColor.copy(alpha = glassTouchProgress * frostedOptics.touchBloomAlpha * if (isLight) 0.42f else 0.60f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * glassTouchX, size.height * glassTouchY),
-                    radius = size.maxDimension * (0.30f + glassTouchProgress * 0.08f)
+            val highlightAlpha = if (usesCardOptics) {
+                SettingsCardGlassPolicy.highlightAlpha(cardGlass) *
+                    if (isLight) 0.90f else 0.72f
+            } else {
+                tokens.highlightAlpha * if (isLight) 0.80f else 0.60f
+            }
+            val topHighlight = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0f to Color.White.copy(alpha = highlightAlpha),
+                    0.14f to Color.White.copy(alpha = highlightAlpha * 0.34f),
+                    0.34f to Color.Transparent,
+                    1f to Color.Transparent
                 )
-            } else null
-            val frostedRim = if (renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass) {
-                Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = frostedOptics.rimAlpha * if (isLight) 1.00f else 0.74f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = if (isLight) 0.020f else 0.060f)
-                    ),
-                    start = Offset(size.width * 0.08f, 0f),
-                    end = Offset(size.width * 0.92f, size.height)
-                )
-            } else null
+            )
             onDrawBehind {
-                if (tokens.highlightAlpha > 0f) {
-                    drawRoundRect(highlight, cornerRadius = CornerRadius(radius, radius))
-                }
                 material3Tonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
                 miuixTonal?.let { drawRoundRect(it, cornerRadius = CornerRadius(radius, radius)) }
-                frostedSheen?.let {
-                    drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus)
+                frostedSoftening?.let {
+                    drawRoundRect(it, cornerRadius = CornerRadius(radius, radius))
                 }
-                frostedTouchBloom?.let {
-                    drawRoundRect(it, cornerRadius = CornerRadius(radius, radius), blendMode = BlendMode.Plus)
+                if (highlightAlpha > 0f) {
+                    drawRoundRect(topHighlight, cornerRadius = CornerRadius(radius, radius))
                 }
-                frostedRim?.let {
-                    drawRoundRect(
-                        it,
-                        style = Stroke(width = 0.92.dp.toPx()),
-                        cornerRadius = CornerRadius(radius, radius)
-                    )
-                }
-                drawRoundRect(border, style = Stroke(width = 1.dp.toPx()), cornerRadius = CornerRadius(radius, radius))
+                drawRoundRect(
+                    border,
+                    style = Stroke(width = if (usesCardOptics) 0.8.dp.toPx() else 1.dp.toPx()),
+                    cornerRadius = CornerRadius(radius, radius)
+                )
             }
         }
-        .then(
-            if (
-                renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass &&
-                motionSpeed != 0
-            ) {
-                Modifier.pointerInput(scene, renderQuality) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        fun updateTouch(position: Offset) {
-                            val width = size.width.coerceAtLeast(1)
-                            val height = size.height.coerceAtLeast(1)
-                            glassTouchX = (position.x / width).coerceIn(0f, 1f)
-                            glassTouchY = (position.y / height).coerceIn(0f, 1f)
-                        }
-                        updateTouch(down.position)
-                        glassPointerDown = true
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            updateTouch(change.position)
-                        } while (change.pressed)
-                        glassPointerDown = false
-                    }
-                }
-            } else {
-                Modifier
-            }
-        )
 }
 
 @Composable
@@ -7179,18 +7741,8 @@ private fun Modifier.settingsSecondarySurfaceMaterial(
     shape: Shape? = null
 ): Modifier {
     val resolvedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
-    val renderer = LocalSettingsSurfacePlan.current.secondaryRenderer
-    val tokens = SettingsSurfaceMaterialPolicy.tokens(
-        SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay,
-        LocalSettingsUiEngine.current,
-        renderer,
-        materialBlurPercent = LocalSettingsCardBlurPercent.current,
-        renderQuality = LocalSettingsRenderQuality.current
-    )
-    val stableCorner = tokens.cornerRadiusDp
     // Secondary popups/menus share the scene renderer: frosted surfaces use the page haze source,
     // dynamic glow uses the single page clock, and popups avoid creating extra material samplers.
-    // Brush.verticalGradient is applied inside settingsSceneMaterial with stableCorner-token geometry.
     return settingsSceneMaterial(
         scene = SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
         containerColor = containerColor,
@@ -7211,13 +7763,15 @@ private fun AlertDialog(
     val rendererToken = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
     val miuix = rendererToken.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val unifiedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     var dialogEntered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { dialogEntered = true }
     val enterProgress by animateFloatAsState(
         targetValue = if (dialogEntered) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = if (LocalSettingsMotionSpeed.current == 0) 1f else 0.78f,
-            stiffness = settingsMotionSpringStiffness(430f, LocalSettingsMotionSpeed.current),
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(430f, motionSpeed, motionFine),
             visibilityThreshold = 0.001f
         ),
         label = "settings-dialog-damped-enter"
@@ -7341,7 +7895,14 @@ private fun AnchoredChoiceItem(
             }
         },
         trailingIcon = {
-            if (selected) M3Text("✓", colors.primary, 18, FontWeight.Bold)
+            if (selected) {
+                IconifyImage(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = colors.primary,
+                    modifier = Modifier.size(20.dp),
+                    contentDescription = "已选择"
+                )
+            }
         },
         onClick = onClick,
         modifier = Modifier.heightIn(min = if (summary.isNullOrBlank()) ANCHORED_CHOICE_ITEM_MIN_HEIGHT else 56.dp)
@@ -7465,7 +8026,7 @@ private fun ConfigCategoryDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
-                                    painter = painterResource(R.drawable.ic_expand_line),
+                                    painter = painterResource(R.drawable.ic_iconify_expand_more),
                                     contentDescription = null,
                                     colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                                     modifier = Modifier
@@ -7582,11 +8143,19 @@ private suspend fun readFirstInstallPermissionState(
     imeRestartController: ShizukuImeRestartController
 ): FirstInstallPermissionState = withContext(Dispatchers.IO) {
     val shizuku = imeRestartController.permissionSnapshot()
+    // The permission page is an explicit status surface. Always re-run the probe here so a
+    // KernelSU grant made outside WeTyper is reflected immediately instead of using stale state.
+    val rootGranted = ShizukuImeRestartController.rootPermissionGranted(forceRefresh = true)
+    Log.i(
+        "WeTyperRoot",
+        "guide root probe result=$rootGranted shizukuRunning=${shizuku.serviceRunning} " +
+            "shizukuAuthorized=${shizuku.authorized}"
+    )
     FirstInstallPermissionState(
         androidReady = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         networkGranted = context.checkCallingOrSelfPermission(android.Manifest.permission.INTERNET) ==
             PackageManager.PERMISSION_GRANTED,
-        rootGranted = ShizukuImeRestartController.rootPermissionGranted(),
+        rootGranted = rootGranted,
         shizukuRunning = shizuku.serviceRunning,
         shizukuAuthorized = shizuku.authorized,
         shizukuError = shizuku.error
@@ -7668,6 +8237,10 @@ private fun FirstInstallGuideScreen(
     }
     val scrollState = rememberScrollState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycle = lifecycleOwner.lifecycle
+    var lifecycleStarted by remember(lifecycle) {
+        mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     var settledPage by remember { mutableIntStateOf(-1) }
     val safePage = currentPage.coerceIn(0, pages.lastIndex)
     val page = pages[safePage]
@@ -7705,7 +8278,13 @@ private fun FirstInstallGuideScreen(
     }
     LaunchedEffect(page.kind, permissionStatusRevision) {
         if (page.kind != FirstInstallGuidePageKind.Permissions) return@LaunchedEffect
-        permissionState = permissionState.copy(checkingPrivileges = true)
+        permissionState = permissionState.copy(
+            rootGranted = null,
+            shizukuRunning = false,
+            shizukuAuthorized = false,
+            shizukuError = null,
+            checkingPrivileges = true
+        )
         permissionState = readFirstInstallPermissionState(context, imeRestartController)
     }
     DisposableEffect(lifecycleOwner, page.kind) {
@@ -7729,6 +8308,14 @@ private fun FirstInstallGuideScreen(
             autoActivationRequested = true
             onAutoActivate()
         }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            lifecycleStarted = event == Lifecycle.Event.ON_START ||
+                lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
 
     val readRequirementMet = when (page.kind) {
@@ -7776,21 +8363,54 @@ private fun FirstInstallGuideScreen(
         else -> "设置已完成，可以进入 WeTyper。"
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        colors.primaryContainer.copy(alpha = 0.34f),
-                        colors.surface,
-                        colors.surfaceContainer.copy(alpha = 0.98f)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val dark = colors.background.luminance() < 0.5f
+        val guideFluidAlpha = if (dark) 0.94f else 0.82f
+        val guideFluidSpeed = if (dark) 0.62f else 0.58f
+        val guideFluidOffset = if (dark) 0.18f else 0.17f
+        val guideFluidProfile = if (dark) {
+            HyperOsFluidBackgroundProfile.Splash
+        } else {
+            HyperOsFluidBackgroundProfile.SplashLight
+        }
+
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            colors.primaryContainer.copy(alpha = if (dark) 0.28f else 0.34f),
+                            colors.surface,
+                            colors.surfaceContainer.copy(alpha = if (dark) 0.96f else 0.88f)
+                        )
                     )
                 )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
+        )
+        HyperOsFluidBackground(
+            modifier = Modifier
+                .matchParentSize()
+                .alpha(guideFluidAlpha),
+            playing = lifecycleStarted,
+            motionSpeed = guideFluidSpeed,
+            pointOffset = guideFluidOffset,
+            colorTransitionSeconds = 8.5f,
+            profile = guideFluidProfile
+        ) {}
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            colors.surface.copy(alpha = if (dark) 0.06f else 0.08f),
+                            colors.surface.copy(alpha = if (dark) 0.22f else 0.26f)
+                        )
+                    )
+                )
+        )
+
         val wide = maxWidth >= 720.dp || (maxWidth >= 600.dp && maxWidth > maxHeight)
         val guideMaxHeight = maxHeight
         val pagePadding = when {
@@ -7802,6 +8422,8 @@ private fun FirstInstallGuideScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = pagePadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -7888,6 +8510,7 @@ private fun FirstInstallGuideScreen(
                                         imeRestartController.requestPermissionExplicitly()
                                         onRefreshPermissionStatus()
                                     },
+                                    onOpenFrameworkScope = { openFrameworkScopeManager(context) },
                                     onOpenAppSettings = { openApplicationDetails(context) },
                                     onOpenInputSettings = { openInputMethodSettings(context) }
                                 )
@@ -7930,6 +8553,7 @@ private fun FirstInstallGuideScreen(
                                     imeRestartController.requestPermissionExplicitly()
                                     onRefreshPermissionStatus()
                                 },
+                                onOpenFrameworkScope = { openFrameworkScopeManager(context) },
                                 onOpenAppSettings = { openApplicationDetails(context) },
                                 onOpenInputSettings = { openInputMethodSettings(context) }
                             )
@@ -8006,9 +8630,104 @@ private fun openApplicationDetails(context: Context) {
     runCatching { context.startActivity(intent) }
 }
 
+private fun openFrameworkScopeManager(context: Context) {
+    val managerIntents = FRAMEWORK_MANAGER_PACKAGES.mapNotNull { packageName ->
+        runCatching {
+            context.packageManager.getLaunchIntentForPackage(packageName)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }.getOrNull()
+    }
+    val launchIntent = when (managerIntents.size) {
+        0 -> null
+        1 -> managerIntents.first()
+        else -> Intent.createChooser(managerIntents.first(), "选择模块框架")
+            .putExtra(Intent.EXTRA_INITIAL_INTENTS, managerIntents.drop(1).toTypedArray())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = launchIntent != null && runCatching {
+        context.startActivity(launchIntent)
+        true
+    }.getOrDefault(false)
+    if (!launched) {
+        android.widget.Toast.makeText(
+            context,
+            "未检测到可打开的 LSPosed、NPatch 或 LSPatch 管理器",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
 private fun openInputMethodSettings(context: Context) {
     runCatching {
         context.startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS))
+    }
+}
+
+@Composable
+private fun IconifyImage(
+    @DrawableRes drawableRes: Int,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
+) {
+    Image(
+        painter = painterResource(drawableRes),
+        contentDescription = contentDescription,
+        colorFilter = ColorFilter.tint(tint),
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+    )
+}
+
+private fun iconifyChoiceResource(label: String): Int? = when (label.trim()) {
+    "↓" -> R.drawable.ic_iconify_direction_down
+    "→" -> R.drawable.ic_iconify_direction_right
+    "↘" -> R.drawable.ic_iconify_direction_south_east
+    "↗" -> R.drawable.ic_iconify_direction_north_east
+    else -> null
+}
+
+@Composable
+private fun IconifyChoiceLabel(
+    label: String,
+    selected: Boolean,
+    colors: M3Palette,
+    textSizeSp: Int,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+    horizontalPadding: Dp = 0.dp
+) {
+    val tint = if (selected) colors.primary else colors.onSurfaceVariant
+    val directionIcon = iconifyChoiceResource(label)
+    Row(
+        modifier = modifier.padding(horizontal = horizontalPadding),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (directionIcon != null) {
+            IconifyImage(
+                drawableRes = directionIcon,
+                tint = tint,
+                modifier = Modifier.size((textSizeSp + 4).dp),
+                contentDescription = label
+            )
+        } else {
+            if (selected) {
+                IconifyImage(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = tint,
+                    modifier = Modifier.size((textSizeSp + 3).dp),
+                    contentDescription = "已选择"
+                )
+            }
+            M3Text(
+                text = label,
+                color = tint,
+                sizeSp = textSizeSp,
+                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = maxLines
+            )
+        }
     }
 }
 
@@ -8077,36 +8796,12 @@ private fun FirstInstallGuideKeyboardIcon(colors: M3Palette) {
             .border(1.dp, colors.primary.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(22.dp)) {
-            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val keyColor = colors.primary
-            drawRoundRect(
-                color = keyColor.copy(alpha = 0.95f),
-                topLeft = Offset(2.5.dp.toPx(), 5.dp.toPx()),
-                size = Size(17.dp.toPx(), 12.5.dp.toPx()),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                style = stroke
-            )
-            drawLine(
-                color = keyColor.copy(alpha = 0.82f),
-                start = Offset(5.8.dp.toPx(), 8.7.dp.toPx()),
-                end = Offset(16.2.dp.toPx(), 8.7.dp.toPx()),
-                strokeWidth = 1.7.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = keyColor.copy(alpha = 0.82f),
-                start = Offset(5.8.dp.toPx(), 12.dp.toPx()),
-                end = Offset(12.4.dp.toPx(), 12.dp.toPx()),
-                strokeWidth = 1.7.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawCircle(
-                color = keyColor.copy(alpha = 0.86f),
-                radius = 1.25.dp.toPx(),
-                center = Offset(16.2.dp.toPx(), 12.dp.toPx())
-            )
-        }
+        IconifyImage(
+            drawableRes = R.drawable.ic_topbar_keyboard,
+            tint = colors.primary,
+            modifier = Modifier.size(22.dp),
+            contentDescription = "键盘"
+        )
     }
 }
 
@@ -8182,6 +8877,7 @@ private fun FirstInstallGuidePageBody(
     onActivate: () -> Unit,
     onRefreshPermissionStatus: () -> Unit,
     onRequestShizukuPermission: () -> Unit,
+    onOpenFrameworkScope: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenInputSettings: () -> Unit
 ) {
@@ -8198,6 +8894,7 @@ private fun FirstInstallGuidePageBody(
             permissionState = permissionState,
             onRefreshPermissionStatus = onRefreshPermissionStatus,
             onRequestShizukuPermission = onRequestShizukuPermission,
+            onOpenFrameworkScope = onOpenFrameworkScope,
             onOpenAppSettings = onOpenAppSettings,
             onOpenInputSettings = onOpenInputSettings
         )
@@ -8291,6 +8988,7 @@ private fun FirstInstallGuidePermissionPage(
     permissionState: FirstInstallPermissionState,
     onRefreshPermissionStatus: () -> Unit,
     onRequestShizukuPermission: () -> Unit,
+    onOpenFrameworkScope: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenInputSettings: () -> Unit
 ) {
@@ -8314,9 +9012,13 @@ private fun FirstInstallGuidePermissionPage(
                 permissionState.checkingPrivileges -> "检测中"
                 permissionState.rootGranted == true -> "已授权"
                 permissionState.rootGranted == false -> "未授权"
-                else -> "未检测"
+                else -> "检查失败"
             },
-            statusColor = if (permissionState.rootGranted == true) colors.success else colors.primary,
+            statusColor = when {
+                permissionState.rootGranted == true -> colors.success
+                permissionState.rootGranted == false -> colors.primary
+                else -> colors.error
+            },
             actionText = "重新检测",
             onAction = onRefreshPermissionStatus
         )
@@ -8356,7 +9058,7 @@ private fun FirstInstallGuidePermissionPage(
             status = "需要确认",
             statusColor = colors.primary,
             actionText = "去确认",
-            onAction = onOpenAppSettings
+            onAction = onOpenFrameworkScope
         )
         PermissionStatusItem(
             colors = colors,
@@ -8480,7 +9182,7 @@ private fun FirstInstallGuideActivationPage(
             Spacer(Modifier.height(8.dp))
             OnboardingBodyText(
                 message,
-                if (message.startsWith("✅")) colors.success else colors.error,
+                colors.error,
                 maxLines = 3
             )
         }
@@ -8633,7 +9335,7 @@ private fun FirstInstallGuideHero(
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, Color.White.copy(alpha = if (dark) 0.07f else 0.32f))
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape),
@@ -8647,8 +9349,287 @@ private fun FirstInstallGuideHero(
                     motion = motionAmount
                 )
             }
+            FirstInstallGuideIconOverlay(
+                kind = page.kind,
+                colors = colors,
+                dark = dark,
+                motion = motionAmount,
+                maxWidth = maxWidth,
+                maxHeight = maxHeight
+            )
         }
     }
+}
+
+@Composable
+private fun FirstInstallGuideIconOverlay(
+    kind: FirstInstallGuidePageKind,
+    colors: M3Palette,
+    dark: Boolean,
+    motion: Float,
+    maxWidth: Dp,
+    maxHeight: Dp
+) {
+    val unit = minOf(maxWidth, maxHeight)
+    val badgeFill = if (dark) {
+        colors.surface.copy(alpha = 0.68f)
+    } else {
+        colors.surface.copy(alpha = 0.82f)
+    }
+    val badgeBorder = if (dark) {
+        Color.White.copy(alpha = 0.11f)
+    } else {
+        colors.outline.copy(alpha = 0.24f)
+    }
+    Box(Modifier.fillMaxSize()) {
+        when (kind) {
+            FirstInstallGuidePageKind.Welcome -> {
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_description,
+                    tint = colors.primary,
+                    centerX = 0.18f,
+                    centerY = 0.33f,
+                    size = unit * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = -0.0048f * motion,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_verified_user,
+                    tint = lerp(colors.primary, colors.success, 0.42f),
+                    centerX = 0.82f,
+                    centerY = 0.34f,
+                    size = unit * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = 0.006f * motion,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = colors.onPrimary,
+                    centerX = 0.7758f,
+                    centerY = 0.7932f,
+                    size = maxHeight * 0.058f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = -0.012f * motion
+                )
+            }
+            FirstInstallGuidePageKind.Terms -> {
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_description,
+                    tint = colors.primary,
+                    centerX = 0.22f,
+                    centerY = 0.38f,
+                    size = unit * 0.12f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_lock,
+                    tint = colors.primary,
+                    centerX = 0.78f,
+                    centerY = 0.34f,
+                    size = unit * 0.12f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = colors.onPrimary,
+                    centerX = 0.415f,
+                    centerY = 0.6543f,
+                    size = maxHeight * 0.044f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight
+                )
+            }
+            FirstInstallGuidePageKind.Permissions -> {
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_verified_user,
+                    tint = lerp(colors.primary, colors.success, 0.42f),
+                    centerX = 0.20f,
+                    centerY = 0.45f,
+                    size = unit * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check_circle,
+                    tint = colors.success,
+                    centerX = 0.80f,
+                    centerY = 0.42f,
+                    size = maxHeight * 0.078f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight
+                )
+                repeat(4) { index ->
+                    GuidePlainIcon(
+                        drawableRes = R.drawable.ic_iconify_check,
+                        tint = when (index) {
+                            0, 2 -> colors.success
+                            1 -> colors.primary
+                            else -> lerp(colors.primary, colors.success, 0.42f)
+                        },
+                        centerX = 0.3528f,
+                        centerY = 0.29095f + index * 0.1121f,
+                        size = maxHeight * 0.022f,
+                        maxWidth = maxWidth,
+                        maxHeight = maxHeight
+                    )
+                }
+            }
+            FirstInstallGuidePageKind.Activation -> {
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_key,
+                    tint = colors.primary,
+                    centerX = 0.23f,
+                    centerY = 0.31f,
+                    size = unit * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = 0.012f * motion,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_lock,
+                    tint = colors.primary,
+                    centerX = 0.79f,
+                    centerY = 0.57f,
+                    size = unit * 0.12f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = -0.006f * motion,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = colors.onPrimary,
+                    centerX = 0.43f,
+                    centerY = 0.6125f,
+                    size = maxHeight * 0.052f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = 0.0036f * motion
+                )
+            }
+            FirstInstallGuidePageKind.Disclaimer -> {
+                GuideIconBadge(
+                    drawableRes = R.drawable.ic_iconify_verified_user,
+                    tint = lerp(colors.primary, colors.success, 0.42f),
+                    centerX = 0.24f,
+                    centerY = 0.50f,
+                    size = unit * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    fill = badgeFill,
+                    border = badgeBorder
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check_circle,
+                    tint = colors.success,
+                    centerX = 0.78f,
+                    centerY = 0.38f,
+                    size = maxHeight * 0.072f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight
+                )
+            }
+            FirstInstallGuidePageKind.Complete -> {
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check_circle,
+                    tint = colors.success,
+                    centerX = 0.50f,
+                    centerY = 0.31f,
+                    size = maxHeight * 0.13f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = 0.012f * motion
+                )
+                GuidePlainIcon(
+                    drawableRes = R.drawable.ic_iconify_check,
+                    tint = colors.onPrimary,
+                    centerX = 0.7758f,
+                    centerY = 0.8276f,
+                    size = maxHeight * 0.040f,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    motionY = -0.012f * motion
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideIconBadge(
+    @DrawableRes drawableRes: Int,
+    tint: Color,
+    centerX: Float,
+    centerY: Float,
+    size: Dp,
+    maxWidth: Dp,
+    maxHeight: Dp,
+    fill: Color,
+    border: Color,
+    motionY: Float = 0f
+) {
+    val shape = RoundedCornerShape(26)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .offset(
+                x = maxWidth * centerX - size / 2f,
+                y = maxHeight * (centerY + motionY) - size / 2f
+            )
+            .clip(shape)
+            .background(fill)
+            .border(1.dp, border, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        IconifyImage(
+            drawableRes = drawableRes,
+            tint = tint,
+            modifier = Modifier.size(size * 0.52f),
+            contentDescription = null
+        )
+    }
+}
+
+@Composable
+private fun GuidePlainIcon(
+    @DrawableRes drawableRes: Int,
+    tint: Color,
+    centerX: Float,
+    centerY: Float,
+    size: Dp,
+    maxWidth: Dp,
+    maxHeight: Dp,
+    motionY: Float = 0f
+) {
+    IconifyImage(
+        drawableRes = drawableRes,
+        tint = tint,
+        modifier = Modifier
+            .size(size)
+            .offset(
+                x = maxWidth * centerX - size / 2f,
+                y = maxHeight * (centerY + motionY) - size / 2f
+            ),
+        contentDescription = null
+    )
 }
 
 private fun DrawScope.drawFirstInstallGuideBanner(
@@ -8665,31 +9646,20 @@ private fun DrawScope.drawFirstInstallGuideBanner(
         FirstInstallGuidePageKind.Welcome -> {
             drawGuideInputPanel(colors, dark, w * 0.23f, h * 0.17f + lift, w * 0.54f, h * 0.34f)
             drawGuideKeyboard(colors, dark, w * 0.18f, h * 0.58f - lift, w * 0.64f, h * 0.26f, primaryAction = true)
-            drawGuideDocumentBadge(colors, dark, Offset(w * 0.18f, h * 0.33f - lift * 0.4f), w * 0.13f)
-            drawGuideShieldBadge(colors, dark, Offset(w * 0.82f, h * 0.34f + lift * 0.5f), w * 0.13f)
         }
         FirstInstallGuidePageKind.Terms -> {
             drawGuideDocumentPanel(colors, dark, w * 0.25f, h * 0.17f, w * 0.50f, h * 0.58f, checkLine = true)
-            drawGuideDocumentBadge(colors, dark, Offset(w * 0.22f, h * 0.38f), w * 0.12f)
-            drawGuideLockBadge(colors, dark, Offset(w * 0.78f, h * 0.34f), w * 0.12f)
         }
         FirstInstallGuidePageKind.Permissions -> {
             drawGuideStatusPanel(colors, dark, w * 0.27f, h * 0.17f, w * 0.46f, h * 0.59f)
-            drawGuideShieldBadge(colors, dark, Offset(w * 0.20f, h * 0.45f), w * 0.13f)
-            drawGuideCheckCircle(colors, dark, Offset(w * 0.80f, h * 0.42f), w * 0.06f, filled = true)
         }
         FirstInstallGuidePageKind.Activation -> {
             drawGuideLicenseCard(colors, dark, w * 0.25f, h * 0.23f + lift * 0.3f, w * 0.50f, h * 0.50f)
-            drawGuideKeyBadge(colors, dark, Offset(w * 0.23f, h * 0.31f + lift), w * 0.13f)
-            drawGuideLockBadge(colors, dark, Offset(w * 0.79f, h * 0.57f - lift * 0.5f), w * 0.12f)
         }
         FirstInstallGuidePageKind.Disclaimer -> {
             drawGuideDocumentPanel(colors, dark, w * 0.30f, h * 0.22f, w * 0.42f, h * 0.50f, checkLine = false)
-            drawGuideShieldBadge(colors, dark, Offset(w * 0.24f, h * 0.50f), w * 0.13f)
-            drawGuideCheckCircle(colors, dark, Offset(w * 0.78f, h * 0.38f), w * 0.055f, filled = true)
         }
         FirstInstallGuidePageKind.Complete -> {
-            drawGuideCheckCircle(colors, dark, Offset(w * 0.50f, h * 0.31f + lift), w * 0.105f, filled = false)
             drawGuideInputPanel(colors, dark, w * 0.30f, h * 0.47f + lift * 0.3f, w * 0.40f, h * 0.20f, compact = true)
             drawGuideKeyboard(colors, dark, w * 0.21f, h * 0.68f - lift, w * 0.58f, h * 0.18f, primaryAction = true)
         }
@@ -8864,14 +9834,6 @@ private fun DrawScope.drawGuideKeyboard(
                 size = Size(keyWidth, rowHeight),
                 cornerRadius = CornerRadius(rowHeight * 0.32f, rowHeight * 0.32f)
             )
-            if (isAction) {
-                drawGuideCheckMark(
-                    color = colors.onPrimary,
-                    center = Offset(startX + index * (keyWidth + keyGap) + keyWidth * 0.50f, rowY + rowHeight * 0.52f),
-                    size = rowHeight * 0.32f,
-                    stroke = 2.dp.toPx()
-                )
-            }
         }
     }
 }
@@ -8909,12 +9871,6 @@ private fun DrawScope.drawGuideDocumentPanel(
             size = Size(width * 0.52f, checkH),
             cornerRadius = CornerRadius(checkH * 0.50f, checkH * 0.50f)
         )
-        drawGuideCheckMark(
-            color = colors.onPrimary,
-            center = Offset(left + width * 0.33f, top + height * 0.835f),
-            size = checkH * 0.28f,
-            stroke = 2.dp.toPx()
-        )
     }
 }
 
@@ -8939,12 +9895,6 @@ private fun DrawScope.drawGuideStatusPanel(
             color = dotColor.copy(alpha = 0.20f),
             radius = height * 0.045f,
             center = Offset(left + width * 0.18f, rowTop + height * 0.035f)
-        )
-        drawGuideCheckMark(
-            color = dotColor,
-            center = Offset(left + width * 0.18f, rowTop + height * 0.035f),
-            size = height * 0.030f,
-            stroke = 1.8.dp.toPx()
         )
         drawRoundRect(
             color = colors.onSurfaceVariant.copy(alpha = if (dark) 0.34f else 0.24f),
@@ -8992,204 +9942,6 @@ private fun DrawScope.drawGuideLicenseCard(
         topLeft = Offset(left + width * 0.25f, top + height * 0.70f),
         size = Size(width * 0.50f, checkH),
         cornerRadius = CornerRadius(checkH * 0.50f, checkH * 0.50f)
-    )
-    drawGuideCheckMark(
-        color = colors.onPrimary,
-        center = Offset(left + width * 0.36f, top + height * 0.765f),
-        size = checkH * 0.30f,
-        stroke = 2.dp.toPx()
-    )
-}
-
-private fun DrawScope.drawGuideFloatingCard(
-    colors: M3Palette,
-    dark: Boolean,
-    center: Offset,
-    size: Float,
-    content: DrawScope.(Float, Float, Float) -> Unit
-) {
-    val left = center.x - size / 2f
-    val top = center.y - size / 2f
-    drawGuideSoftCard(
-        colors = colors,
-        dark = dark,
-        left = left,
-        top = top,
-        width = size,
-        height = size,
-        radius = size * 0.26f,
-        fill = if (dark) Color(0xFF1F2D42) else Color.White
-    )
-    content(left, top, size)
-}
-
-private fun DrawScope.drawGuideDocumentBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
-    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
-        val pageLeft = left + card * 0.30f
-        val pageTop = top + card * 0.24f
-        val pageW = card * 0.40f
-        val pageH = card * 0.50f
-        drawRoundRect(
-            color = colors.primary.copy(alpha = 0.18f),
-            topLeft = Offset(pageLeft, pageTop),
-            size = Size(pageW, pageH),
-            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f)
-        )
-        repeat(3) { index ->
-            drawRoundRect(
-                color = colors.primary.copy(alpha = 0.58f),
-                topLeft = Offset(pageLeft + pageW * 0.20f, pageTop + pageH * (0.28f + index * 0.18f)),
-                size = Size(pageW * (0.58f - index * 0.09f), pageH * 0.055f),
-                cornerRadius = CornerRadius(pageH * 0.03f, pageH * 0.03f)
-            )
-        }
-        drawGuideCheckMark(
-            color = colors.success,
-            center = Offset(left + card * 0.68f, top + card * 0.70f),
-            size = card * 0.11f,
-            stroke = 2.dp.toPx()
-        )
-    }
-}
-
-private fun DrawScope.drawGuideShieldBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
-    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
-        val tealAccent = lerp(colors.primary, colors.success, 0.42f)
-        val shield = Path().apply {
-            moveTo(left + card * 0.50f, top + card * 0.22f)
-            lineTo(left + card * 0.72f, top + card * 0.32f)
-            lineTo(left + card * 0.66f, top + card * 0.62f)
-            quadraticTo(left + card * 0.50f, top + card * 0.78f, left + card * 0.34f, top + card * 0.62f)
-            lineTo(left + card * 0.28f, top + card * 0.32f)
-            close()
-        }
-        drawPath(shield, tealAccent.copy(alpha = if (dark) 0.36f else 0.24f))
-        drawPath(shield, tealAccent, style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round))
-        drawGuideCheckMark(
-            color = tealAccent,
-            center = Offset(left + card * 0.50f, top + card * 0.52f),
-            size = card * 0.11f,
-            stroke = 2.2.dp.toPx()
-        )
-    }
-}
-
-private fun DrawScope.drawGuideLockBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
-    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
-        val bodyLeft = left + card * 0.31f
-        val bodyTop = top + card * 0.46f
-        val bodyW = card * 0.38f
-        val bodyH = card * 0.26f
-        drawArc(
-            color = colors.primary,
-            startAngle = 202f,
-            sweepAngle = 136f,
-            useCenter = false,
-            topLeft = Offset(left + card * 0.35f, top + card * 0.23f),
-            size = Size(card * 0.30f, card * 0.34f),
-            style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round)
-        )
-        drawRoundRect(
-            color = colors.primary.copy(alpha = 0.22f),
-            topLeft = Offset(bodyLeft, bodyTop),
-            size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f)
-        )
-        drawRoundRect(
-            color = colors.primary,
-            topLeft = Offset(bodyLeft, bodyTop),
-            size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(card * 0.06f, card * 0.06f),
-            style = Stroke(width = 1.6.dp.toPx())
-        )
-        drawCircle(colors.primary, card * 0.025f, Offset(left + card * 0.50f, top + card * 0.59f))
-    }
-}
-
-private fun DrawScope.drawGuideKeyBadge(colors: M3Palette, dark: Boolean, center: Offset, size: Float) {
-    drawGuideFloatingCard(colors, dark, center, size) { left, top, card ->
-        val keyColor = colors.primary
-        val head = Offset(left + card * 0.36f, top + card * 0.42f)
-        drawCircle(
-            color = keyColor.copy(alpha = 0.18f),
-            radius = card * 0.13f,
-            center = head
-        )
-        drawCircle(
-            color = keyColor,
-            radius = card * 0.13f,
-            center = head,
-            style = Stroke(width = 2.2.dp.toPx())
-        )
-        drawLine(
-            color = keyColor,
-            start = Offset(left + card * 0.48f, top + card * 0.45f),
-            end = Offset(left + card * 0.72f, top + card * 0.58f),
-            strokeWidth = 3.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = keyColor,
-            start = Offset(left + card * 0.62f, top + card * 0.53f),
-            end = Offset(left + card * 0.58f, top + card * 0.64f),
-            strokeWidth = 2.4.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = keyColor,
-            start = Offset(left + card * 0.70f, top + card * 0.57f),
-            end = Offset(left + card * 0.66f, top + card * 0.69f),
-            strokeWidth = 2.4.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-private fun DrawScope.drawGuideCheckCircle(
-    colors: M3Palette,
-    dark: Boolean,
-    center: Offset,
-    radius: Float,
-    filled: Boolean
-) {
-    drawCircle(
-        color = colors.success.copy(alpha = if (dark) 0.18f else 0.14f),
-        radius = radius * 1.26f,
-        center = center
-    )
-    drawCircle(
-        color = if (filled) colors.success.copy(alpha = 0.18f) else Color.Transparent,
-        radius = radius,
-        center = center
-    )
-    drawCircle(
-        color = colors.success,
-        radius = radius,
-        center = center,
-        style = Stroke(width = maxOf(2.dp.toPx(), radius * 0.12f))
-    )
-    drawGuideCheckMark(
-        color = colors.success,
-        center = center,
-        size = radius * 0.43f,
-        stroke = maxOf(2.2.dp.toPx(), radius * 0.12f)
-    )
-}
-
-private fun DrawScope.drawGuideCheckMark(color: Color, center: Offset, size: Float, stroke: Float) {
-    drawLine(
-        color = color,
-        start = Offset(center.x - size * 0.90f, center.y - size * 0.02f),
-        end = Offset(center.x - size * 0.24f, center.y + size * 0.62f),
-        strokeWidth = stroke,
-        cap = StrokeCap.Round
-    )
-    drawLine(
-        color = color,
-        start = Offset(center.x - size * 0.24f, center.y + size * 0.62f),
-        end = Offset(center.x + size * 0.96f, center.y - size * 0.70f),
-        strokeWidth = stroke,
-        cap = StrokeCap.Round
     )
 }
 
@@ -9324,7 +10076,12 @@ private fun FirstInstallGuideChecklistItem(text: String, colors: M3Palette) {
                 .border(1.dp, colors.success.copy(alpha = 0.24f), SettingsSceneShapeTokens.Circle),
             contentAlignment = Alignment.Center
         ) {
-            M3Text("✓", colors.success, 13, FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center)
+            IconifyImage(
+                drawableRes = R.drawable.ic_iconify_check,
+                tint = colors.success,
+                modifier = Modifier.size(15.dp),
+                contentDescription = "已完成"
+            )
         }
         Spacer(Modifier.width(10.dp))
         OnboardingBodyText(text, colors.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 3)
@@ -9762,7 +10519,7 @@ private fun WebDavBackupCard(
                                 WebDavClientProvider.factory().download(config, store.loadPassword())
                             }
                             if (result.success && result.body != null) {
-                                val raw = String(result.body!!, Charsets.UTF_8)
+                                val raw = String(result.body, Charsets.UTF_8)
                                 val validation = WebDavBackupPolicy.validate(raw)
                                 if (validation != null) {
                                     status = validation
@@ -10038,7 +10795,7 @@ private fun ActivationDialog(
                 Spacer(Modifier.height(10.dp))
                 M3Text(
                     text = message,
-                    color = if (message.startsWith("✅")) colors.success else colors.error,
+                    color = colors.error,
                     sizeSp = 13,
                     maxLines = 3
                 )
@@ -10072,14 +10829,28 @@ private fun UpdateDialog(
         },
         title = {
             M3Text(
-                text = if (forceUpdate) "需要更新" else "发现新版本",
+                text = "发现新版本",
                 color = colors.onSurface,
                 sizeSp = 20,
                 weight = FontWeight.SemiBold
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                M3Text(
+                    text = updateInfo.message.ifBlank {
+                        if (forceUpdate) "当前版本已不再支持，请更新后继续使用。" else "新版本已可用。"
+                    },
+                    color = if (forceUpdate) colors.error else colors.onSurfaceVariant,
+                    sizeSp = 13,
+                    maxLines = 4
+                )
+                Spacer(Modifier.height(12.dp))
                 M3Text(
                     text = "当前版本：$currentLabel",
                     color = colors.onSurfaceVariant,
@@ -10091,25 +10862,17 @@ private fun UpdateDialog(
                         text = "最新版本：$latestLabel",
                         color = colors.onSurface,
                         sizeSp = 14,
-                        weight = FontWeight.Medium
+                        weight = FontWeight.SemiBold
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                M3Text(
-                    text = updateInfo.message.ifBlank {
-                        if (forceUpdate) "当前版本已不再支持，请更新后继续使用。" else "新版本已可用。"
-                    },
-                    color = if (forceUpdate) colors.error else colors.onSurfaceVariant,
-                    sizeSp = 13,
-                    maxLines = 4
-                )
                 if (updateInfo.changelog.isNotBlank()) {
-                    Spacer(Modifier.height(12.dp))
-                    M3Text(
-                        text = updateInfo.changelog,
-                        color = colors.onSurfaceVariant,
-                        sizeSp = 13,
-                        maxLines = 10
+                    Spacer(Modifier.height(16.dp))
+                    UpdateMarkdown(
+                        markdown = updateInfo.changelog,
+                        textColor = colors.onSurfaceVariant,
+                        accentColor = colors.primary,
+                        codeBackgroundColor = colors.onSurface.copy(alpha = 0.07f),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -10131,6 +10894,7 @@ private fun Header(
     colors: M3Palette,
     pageTitle: String,
     pageSubtitle: String,
+    isModulePage: Boolean,
     isActivated: Boolean,
     moduleUserEnabled: Boolean,
     moduleToggleInProgress: Boolean,
@@ -10179,18 +10943,18 @@ private fun Header(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (pageTitle == "关于") 58.dp else 54.dp)
+                    .heightIn(min = if (isModulePage) 58.dp else 54.dp)
             ) {
                 val actionClusterWidth = if (showModuleMenu) 92.dp else 44.dp
                 if (!searchExpanded) {
                     Column(
                         modifier = Modifier
-                            .align(if (pageTitle == "关于") Alignment.TopStart else Alignment.CenterStart)
+                            .align(if (isModulePage) Alignment.TopStart else Alignment.CenterStart)
                             .fillMaxWidth()
                             .padding(end = actionClusterWidth + 8.dp),
                         horizontalAlignment = Alignment.Start
                     ) {
-                        if (pageTitle == "关于") {
+                        if (isModulePage) {
                             AboutTitleBarIdentityActions(
                                 colors = colors,
                                 onOpenUrl = onOpenAboutUrl,
@@ -10248,12 +11012,12 @@ private fun Header(
                             .zIndex(2f)
                     } else {
                         Modifier
-                            .align(if (pageTitle == "关于") Alignment.TopEnd else Alignment.CenterEnd)
+                            .align(if (isModulePage) Alignment.TopEnd else Alignment.CenterEnd)
                             .width(actionClusterWidth)
                     }
                 )
             }
-            if (pageTitle == "关于") {
+            if (isModulePage) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -10273,18 +11037,25 @@ private fun Header(
                     )
                 }
             }
-            if (pageTitle != "关于") {
-                TopbarStatusCapsule(
-                    feedback = feedback,
-                    pulse = statusPulse,
-                    consumedPulse = consumedStatusPulse,
-                    colors = colors,
-                    moduleUserEnabled = moduleUserEnabled,
-                    moduleToggleInProgress = moduleToggleInProgress,
-                    onConsumed = onStatusConsumed,
-                    onToggleModuleEnabled = onToggleModuleEnabled,
-                    modifier = Modifier.widthIn(max = 520.dp).wrapContentWidth(Alignment.End).align(Alignment.End)
-                )
+            if (!isModulePage) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    TopbarStatusCapsule(
+                        feedback = feedback,
+                        pulse = statusPulse,
+                        consumedPulse = consumedStatusPulse,
+                        colors = colors,
+                        moduleUserEnabled = moduleUserEnabled,
+                        moduleToggleInProgress = moduleToggleInProgress,
+                        onConsumed = onStatusConsumed,
+                        onToggleModuleEnabled = onToggleModuleEnabled,
+                        modifier = Modifier
+                            .widthIn(max = 520.dp)
+                            .wrapContentWidth(Alignment.End)
+                    )
+                }
             }
         }
     }
@@ -10448,6 +11219,9 @@ private fun TopbarStatusCapsule(
     val shape = if (moduleToggleInProgress) SettingsSceneShapeTokens.Circle else SettingsSceneShapeTokens.Capsule
     Surface(
         modifier = modifier
+            .heightIn(min = 34.dp)
+            .widthIn(min = 34.dp)
+            .then(if (moduleToggleInProgress) Modifier.size(34.dp) else if (expanded || !moduleUserEnabled) Modifier.widthIn(min = 34.dp, max = 460.dp) else Modifier.wrapContentWidth())
             .settingsSceneMaterial(
                 SettingsSurfaceMaterialPolicy.Scene.TopbarCapsule,
                 when (effectiveKind) {
@@ -10460,10 +11234,6 @@ private fun TopbarStatusCapsule(
                 shape,
                 modifierFallbackAlpha = 0.52f
             )
-            .heightIn(min = 34.dp)
-            .widthIn(min = 34.dp)
-            .then(if (moduleToggleInProgress) Modifier.size(34.dp) else if (expanded || !moduleUserEnabled) Modifier.widthIn(min = 34.dp, max = 460.dp) else Modifier.wrapContentWidth())
-            .clip(shape)
             .semantics { role = Role.Button }
             .pointerInput(moduleToggleInProgress, moduleUserEnabled, feedback, lifecycleStarted) {
                 val pointerCoroutineScope = CoroutineScope(currentCoroutineContext())
@@ -10583,13 +11353,21 @@ private fun TopbarStatusCapsule(
                     SettingsTopbarStatusPolicy.Kind.Idle -> if (moduleUserEnabled) colors.onSurfaceVariant else colors.error
                     else -> colors.onSurfaceVariant
                 },
+                colors = colors,
                 modifier = Modifier.size(18.dp)
             )
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandHorizontally(expandFrom = Alignment.Start, animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)) +
-                    fadeIn(tween(160, easing = EaseOut)) + scaleIn(tween(180, easing = EaseOut), initialScale = 0.96f),
-                exit = shrinkHorizontally(shrinkTowards = Alignment.Start, animationSpec = tween(210, easing = EaseOut)) +
+                enter = expandHorizontally(
+                    expandFrom = Alignment.Start,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                ) +
+                    fadeIn(tween(160, easing = EaseOut)) +
+                    scaleIn(tween(180, easing = EaseOut), initialScale = 0.96f),
+                exit = shrinkHorizontally(
+                    shrinkTowards = Alignment.Start,
+                    animationSpec = tween(210, easing = EaseOut)
+                ) +
                     fadeOut(tween(120))
             ) {
                 M3Text(
@@ -10649,8 +11427,8 @@ private fun EdgeLoadingRing(
             ) <= 0f
         }.getOrDefault(false)
     }
-    var elapsedMillis by remember { mutableStateOf(0L) }
-    var smoothedProgress by remember { mutableStateOf(0f) }
+    var elapsedMillis by remember { mutableLongStateOf(0L) }
+    var smoothedProgress by remember { mutableFloatStateOf(0f) }
     val targetProgress = progress?.coerceIn(0f, 1f)
     LaunchedEffect(active, targetProgress, reduceMotion, view) {
         var lastFrame = 0L
@@ -10882,6 +11660,7 @@ private fun TopbarActionCluster(
 ) {
     val miuix = LocalSettingsUiEngine.current == 1
     val renderQuality = LocalSettingsRenderQuality.current
+    val renderQualityFine = LocalSettingsRenderQualityFine.current
     val glassChrome = LocalSettingsBackgroundEnabled.current &&
         LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
     val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
@@ -10904,8 +11683,16 @@ private fun TopbarActionCluster(
                         style = HazeStyle(
                             backgroundColor = colors.surface,
                             tint = HazeTint(colors.surface.copy(alpha = (if (miuix) 0.28f else 0.42f) * opacityFactor)),
-                            blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(if (miuix) 18 else 24, renderQuality).dp,
-                            noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
+                            blurRadius = (
+                                SettingsBlurPreferencePolicy.chromeBlurDp(if (miuix) 18 else 24, renderQuality) *
+                                    renderQualityFine.coerceIn(
+                                        SettingsRenderMotionPolicy.MIN_PERCENT,
+                                        SettingsRenderMotionPolicy.MAX_PERCENT
+                                    ) / 100f
+                                ).coerceAtLeast(1f).dp,
+                            noiseFactor = (
+                                0.04f * settingsRenderQualityScale(renderQuality, renderQualityFine)
+                                ).coerceIn(0.0f, 0.08f),
                             fallbackTint = HazeTint(colors.surface.copy(alpha = (if (miuix) 0.88f else 0.94f) * opacityFactor))
                         )
                     )
@@ -11006,6 +11793,7 @@ private fun TitlebarSearchAffordance(
                 UnifiedTopbarLineIcon(
                     kind = TopbarLineIconKind.Search,
                     color = colors.primary,
+                    colors = colors,
                     modifier = Modifier.size(19.dp)
                 )
                 Spacer(Modifier.width(6.dp))
@@ -11051,7 +11839,12 @@ private fun TitlebarSearchAffordance(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    M3Text("×", colors.onSurfaceVariant, 18, FontWeight.Medium)
+                    IconifyImage(
+                        drawableRes = R.drawable.ic_iconify_close,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                        contentDescription = "关闭"
+                    )
                 }
             }
         } else {
@@ -11065,6 +11858,7 @@ private fun TitlebarSearchAffordance(
                 UnifiedTopbarLineIcon(
                     kind = TopbarLineIconKind.Search,
                     color = colors.primary,
+                    colors = colors,
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -11142,17 +11936,29 @@ private enum class TopbarLineIconKind {
 private fun UnifiedTopbarLineIcon(
     kind: TopbarLineIconKind,
     color: Color,
+    colors: M3Palette,
     modifier: Modifier = Modifier
 ) {
     val iconRes = when (kind) {
-        TopbarLineIconKind.Search -> R.drawable.ic_topbar_search
-        TopbarLineIconKind.Tune -> R.drawable.ic_topbar_tune
+        TopbarLineIconKind.Search -> R.drawable.ic_iconify_search
+        TopbarLineIconKind.Tune -> R.drawable.ic_iconify_tune
         TopbarLineIconKind.StatusIdle -> R.drawable.ic_topbar_keyboard
         // Saving/loading has no center glyph of its own. Real operation progress is edge-only.
         TopbarLineIconKind.StatusSaving -> R.drawable.ic_topbar_keyboard
-        TopbarLineIconKind.StatusSaved -> R.drawable.ic_topbar_done
-        TopbarLineIconKind.StatusError -> R.drawable.ic_topbar_warning
-        TopbarLineIconKind.StatusReload -> R.drawable.ic_topbar_refresh
+        TopbarLineIconKind.StatusSaved -> R.drawable.ic_iconify_check
+        TopbarLineIconKind.StatusError -> R.drawable.ic_iconify_warning
+        TopbarLineIconKind.StatusReload -> R.drawable.ic_iconify_refresh
+    }
+    if (kind == TopbarLineIconKind.Search || kind == TopbarLineIconKind.Tune) {
+        SettingsMaterialIcon(
+            drawableRes = iconRes,
+            params = LocalSettingsIconMaterial.current,
+            colors = colors,
+            modifier = modifier.graphicsLayer {
+                alpha = color.alpha.coerceIn(0f, 1f)
+            }
+        )
+        return
     }
     Image(
         painter = painterResource(iconRes),
@@ -11179,6 +11985,7 @@ private fun ModuleMenuAnchor(
 ) {
     val buttonShape = SettingsSceneShapeTokens.Capsule
     val renderQuality = LocalSettingsRenderQuality.current
+    val renderQualityFine = LocalSettingsRenderQualityFine.current
     val useStandaloneGlass = !embedded && LocalSettingsEffectiveSurfaceRenderer.current == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
     val opacityFactor = settingsCardOpacityFactor()
     Box(
@@ -11194,8 +12001,16 @@ private fun ModuleMenuAnchor(
                             style = HazeStyle(
                                 backgroundColor = colors.surface,
                                 tint = HazeTint(colors.surface.copy(alpha = 0.34f * opacityFactor)),
-                                blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(22, renderQuality).dp,
-                                noiseFactor = (0.04f * settingsRenderQualityScale(renderQuality)).coerceIn(0.0f, 0.08f),
+                                blurRadius = (
+                                    SettingsBlurPreferencePolicy.chromeBlurDp(22, renderQuality) *
+                                        renderQualityFine.coerceIn(
+                                            SettingsRenderMotionPolicy.MIN_PERCENT,
+                                            SettingsRenderMotionPolicy.MAX_PERCENT
+                                        ) / 100f
+                                    ).coerceAtLeast(1f).dp,
+                                noiseFactor = (
+                                    0.04f * settingsRenderQualityScale(renderQuality, renderQualityFine)
+                                    ).coerceIn(0.0f, 0.08f),
                                 fallbackTint = HazeTint(colors.surface.copy(alpha = 0.86f * opacityFactor))
                             )
                         )
@@ -11209,6 +12024,7 @@ private fun ModuleMenuAnchor(
         UnifiedTopbarLineIcon(
             kind = TopbarLineIconKind.Tune,
             color = colors.primary,
+            colors = colors,
             modifier = Modifier.size(22.dp)
         )
         DropdownMenu(
@@ -11326,6 +12142,8 @@ private fun KeyboardPreviewToolbar(
     onLayoutSelect: (Int) -> Unit,
     onToggleQwertyLanguage: () -> Unit
 ) {
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     ToolboxItemSurface(colors = colors, modifier = modifier, soft = true) {
         Row(
             modifier = Modifier
@@ -11352,8 +12170,24 @@ private fun KeyboardPreviewToolbar(
             }
             AnimatedVisibility(
                 visible = selectedLayout == 0,
-                enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f)) + fadeIn(tween(120)),
-                exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = tween(120)) + fadeOut(tween(90))
+                enter = expandHorizontally(
+                    expandFrom = Alignment.End,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(520f, motionSpeed, motionFine)
+                    )
+                ) + fadeIn(
+                    tween(settingsMotionDuration(120, motionSpeed, motionFine), easing = EaseOut)
+                ),
+                exit = shrinkHorizontally(
+                    shrinkTowards = Alignment.End,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(520f, motionSpeed, motionFine)
+                    )
+                ) + fadeOut(
+                    tween(settingsMotionDuration(90, motionSpeed, motionFine), easing = EaseOut)
+                )
             ) {
                 val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current)
                 Row(
@@ -11471,14 +12305,13 @@ private fun InlineSegmentedTabs(
                     .clickable { onSelect(index) },
                 contentAlignment = Alignment.Center
             ) {
-                M3Text(
-                    text = if (selected) "✓ $label" else label,
-                    color = if (selected) colors.primary else colors.onSurfaceVariant,
-                    sizeSp = if (labels.size >= 4) 12 else if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 13 else 14,
-                    weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                IconifyChoiceLabel(
+                    label = label,
+                    selected = selected,
+                    colors = colors,
+                    textSizeSp = if (labels.size >= 4) 12 else if (token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX) 13 else 14,
                     modifier = Modifier.padding(horizontal = if (labels.size >= 4) 6.dp else 8.dp, vertical = 10.dp),
-                    maxLines = 1,
-                    textAlign = TextAlign.Center
+                    maxLines = 1
                 )
             }
         }
@@ -11489,10 +12322,140 @@ private fun InlineSegmentedTabs(
 private fun FloatingSettingsBottomBar(
     labels: List<String>,
     selectedIndex: Int,
-    animatedSelectedPosition: Float,
     colors: M3Palette,
     effectType: Int,
     visible: Boolean,
+    modifier: Modifier = Modifier,
+    onCollapseExpandedGroups: (Int) -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    if (!visible || labels.isEmpty()) return
+
+    val safeEffect = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effectType)
+    val hazeState = LocalSettingsHazeState.current
+    val hasHazeSource = hazeState != null
+    val renderer = if (safeEffect == SETTINGS_BOTTOM_BAR_LIQUID_GLASS) {
+        if (hasHazeSource) "liquid_haze" else "liquid_haze_fallback"
+    } else {
+        "legacy"
+    }
+    LaunchedEffect(safeEffect, renderer, hasHazeSource) {
+        Log.i(
+            "WeTyperLiquidGlass",
+                "bottom_bar_renderer requested=$effectType effective=$safeEffect " +
+                "renderer=$renderer haze=$hasHazeSource " +
+                "api=${Build.VERSION.SDK_INT}"
+        )
+    }
+    if (safeEffect == SETTINGS_BOTTOM_BAR_LIQUID_GLASS) {
+        LiquidGlassSettingsBottomBar(
+            labels = labels,
+            selectedIndex = selectedIndex,
+            colors = colors,
+            hazeState = hazeState,
+            modifier = modifier,
+            onCollapseExpandedGroups = onCollapseExpandedGroups,
+            onSelect = onSelect
+        )
+    } else {
+        LegacyFloatingSettingsBottomBar(
+            labels = labels,
+            selectedIndex = selectedIndex,
+            animatedSelectedPosition = selectedIndex.toFloat(),
+            colors = colors,
+            effectType = safeEffect,
+            modifier = modifier,
+            onCollapseExpandedGroups = onCollapseExpandedGroups,
+            onSelect = onSelect
+        )
+    }
+}
+
+@Composable
+private fun LiquidGlassSettingsBottomBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    colors: M3Palette,
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    onCollapseExpandedGroups: (Int) -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val glass = FloatingBottomBarGlassPolicy.sanitize(LocalSettingsBottomBarGlass.current)
+
+    FloatingBottomBar(
+        items = labels,
+        selectedIndex = { selectedIndex.coerceIn(0, labels.lastIndex) },
+        onSelected = { index ->
+            haptic.performHapticFeedback(ComposeHapticFeedbackType.ContextClick)
+            onSelect(index.coerceIn(0, labels.lastIndex))
+        },
+        hazeState = hazeState,
+        modifier = modifier,
+        mode = FloatingBottomBarMode.LiquidGlass,
+        onSelectedTabTap = { index ->
+            onCollapseExpandedGroups(index.coerceIn(0, labels.lastIndex))
+        },
+        onTabLongPress = { index ->
+            haptic.performHapticFeedback(ComposeHapticFeedbackType.LongPress)
+            onCollapseExpandedGroups(index.coerceIn(0, labels.lastIndex))
+            true
+        },
+        liquidGlassBlurRadius = FloatingBottomBarGlassPolicy.blurRadiusDp(glass).dp,
+        liquidGlassTintAlpha = FloatingBottomBarGlassPolicy.tintAlpha(glass),
+        liquidGlassHighlightAlpha = FloatingBottomBarGlassPolicy.highlightAlpha(glass),
+        liquidGlassEdgeAlpha = FloatingBottomBarGlassPolicy.edgeAlpha(glass),
+        liquidGlassShadowAlpha = FloatingBottomBarGlassPolicy.shadowAlpha(glass),
+        liquidGlassColorBlendAlpha = FloatingBottomBarGlassPolicy.colorBlendAlpha(glass),
+        liquidGlassIndicatorAlpha = FloatingBottomBarGlassPolicy.indicatorAlpha(glass),
+        liquidGlassIndicatorSoftness =
+            FloatingBottomBarGlassPolicy.indicatorSoftnessAlpha(glass),
+        liquidGlassRefraction = FloatingBottomBarGlassPolicy.refractionFactor(glass),
+        liquidGlassCapsuleStretchScaleX =
+            FloatingBottomBarGlassPolicy.capsuleStretchScaleX(glass),
+        liquidGlassCapsulePressedScaleY =
+            FloatingBottomBarGlassPolicy.capsulePressedScaleY(glass),
+        liquidGlassHighlightFollow =
+            FloatingBottomBarGlassPolicy.highlightFollowFactor(glass),
+        liquidGlassPanelElasticity =
+            FloatingBottomBarGlassPolicy.panelElasticityFactor(glass),
+        liquidGlassResponseStiffness = FloatingBottomBarGlassPolicy.responseStiffness(glass),
+        liquidGlassDampingRatio = FloatingBottomBarGlassPolicy.dampingRatio(glass),
+        colors = FloatingBottomBarDefaults.colors(
+            containerColor = colors.surfaceContainer,
+            indicatorColor = colors.primary,
+            contentColor = colors.onSurfaceVariant,
+            activeContentColor = colors.primary
+        ),
+        iconContent = { label, index, selected ->
+            SettingsBottomTabIcon(
+                kind = settingsBottomTabIconKind(index, label),
+                color = LocalContentColor.current,
+                selected = selected,
+                colors = colors,
+                modifier = Modifier.size(22.dp)
+            )
+        },
+        labelContent = { label, _, selected ->
+            M3Text(
+                text = label,
+                color = LocalContentColor.current,
+                sizeSp = 12,
+                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    )
+}
+
+@Composable
+private fun LegacyFloatingSettingsBottomBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    animatedSelectedPosition: Float,
+    colors: M3Palette,
+    effectType: Int,
     modifier: Modifier = Modifier,
     onCollapseExpandedGroups: (Int) -> Unit,
     onSelect: (Int) -> Unit
@@ -11652,7 +12615,6 @@ private fun FloatingSettingsBottomBar(
         val leadPx = if (pull < 0f) -stretchPx * 0.36f else 0f
         val indicatorBase = Modifier
             .align(Alignment.CenterStart)
-            // The parent owns vertical centering; this offset only follows horizontal selection motion.
             .offset { IntOffset((indicatorGeometry.leftPx + leadPx).roundToInt(), 0) }
             .width(with(density) { (indicatorGeometry.widthPx + stretchPx).toDp() })
             .height(bottomBarGeometry.capsuleHeightDp.dp)
@@ -11746,6 +12708,7 @@ private fun FloatingSettingsBottomBar(
                     selected = visualSelectedIndex == index,
                     iconKind = settingsBottomTabIconKind(index, label),
                     label = label,
+                    colors = colors,
                     contentAlpha = 1f,
                     contentColor = contentColor,
                     selectedContentColor = selectedContentColor,
@@ -11774,10 +12737,64 @@ private fun FloatingSettingsBottomBar(
     }
 }
 
-
-private fun bottomBarEffectLabel(effect: Int): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
+private fun bottomBarEffectLabel(effect: Int): String = when (SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effect)) {
     SETTINGS_BOTTOM_BAR_FROSTED_GLASS -> "毛玻璃"
+    SETTINGS_BOTTOM_BAR_LIQUID_GLASS -> "液态玻璃"
     else -> "实色"
+}
+
+@Composable
+private fun CardEffectDialog(
+    expanded: Boolean,
+    selected: Int,
+    uiEngine: Int,
+    colors: M3Palette,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    if (!expanded) return
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
+    val options = listOf(
+        SETTINGS_INTERFACE_EFFECT_FOLLOW_SOLID to ("实色" to "使用当前主题的实色卡片层级"),
+        SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS to ("毛玻璃" to "采样设置页背景并应用独立卡片模糊")
+    )
+    val menuProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            settingsMotionDuration(220, motionSpeed, motionFine),
+            easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+        ),
+        label = "settings-card-effect-dialog"
+    )
+    AnchoredChoiceMenu(
+        expanded = expanded,
+        colors = colors,
+        onDismiss = onDismiss,
+        minWidth = 260.dp,
+        maxWidth = 340.dp,
+        modifier = Modifier.graphicsLayer {
+            val settle = 1f - menuProgress
+            translationY = 12.dp.toPx() * settle * settle
+            scaleX = 0.968f + 0.032f * menuProgress
+            scaleY = 0.970f + 0.030f * menuProgress
+            alpha = 0.70f + 0.30f * menuProgress
+        }
+    ) {
+        options.forEach { (effectValue, option) ->
+            val (title, summary) = option
+            AnchoredChoiceItem(
+                title = title,
+                summary = summary,
+                colors = colors,
+                selected = selected == effectValue,
+                onClick = {
+                    onSelect(effectValue)
+                    onDismiss()
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -11790,6 +12807,8 @@ private fun BottomBarEffectDialog(
     onSelect: (Int) -> Unit
 ) {
     if (!expanded) return
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     val solidSummary = if (uiEngine.coerceIn(0, 1) == SettingsThemeRendererPolicy.ENGINE_MIUI_X) {
         "使用 MIUI X 的实色层级、动态取色与圆润控件规范"
     } else {
@@ -11797,12 +12816,13 @@ private fun BottomBarEffectDialog(
     }
     val options = listOf(
         SETTINGS_BOTTOM_BAR_FOLLOW_TONAL to ("实色" to solidSummary),
-        SETTINGS_BOTTOM_BAR_FROSTED_GLASS to ("毛玻璃" to "使用独立毛玻璃模糊、高光与可读性保护")
+        SETTINGS_BOTTOM_BAR_FROSTED_GLASS to ("毛玻璃" to "保留原有的毛玻璃底栏与交互效果"),
+        SETTINGS_BOTTOM_BAR_LIQUID_GLASS to ("液态玻璃" to "新增液态玻璃底栏，实时采样页面背景并响应拖动")
     )
     val menuProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = tween(
-            settingsMotionDuration(220, LocalSettingsMotionSpeed.current),
+            settingsMotionDuration(220, motionSpeed, motionFine),
             easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
         ),
         label = "settings-bottom-bar-dialog"
@@ -11837,183 +12857,1835 @@ private fun BottomBarEffectDialog(
     }
 }
 
-private fun interfaceEffectStrengthSummary(
-    effect: Int,
-    cardBlurPercent: Int,
-    solidOpacity: Int
-): String = when (SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)) {
-    SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> "卡片与对话框模糊 $cardBlurPercent%"
-    else -> "实色卡片不透明度 $solidOpacity/255"
-}
-
 @Composable
 private fun SettingsInterfaceEffectCard(
     modifier: Modifier = Modifier,
     effect: Int,
-    effectiveRenderer: SettingsSurfaceMaterialPolicy.Renderer,
+    cardEffect: Int,
     uiEngine: Int,
-    cardBlurPercent: Int,
-    solidOpacity: Int,
     renderQuality: Int,
     motionSpeed: Int,
+    renderMotion: SettingsRenderMotionPolicy.Params,
     colors: M3Palette,
+    expanded: Boolean,
     menuExpanded: Boolean,
-    strengthExpanded: Boolean,
+    cardMenuExpanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onMenuExpandedChange: (Boolean) -> Unit,
-    onStrengthExpandedChange: (Boolean) -> Unit,
+    onCardMenuExpandedChange: (Boolean) -> Unit,
+    iconMaterial: SettingsIconMaterialPolicy.Params,
+    cardGlass: SettingsCardGlassPolicy.Params,
+    cardGlassExpanded: Boolean,
+    onCardGlassExpandedChange: (Boolean) -> Unit,
+    iconMaterialExpanded: Boolean,
+    onIconMaterialExpandedChange: (Boolean) -> Unit,
+    bottomBarGlass: FloatingBottomBarGlassPolicy.Params,
+    bottomBarGlassExpanded: Boolean,
+    onBottomBarGlassExpandedChange: (Boolean) -> Unit,
+    renderMotionExpanded: Boolean,
+    onRenderMotionExpandedChange: (Boolean) -> Unit,
     onEffectSelect: (Int) -> Unit,
-    onCardBlurChange: (Int) -> Unit,
-    onCardBlurDragEnd: () -> Unit,
-    onSolidOpacityChange: (Int) -> Unit,
-    onSolidOpacityDragEnd: () -> Unit,
+    onCardEffectSelect: (Int) -> Unit,
+    onCardGlassChange: (SettingsCardGlassPolicy.Params) -> Unit,
+    onCardGlassCommit: (SettingsCardGlassPolicy.Params) -> Unit,
+    onIconMaterialChange: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onIconMaterialCommit: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onBottomBarGlassChange: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onBottomBarGlassCommit: (FloatingBottomBarGlassPolicy.Params) -> Unit,
     onRenderQualitySelect: (Int) -> Unit,
-    onMotionSpeedSelect: (Int) -> Unit
+    onMotionSpeedSelect: (Int) -> Unit,
+    onRenderMotionChange: (SettingsRenderMotionPolicy.Params) -> Unit,
+    onRenderMotionCommit: (SettingsRenderMotionPolicy.Params) -> Unit
 ) {
-    val motionSpeed = LocalSettingsMotionSpeed.current
-    val safeEffect = SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(effect)
-    ToolboxItemSurface(colors = colors, modifier = modifier) {
+    val activeMotionSpeed = LocalSettingsMotionSpeed.current
+    val activeMotionFine = LocalSettingsMotionFine.current
+    val safeEffect = SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(effect)
+    val safeCardEffect = SettingsSurfaceMaterialPolicy.sanitizeCardEffect(cardEffect)
+    val safeCardGlass = SettingsCardGlassPolicy.sanitize(cardGlass)
+    val safeIconMaterial = SettingsIconMaterialPolicy.sanitize(iconMaterial)
+    val safeBottomBarGlass = FloatingBottomBarGlassPolicy.sanitize(bottomBarGlass)
+    val safeRenderMotion = SettingsRenderMotionPolicy.sanitize(renderMotion)
+    val sectionRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(
+                560f,
+                activeMotionSpeed,
+                activeMotionFine
+            )
+        ),
+        label = "settings-interface-effect-chevron"
+    )
+    val cardGlassRotation by animateFloatAsState(
+        targetValue = if (cardGlassExpanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(
+                560f,
+                activeMotionSpeed,
+                activeMotionFine
+            )
+        ),
+        label = "settings-card-glass-chevron"
+    )
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        ToolboxItemSurface(colors = colors, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onMenuExpandedChange(true) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
-                        M3Text("界面效果", colors.onSurface, 16, FontWeight.SemiBold)
-                        Spacer(Modifier.height(3.dp))
-                        M3Text(bottomBarEffectLabel(safeEffect), colors.onSurfaceVariant, 12, maxLines = 2)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onExpandedChange(!expanded) }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (expanded) "收起界面效果" else "展开界面效果"
                     }
-                    M3Text("更改", colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
-                }
-                BottomBarEffectDialog(
-                    expanded = menuExpanded,
-                    selected = safeEffect,
-                    uiEngine = uiEngine,
-                    colors = colors,
-                    onDismiss = { onMenuExpandedChange(false) },
-                    onSelect = onEffectSelect
-                )
-            }
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                M3Divider(colors)
-                Spacer(Modifier.height(12.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val controlsSideBySide = maxWidth >= 520.dp
-                    if (controlsSideBySide) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            SettingsInlineSegmentedControl(
-                                title = "渲染效果质量",
-                                summary = SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)],
-                                labels = listOf("效率", "均衡", "精致"),
-                                selectedIndex = renderQuality,
-                                colors = colors,
-                                modifier = Modifier.weight(1f),
-                                onSelect = onRenderQualitySelect
-                            )
-                            SettingsInlineSegmentedControl(
-                                title = "动画速率",
-                                summary = SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)],
-                                labels = listOf("快速", "均衡", "优雅"),
-                                selectedIndex = motionSpeed,
-                                colors = colors,
-                                modifier = Modifier.weight(1f),
-                                onSelect = onMotionSpeedSelect
-                            )
-                        }
-                    } else {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            SettingsInlineSegmentedControl("渲染效果质量", SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)], listOf("效率", "均衡", "精致"), renderQuality, colors, Modifier.fillMaxWidth(), onRenderQualitySelect)
-                            SettingsInlineSegmentedControl("动画速率", SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)], listOf("快速", "均衡", "优雅"), motionSpeed, colors, Modifier.fillMaxWidth(), onMotionSpeedSelect)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                M3Divider(colors)
-                Spacer(Modifier.height(8.dp))
-                val iconRotation by animateFloatAsState(
-                    targetValue = if (strengthExpanded) 180f else 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = settingsMotionSpringStiffness(520f, motionSpeed)
-                    ),
-                    label = "settings-interface-effect-strength-chevron"
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
-                        .clickable { onStrengthExpandedChange(!strengthExpanded) }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (strengthExpanded) "收起效果强度" else "展开效果强度"
-                        }
-                        .padding(horizontal = 2.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
-                        M3Text("效果强度", colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
-                        Spacer(Modifier.height(2.dp))
-                        M3Text(
-                            interfaceEffectStrengthSummary(safeEffect, cardBlurPercent, solidOpacity),
-                            colors.onSurfaceVariant,
-                            12,
-                            maxLines = 3
-                        )
-                    }
-                    Image(
-                        painter = painterResource(R.drawable.ic_expand_line),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
-                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                    M3Text("界面效果", colors.onSurface, 16, FontWeight.SemiBold)
+                    Spacer(Modifier.height(3.dp))
+                    M3Text(
+                        "卡片：${bottomBarEffectLabel(safeCardEffect)} · 底栏：${bottomBarEffectLabel(safeEffect)}",
+                        colors.onSurfaceVariant,
+                        12,
+                        maxLines = 2
                     )
                 }
-                AnimatedVisibility(
-                    visible = strengthExpanded,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(tween(settingsMotionDuration(160, motionSpeed), easing = EaseOut)),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(settingsMotionDuration(100, motionSpeed), easing = EaseOut))
+                Image(
+                    painter = painterResource(R.drawable.ic_iconify_expand_more),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = sectionRotation }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(
+                            560f,
+                            activeMotionSpeed,
+                            activeMotionFine
+                        )
+                    )
+                ) + fadeIn(
+                    tween(
+                        settingsMotionDuration(150, activeMotionSpeed, activeMotionFine),
+                        easing = EaseOut
+                    )
+                ),
+                exit = shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = spring(
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(
+                            560f,
+                            activeMotionSpeed,
+                            activeMotionFine
+                        )
+                    )
+                ) + fadeOut(
+                    tween(
+                        settingsMotionDuration(100, activeMotionSpeed, activeMotionFine),
+                        easing = EaseOut
+                    )
+                )
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        AnimatedContent(targetState = safeEffect, label = "settings-interface-effect-controls") { mode ->
-                            when (mode) {
-                                SETTINGS_INTERFACE_EFFECT_FROSTED_GLASS -> Column(Modifier.fillMaxWidth()) {
-                                    M3Text("卡片与对话框模糊 · $cardBlurPercent%", colors.onSurface, 14, FontWeight.Medium)
-                                    Spacer(Modifier.height(3.dp))
-                                    M3Text("只作用于主卡片、展开内容和二级对话框；不改变原始背景图或底栏。", colors.onSurfaceVariant, 12, maxLines = 2)
-                                    Spacer(Modifier.height(10.dp))
-                                    UnifiedSliderTrack(
-                                        value = cardBlurPercent,
-                                        min = 0,
-                                        max = 100,
-                                        colors = colors,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onValueChange = onCardBlurChange,
-                                        onInteractionEnd = { onCardBlurDragEnd() }
-                                    )
+                    M3Divider(colors)
+
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCardMenuExpandedChange(true) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                M3Text("卡片样式", colors.onSurface, 15, FontWeight.SemiBold)
+                                Spacer(Modifier.height(3.dp))
+                                M3Text(
+                                    bottomBarEffectLabel(safeCardEffect),
+                                    colors.onSurfaceVariant,
+                                    12,
+                                    maxLines = 2
+                                )
+                            }
+                            M3Text(
+                                bottomBarEffectLabel(safeCardEffect),
+                                colors.primary,
+                                13,
+                                FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        CardEffectDialog(
+                            expanded = cardMenuExpanded,
+                            selected = safeCardEffect,
+                            uiEngine = uiEngine,
+                            colors = colors,
+                            onDismiss = { onCardMenuExpandedChange(false) },
+                            onSelect = onCardEffectSelect
+                        )
+                    }
+
+                    if (safeCardEffect == SettingsSurfaceMaterialPolicy.EFFECT_FROSTED_GLASS) {
+                        M3Divider(colors)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onCardGlassExpandedChange(!cardGlassExpanded)
                                 }
-                                else -> Column(Modifier.fillMaxWidth()) {
-                                    M3Text("实色卡片不透明度 · $solidOpacity/255", colors.onSurface, 14, FontWeight.Medium)
-                                    Spacer(Modifier.height(6.dp))
-                                    UnifiedSliderTrack(
-                                        value = solidOpacity,
-                                        min = 0,
-                                        max = 255,
-                                        colors = colors,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onValueChange = onSolidOpacityChange,
-                                        onInteractionEnd = { onSolidOpacityDragEnd() }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (cardGlassExpanded) {
+                                        "收起毛玻璃卡片细调"
+                                    } else {
+                                        "展开毛玻璃卡片细调"
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                M3Text("毛玻璃卡片细调", colors.onSurface, 15, FontWeight.SemiBold)
+                                Spacer(Modifier.height(3.dp))
+                                M3Text(
+                                    "模糊、染色、色温、边缘与悬浮层次",
+                                    colors.onSurfaceVariant,
+                                    12,
+                                    maxLines = 2
+                                )
+                            }
+                            Image(
+                                painter = painterResource(R.drawable.ic_iconify_expand_more),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer { rotationZ = cardGlassRotation }
+                            )
+                        }
+                        AnimatedVisibility(
+                        visible = false,
+                            enter = expandVertically(
+                                expandFrom = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 1f,
+                                    stiffness = settingsMotionSpringStiffness(
+                                        560f,
+                                        activeMotionSpeed,
+                                        activeMotionFine
                                     )
+                                )
+                            ) + fadeIn(
+                                tween(
+                                    settingsMotionDuration(
+                                        160,
+                                        activeMotionSpeed,
+                                        activeMotionFine
+                                    ),
+                                    easing = EaseOut
+                                )
+                            ),
+                            exit = shrinkVertically(
+                                shrinkTowards = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 1f,
+                                    stiffness = settingsMotionSpringStiffness(
+                                        560f,
+                                        activeMotionSpeed,
+                                        activeMotionFine
+                                    )
+                                )
+                            ) + fadeOut(
+                                tween(
+                                    settingsMotionDuration(
+                                        100,
+                                        activeMotionSpeed,
+                                        activeMotionFine
+                                    ),
+                                    easing = EaseOut
+                                )
+                            )
+                        ) {
+                            SettingsCardGlassControls(
+                                params = safeCardGlass,
+                                colors = colors,
+                                onChange = onCardGlassChange,
+                                onCommit = onCardGlassCommit
+                            )
+                        }
+                    }
+
+                    M3Divider(colors)
+
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onMenuExpandedChange(true) }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                M3Text("底栏样式", colors.onSurface, 15, FontWeight.SemiBold)
+                                Spacer(Modifier.height(3.dp))
+                                M3Text(
+                                    bottomBarEffectLabel(safeEffect),
+                                    colors.onSurfaceVariant,
+                                    12,
+                                    maxLines = 2
+                                )
+                            }
+                            M3Text("更改", colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
+                        }
+                        BottomBarEffectDialog(
+                            expanded = menuExpanded,
+                            selected = safeEffect,
+                            uiEngine = uiEngine,
+                            colors = colors,
+                            onDismiss = { onMenuExpandedChange(false) },
+                            onSelect = onEffectSelect
+                        )
+                    }
+
+                    if (safeEffect == SETTINGS_BOTTOM_BAR_LIQUID_GLASS) {
+                        M3Divider(colors)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onBottomBarGlassExpandedChange(!bottomBarGlassExpanded)
+                                }
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (bottomBarGlassExpanded) {
+                                        "收起液态玻璃细调"
+                                    } else {
+                                        "展开液态玻璃细调"
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                M3Text("液态玻璃细调", colors.onSurface, 15, FontWeight.SemiBold)
+                                Spacer(Modifier.height(3.dp))
+                                M3Text(
+                                    "模糊、材质、边缘与交互响应",
+                                    colors.onSurfaceVariant,
+                                    12,
+                                    maxLines = 2
+                                )
+                            }
+                            Image(
+                                painter = painterResource(R.drawable.ic_iconify_expand_more),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        rotationZ = if (bottomBarGlassExpanded) 180f else 0f
+                                    }
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = false,
+                            enter = expandVertically(
+                                expandFrom = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 1f,
+                                    stiffness = settingsMotionSpringStiffness(
+                                        560f,
+                                        activeMotionSpeed,
+                                        activeMotionFine
+                                    )
+                                )
+                            ) + fadeIn(
+                                tween(
+                                    settingsMotionDuration(160, activeMotionSpeed, activeMotionFine),
+                                    easing = EaseOut
+                                )
+                            ),
+                            exit = shrinkVertically(
+                                shrinkTowards = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 1f,
+                                    stiffness = settingsMotionSpringStiffness(
+                                        560f,
+                                        activeMotionSpeed,
+                                        activeMotionFine
+                                    )
+                                )
+                            ) + fadeOut(
+                                tween(
+                                    settingsMotionDuration(100, activeMotionSpeed, activeMotionFine),
+                                    easing = EaseOut
+                                )
+                            )
+                        ) {
+                            FloatingBottomBarGlassControls(
+                                params = safeBottomBarGlass,
+                                colors = colors,
+                                onChange = onBottomBarGlassChange,
+                                onCommit = onBottomBarGlassCommit
+                            )
+                        }
+                    }
+
+                    M3Divider(colors)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onIconMaterialExpandedChange(!iconMaterialExpanded) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                            M3Text("图标样式", colors.onSurface, 15, FontWeight.SemiBold)
+                        }
+                        SettingsIconMaterialPreview(
+                            params = safeIconMaterial,
+                            colors = colors,
+                            modifier = Modifier.size(width = 72.dp, height = 48.dp)
+                        )
+                        Image(
+                            painter = painterResource(R.drawable.ic_iconify_expand_more),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    rotationZ = if (iconMaterialExpanded) 180f else 0f
+                                }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = false,
+                        enter = expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = spring(
+                                dampingRatio = 1f,
+                                stiffness = settingsMotionSpringStiffness(
+                                    560f,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                )
+                            )
+                        ) + fadeIn(
+                            tween(
+                                settingsMotionDuration(160, activeMotionSpeed, activeMotionFine),
+                                easing = EaseOut
+                            )
+                        ),
+                        exit = shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = spring(
+                                dampingRatio = 1f,
+                                stiffness = settingsMotionSpringStiffness(
+                                    560f,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                )
+                            )
+                        ) + fadeOut(
+                            tween(
+                                settingsMotionDuration(100, activeMotionSpeed, activeMotionFine),
+                                easing = EaseOut
+                            )
+                        )
+                    ) {
+                        SettingsIconMaterialControls(
+                            params = safeIconMaterial,
+                            colors = colors,
+                            onChange = onIconMaterialChange,
+                            onCommit = onIconMaterialCommit
+                        )
+                    }
+
+                    M3Divider(colors)
+
+                    val renderMotionRotation by animateFloatAsState(
+                        targetValue = if (renderMotionExpanded) 180f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = 1f,
+                            stiffness = settingsMotionSpringStiffness(
+                                520f,
+                                activeMotionSpeed,
+                                activeMotionFine
+                            )
+                        ),
+                        label = "settings-interface-render-motion-chevron"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onRenderMotionExpandedChange(!renderMotionExpanded)
+                            }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (renderMotionExpanded) {
+                                    "收起渲染与动画"
+                                } else {
+                                    "展开渲染与动画"
                                 }
                             }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                            M3Text(
+                                "渲染与动画",
+                                colors.onSurface,
+                                15,
+                                FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            M3Text(
+                                "${SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)]} · " +
+                                    SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)],
+                                colors.onSurfaceVariant,
+                                12,
+                                maxLines = 2
+                            )
                         }
+                        Image(
+                            painter = painterResource(R.drawable.ic_iconify_expand_more),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = renderMotionRotation }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = false,
+                        enter = expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = spring(
+                                dampingRatio = 1f,
+                                stiffness = settingsMotionSpringStiffness(
+                                    560f,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                )
+                            )
+                        ) + fadeIn(
+                            tween(
+                                settingsMotionDuration(
+                                    160,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                ),
+                                easing = EaseOut
+                            )
+                        ),
+                        exit = shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = spring(
+                                dampingRatio = 1f,
+                                stiffness = settingsMotionSpringStiffness(
+                                    560f,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                )
+                            )
+                        ) + fadeOut(
+                            tween(
+                                settingsMotionDuration(
+                                    100,
+                                    activeMotionSpeed,
+                                    activeMotionFine
+                                ),
+                                easing = EaseOut
+                            )
+                        )
+                    ) {
+                        SettingsRenderMotionControls(
+                            renderQuality = renderQuality,
+                            motionSpeed = motionSpeed,
+                            params = safeRenderMotion,
+                            colors = colors,
+                            onRenderQualitySelect = onRenderQualitySelect,
+                            onMotionSpeedSelect = onMotionSpeedSelect,
+                            onChange = onRenderMotionChange,
+                            onCommit = onRenderMotionCommit
+                        )
+                    }
+
+                }
+            }
+        }
+        val detailPanel = when {
+            cardGlassExpanded -> SettingsDetailPanel.CardGlass
+            bottomBarGlassExpanded -> SettingsDetailPanel.BottomBarGlass
+            iconMaterialExpanded -> SettingsDetailPanel.IconMaterial
+            renderMotionExpanded -> SettingsDetailPanel.RenderMotion
+            else -> null
+        }
+        if (detailPanel != null) {
+            AdaptiveSettingsDetailPanel(
+                panel = detailPanel,
+                colors = colors,
+                cardGlass = safeCardGlass,
+                bottomBarGlass = safeBottomBarGlass,
+                iconMaterial = safeIconMaterial,
+                renderQuality = renderQuality,
+                motionSpeed = motionSpeed,
+                renderMotion = safeRenderMotion,
+                onDismiss = {
+                    onCardGlassExpandedChange(false)
+                    onBottomBarGlassExpandedChange(false)
+                    onIconMaterialExpandedChange(false)
+                    onRenderMotionExpandedChange(false)
+                },
+                onCardGlassChange = onCardGlassChange,
+                onCardGlassCommit = onCardGlassCommit,
+                onIconMaterialChange = onIconMaterialChange,
+                onIconMaterialCommit = onIconMaterialCommit,
+                onBottomBarGlassChange = onBottomBarGlassChange,
+                onBottomBarGlassCommit = onBottomBarGlassCommit,
+                onRenderQualitySelect = onRenderQualitySelect,
+                onMotionSpeedSelect = onMotionSpeedSelect,
+                onRenderMotionChange = onRenderMotionChange,
+                onRenderMotionCommit = onRenderMotionCommit
+            )
+        }
+    }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdaptiveSettingsDetailPanel(
+    panel: SettingsDetailPanel,
+    colors: M3Palette,
+    cardGlass: SettingsCardGlassPolicy.Params,
+    bottomBarGlass: FloatingBottomBarGlassPolicy.Params,
+    iconMaterial: SettingsIconMaterialPolicy.Params,
+    renderQuality: Int,
+    motionSpeed: Int,
+    renderMotion: SettingsRenderMotionPolicy.Params,
+    onDismiss: () -> Unit,
+    onCardGlassChange: (SettingsCardGlassPolicy.Params) -> Unit,
+    onCardGlassCommit: (SettingsCardGlassPolicy.Params) -> Unit,
+    onIconMaterialChange: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onIconMaterialCommit: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onBottomBarGlassChange: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onBottomBarGlassCommit: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onRenderQualitySelect: (Int) -> Unit,
+    onMotionSpeedSelect: (Int) -> Unit,
+    onRenderMotionChange: (SettingsRenderMotionPolicy.Params) -> Unit,
+    onRenderMotionCommit: (SettingsRenderMotionPolicy.Params) -> Unit
+) {
+    val configuration = LocalConfiguration.current
+    val widthDp = configuration.screenWidthDp
+    val drawer = SettingsTabletLayoutPolicy.usesDetailDrawer(widthDp)
+    if (drawer) {
+        var drawerVisible by remember(panel) { mutableStateOf(false) }
+        val drawerScope = rememberCoroutineScope()
+        val requestDismiss: () -> Unit = {
+            if (drawerVisible) {
+                drawerScope.launch {
+                    drawerVisible = false
+                    delay(220L)
+                    onDismiss()
+                }
+            } else {
+                onDismiss()
+            }
+        }
+        LaunchedEffect(panel) {
+            withFrameNanos { }
+            drawerVisible = true
+        }
+        Popup(
+            alignment = Alignment.TopStart,
+            onDismissRequest = requestDismiss,
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                clippingEnabled = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize(),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.06f))
+                        .clickable(onClick = requestDismiss)
+                )
+                AnimatedVisibility(
+                    visible = drawerVisible,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = slideInHorizontally(
+                        animationSpec = tween(260, easing = EaseOut),
+                        initialOffsetX = { it }
+                    ) + fadeIn(tween(180, easing = EaseOut)),
+                    exit = slideOutHorizontally(
+                        animationSpec = tween(220, easing = EaseOut),
+                        targetOffsetX = { it }
+                    ) + fadeOut(tween(140, easing = EaseOut))
+                ) {
+                    val drawerShape = RoundedCornerShape(
+                        topStart = 22.dp,
+                        bottomStart = 22.dp
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .width(
+                                SettingsTabletLayoutPolicy
+                                    .detailDrawerWidthDp(widthDp)
+                                    .dp
+                            )
+                            .fillMaxHeight()
+                            .settingsSecondarySurfaceMaterial(colors.surface, drawerShape),
+                        color = Color.Transparent,
+                        contentColor = colors.onSurface,
+                        shadowElevation = 0.dp,
+                        shape = drawerShape
+                    ) {
+                        SettingsDetailPanelContent(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .verticalScroll(rememberScrollState()),
+                            panel = panel,
+                            colors = colors,
+                            cardGlass = cardGlass,
+                            bottomBarGlass = bottomBarGlass,
+                            iconMaterial = iconMaterial,
+                            renderQuality = renderQuality,
+                            motionSpeed = motionSpeed,
+                            renderMotion = renderMotion,
+                            onCardGlassChange = onCardGlassChange,
+                            onCardGlassCommit = onCardGlassCommit,
+                            onIconMaterialChange = onIconMaterialChange,
+                            onIconMaterialCommit = onIconMaterialCommit,
+                            onBottomBarGlassChange = onBottomBarGlassChange,
+                            onBottomBarGlassCommit = onBottomBarGlassCommit,
+                            onRenderQualitySelect = onRenderQualitySelect,
+                            onMotionSpeedSelect = onMotionSpeedSelect,
+                            onRenderMotionChange = onRenderMotionChange,
+                            onRenderMotionCommit = onRenderMotionCommit,
+                            onDismiss = requestDismiss
+                        )
                     }
                 }
             }
         }
+    } else {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetMaxHeight = (configuration.screenHeightDp * 0.84f).dp
+        val sheetShape = RoundedCornerShape(
+            topStart = 28.dp,
+            topEnd = 28.dp
+        )
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            shape = sheetShape,
+            dragHandle = { BottomSheetDefaults.DragHandle() },
+            containerColor = Color.Transparent,
+            contentColor = colors.onSurface,
+            tonalElevation = 0.dp
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = sheetMaxHeight)
+                    .settingsSecondarySurfaceMaterial(colors.surface, sheetShape),
+                shape = sheetShape,
+                color = Color.Transparent,
+                contentColor = colors.onSurface,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                SettingsDetailPanelContent(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = sheetMaxHeight)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding(),
+                    panel = panel,
+                    colors = colors,
+                    cardGlass = cardGlass,
+                    bottomBarGlass = bottomBarGlass,
+                    iconMaterial = iconMaterial,
+                    renderQuality = renderQuality,
+                    motionSpeed = motionSpeed,
+                    renderMotion = renderMotion,
+                    onCardGlassChange = onCardGlassChange,
+                    onCardGlassCommit = onCardGlassCommit,
+                    onIconMaterialChange = onIconMaterialChange,
+                    onIconMaterialCommit = onIconMaterialCommit,
+                    onBottomBarGlassChange = onBottomBarGlassChange,
+                    onBottomBarGlassCommit = onBottomBarGlassCommit,
+                    onRenderQualitySelect = onRenderQualitySelect,
+                    onMotionSpeedSelect = onMotionSpeedSelect,
+                    onRenderMotionChange = onRenderMotionChange,
+                    onRenderMotionCommit = onRenderMotionCommit,
+                    onDismiss = onDismiss
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDetailPanelContent(
+    panel: SettingsDetailPanel,
+    colors: M3Palette,
+    cardGlass: SettingsCardGlassPolicy.Params,
+    bottomBarGlass: FloatingBottomBarGlassPolicy.Params,
+    iconMaterial: SettingsIconMaterialPolicy.Params,
+    renderQuality: Int,
+    motionSpeed: Int,
+    renderMotion: SettingsRenderMotionPolicy.Params,
+    onCardGlassChange: (SettingsCardGlassPolicy.Params) -> Unit,
+    onCardGlassCommit: (SettingsCardGlassPolicy.Params) -> Unit,
+    onIconMaterialChange: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onIconMaterialCommit: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onBottomBarGlassChange: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onBottomBarGlassCommit: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onRenderQualitySelect: (Int) -> Unit,
+    onMotionSpeedSelect: (Int) -> Unit,
+    onRenderMotionChange: (SettingsRenderMotionPolicy.Params) -> Unit,
+    onRenderMotionCommit: (SettingsRenderMotionPolicy.Params) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val title = when (panel) {
+        SettingsDetailPanel.CardGlass -> "毛玻璃卡片细调"
+        SettingsDetailPanel.BottomBarGlass -> "液态玻璃细调"
+        SettingsDetailPanel.IconMaterial -> "图标样式细调"
+        SettingsDetailPanel.RenderMotion -> "渲染与动画细调"
+    }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            M3Text(title, colors.onSurface, 18, FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            M3Text(
+                "关闭",
+                colors.primary,
+                13,
+                FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+        M3Divider(colors)
+        when (panel) {
+            SettingsDetailPanel.CardGlass -> SettingsCardGlassControls(
+                params = cardGlass,
+                colors = colors,
+                onChange = onCardGlassChange,
+                onCommit = onCardGlassCommit
+            )
+            SettingsDetailPanel.BottomBarGlass -> FloatingBottomBarGlassControls(
+                params = bottomBarGlass,
+                colors = colors,
+                onChange = onBottomBarGlassChange,
+                onCommit = onBottomBarGlassCommit
+            )
+            SettingsDetailPanel.IconMaterial -> SettingsIconMaterialControls(
+                params = iconMaterial,
+                colors = colors,
+                onChange = onIconMaterialChange,
+                onCommit = onIconMaterialCommit
+            )
+            SettingsDetailPanel.RenderMotion -> SettingsRenderMotionControls(
+                renderQuality = renderQuality,
+                motionSpeed = motionSpeed,
+                params = renderMotion,
+                colors = colors,
+                onRenderQualitySelect = onRenderQualitySelect,
+                onMotionSpeedSelect = onMotionSpeedSelect,
+                onChange = onRenderMotionChange,
+                onCommit = onRenderMotionCommit
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsCardGlassControls(
+    params: SettingsCardGlassPolicy.Params,
+    colors: M3Palette,
+    onChange: (SettingsCardGlassPolicy.Params) -> Unit,
+    onCommit: (SettingsCardGlassPolicy.Params) -> Unit
+) {
+    val safe = SettingsCardGlassPolicy.sanitize(params)
+
+    fun update(next: SettingsCardGlassPolicy.Params) {
+        onChange(SettingsCardGlassPolicy.sanitize(next))
+    }
+
+    fun commit(next: SettingsCardGlassPolicy.Params) {
+        onCommit(SettingsCardGlassPolicy.sanitize(next))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        SettingsRenderFineGroup(
+            colors = colors,
+            sliders = listOf(
+                "背景模糊" to safe.blur,
+                "材质透明度" to safe.tint,
+                "色彩温度" to safe.temperature,
+                "背景柔化" to safe.backgroundSoftness,
+                "内侧高光" to safe.highlight,
+                "边缘描线" to safe.border,
+                "悬浮阴影" to safe.shadow,
+                "细节噪声" to safe.noise
+            ),
+            min = SettingsCardGlassPolicy.MIN_PERCENT,
+            max = SettingsCardGlassPolicy.MAX_PERCENT,
+            onValueChange = { index, value ->
+                update(
+                    when (index) {
+                        0 -> safe.copy(blur = value)
+                        1 -> safe.copy(tint = value)
+                        2 -> safe.copy(temperature = value)
+                        3 -> safe.copy(backgroundSoftness = value)
+                        4 -> safe.copy(highlight = value)
+                        5 -> safe.copy(border = value)
+                        6 -> safe.copy(shadow = value)
+                        else -> safe.copy(noise = value)
+                    }
+                )
+            },
+            onCommit = { index, value ->
+                commit(
+                    when (index) {
+                        0 -> safe.copy(blur = value)
+                        1 -> safe.copy(tint = value)
+                        2 -> safe.copy(temperature = value)
+                        3 -> safe.copy(backgroundSoftness = value)
+                        4 -> safe.copy(highlight = value)
+                        5 -> safe.copy(border = value)
+                        6 -> safe.copy(shadow = value)
+                        else -> safe.copy(noise = value)
+                    }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun FloatingBottomBarGlassControls(
+    params: FloatingBottomBarGlassPolicy.Params,
+    colors: M3Palette,
+    onChange: (FloatingBottomBarGlassPolicy.Params) -> Unit,
+    onCommit: (FloatingBottomBarGlassPolicy.Params) -> Unit
+) {
+    val safe = FloatingBottomBarGlassPolicy.sanitize(params)
+    val min = FloatingBottomBarGlassPolicy.MIN_PERCENT
+    val max = FloatingBottomBarGlassPolicy.MAX_PERCENT
+
+    fun update(next: FloatingBottomBarGlassPolicy.Params) {
+        onChange(FloatingBottomBarGlassPolicy.sanitize(next))
+    }
+
+    fun commit(next: FloatingBottomBarGlassPolicy.Params) {
+        onCommit(FloatingBottomBarGlassPolicy.sanitize(next))
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        SettingsRenderFineGroup(
+            colors = colors,
+            sliders = listOf(
+                "背景模糊" to safe.blur,
+                "材质透明度" to safe.tint,
+                "色彩融合" to safe.color,
+                "高光强度" to safe.highlight,
+                "边缘柔化" to safe.edge,
+                "底部阴影" to safe.shadow,
+                "选中胶囊透明度" to safe.indicator,
+                "选中胶囊柔化" to safe.indicatorSoftness,
+                "背景折射" to safe.refraction,
+                "胶囊形变" to safe.capsuleStretch,
+                "拖动压缩" to safe.capsulePress,
+                "高光跟随" to safe.highlightFollow,
+                "边界弹性" to safe.panelElasticity,
+                "交互响应" to safe.response,
+                "交互阻尼" to safe.damping
+            ),
+            min = min,
+            max = max,
+            onValueChange = { index, value ->
+                update(
+                    when (index) {
+                        0 -> safe.copy(blur = value)
+                        1 -> safe.copy(tint = value)
+                        2 -> safe.copy(color = value)
+                        3 -> safe.copy(highlight = value)
+                        4 -> safe.copy(edge = value)
+                        5 -> safe.copy(shadow = value)
+                        6 -> safe.copy(indicator = value)
+                        7 -> safe.copy(indicatorSoftness = value)
+                        8 -> safe.copy(refraction = value)
+                        9 -> safe.copy(capsuleStretch = value)
+                        10 -> safe.copy(capsulePress = value)
+                        11 -> safe.copy(highlightFollow = value)
+                        12 -> safe.copy(panelElasticity = value)
+                        13 -> safe.copy(response = value)
+                        else -> safe.copy(damping = value)
+                    }
+                )
+            },
+            onCommit = { index, value ->
+                commit(
+                    when (index) {
+                        0 -> safe.copy(blur = value)
+                        1 -> safe.copy(tint = value)
+                        2 -> safe.copy(color = value)
+                        3 -> safe.copy(highlight = value)
+                        4 -> safe.copy(edge = value)
+                        5 -> safe.copy(shadow = value)
+                        6 -> safe.copy(indicator = value)
+                        7 -> safe.copy(indicatorSoftness = value)
+                        8 -> safe.copy(refraction = value)
+                        9 -> safe.copy(capsuleStretch = value)
+                        10 -> safe.copy(capsulePress = value)
+                        11 -> safe.copy(highlightFollow = value)
+                        12 -> safe.copy(panelElasticity = value)
+                        13 -> safe.copy(response = value)
+                        else -> safe.copy(damping = value)
+                    }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsRenderMotionControls(
+    renderQuality: Int,
+    motionSpeed: Int,
+    params: SettingsRenderMotionPolicy.Params,
+    colors: M3Palette,
+    onRenderQualitySelect: (Int) -> Unit,
+    onMotionSpeedSelect: (Int) -> Unit,
+    onChange: (SettingsRenderMotionPolicy.Params) -> Unit,
+    onCommit: (SettingsRenderMotionPolicy.Params) -> Unit
+) {
+    val safe = SettingsRenderMotionPolicy.sanitize(params)
+    val min = SettingsRenderMotionPolicy.MIN_PERCENT
+    val max = SettingsRenderMotionPolicy.MAX_PERCENT
+    var renderFineExpanded by rememberSaveable { mutableStateOf(false) }
+    var motionFineExpanded by rememberSaveable { mutableStateOf(false) }
+
+    fun update(next: SettingsRenderMotionPolicy.Params) {
+        onChange(SettingsRenderMotionPolicy.sanitize(next))
+    }
+
+    fun commit(next: SettingsRenderMotionPolicy.Params) {
+        onCommit(SettingsRenderMotionPolicy.sanitize(next))
+    }
+
+    val renderControl: @Composable (Modifier) -> Unit = { itemModifier ->
+        SettingsPresetFineControl(
+            title = "渲染效果质量",
+            summary = SETTINGS_RENDER_QUALITY_SUMMARIES[renderQuality.coerceIn(0, 2)],
+            labels = listOf("效率", "均衡", "精致"),
+            selectedIndex = renderQuality,
+            fineTitle = "渲染细调",
+            fineSummary = "采样精度、缓存、合成与刷新策略",
+            expanded = renderFineExpanded,
+            colors = colors,
+            modifier = itemModifier,
+            onExpandedChange = { renderFineExpanded = it },
+            onSelect = onRenderQualitySelect
+        ) {
+            SettingsRenderFineGroup(
+                colors = colors,
+                sliders = listOf(
+                    "采样精度" to safe.renderBlur,
+                    "合成细节" to safe.renderDetail,
+                    "图层解析" to safe.renderRefraction,
+                    "刷新响应" to safe.renderHighlight
+                ),
+                min = min,
+                max = max,
+                onValueChange = { index, value ->
+                    update(
+                        when (index) {
+                            0 -> safe.copy(renderBlur = value)
+                            1 -> safe.copy(renderDetail = value)
+                            2 -> safe.copy(renderRefraction = value)
+                            else -> safe.copy(renderHighlight = value)
+                        }
+                    )
+                },
+                onCommit = { index, value ->
+                    commit(
+                        when (index) {
+                            0 -> safe.copy(renderBlur = value)
+                            1 -> safe.copy(renderDetail = value)
+                            2 -> safe.copy(renderRefraction = value)
+                            else -> safe.copy(renderHighlight = value)
+                        }
+                    )
+                }
+            )
+        }
+    }
+    val motionControl: @Composable (Modifier) -> Unit = { itemModifier ->
+        SettingsPresetFineControl(
+            title = "动画速率",
+            summary = SETTINGS_MOTION_SPEED_SUMMARIES[motionSpeed.coerceIn(0, 2)],
+            labels = listOf("快速", "均衡", "优雅"),
+            selectedIndex = motionSpeed,
+            fineTitle = "动画细调",
+            fineSummary = "入场、收束、阻尼与错峰",
+            expanded = motionFineExpanded,
+            colors = colors,
+            modifier = itemModifier,
+            onExpandedChange = { motionFineExpanded = it },
+            onSelect = onMotionSpeedSelect
+        ) {
+            SettingsRenderFineGroup(
+                colors = colors,
+                sliders = listOf(
+                    "入场响应" to safe.motionEntry,
+                    "稳定过渡" to safe.motionSettle,
+                    "弹性阻尼" to safe.motionSpring,
+                    "错峰间隔" to safe.motionStagger
+                ),
+                min = min,
+                max = max,
+                onValueChange = { index, value ->
+                    update(
+                        when (index) {
+                            0 -> safe.copy(motionEntry = value)
+                            1 -> safe.copy(motionSettle = value)
+                            2 -> safe.copy(motionSpring = value)
+                            else -> safe.copy(motionStagger = value)
+                        }
+                    )
+                },
+                onCommit = { index, value ->
+                    commit(
+                        when (index) {
+                            0 -> safe.copy(motionEntry = value)
+                            1 -> safe.copy(motionSettle = value)
+                            2 -> safe.copy(motionSpring = value)
+                            else -> safe.copy(motionStagger = value)
+                        }
+                    )
+                }
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val controlsSideBySide = maxWidth >= 520.dp
+            if (controlsSideBySide) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    renderControl(Modifier.weight(1f))
+                    motionControl(Modifier.weight(1f))
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    renderControl(Modifier.fillMaxWidth())
+                    motionControl(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPresetFineControl(
+    title: String,
+    summary: String,
+    labels: List<String>,
+    selectedIndex: Int,
+    fineTitle: String,
+    fineSummary: String,
+    expanded: Boolean,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelect: (Int) -> Unit,
+    fineContent: @Composable ColumnScope.() -> Unit
+) {
+    val activeMotionSpeed = LocalSettingsMotionSpeed.current
+    val activeMotionFine = LocalSettingsMotionFine.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(
+                560f,
+                activeMotionSpeed,
+                activeMotionFine
+            )
+        ),
+        label = "settings-preset-fine-chevron-$title"
+    )
+    Column(modifier = modifier) {
+        SettingsInlineSegmentedControl(
+            title = title,
+            summary = summary,
+            labels = labels,
+            selectedIndex = selectedIndex,
+            colors = colors,
+            modifier = Modifier.fillMaxWidth(),
+            onSelect = onSelect
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true))
+                .clickable { onExpandedChange(!expanded) }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (expanded) "收起$fineTitle" else "展开$fineTitle"
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+                M3Text(fineTitle, colors.onSurface, 13, FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                M3Text(fineSummary, colors.onSurfaceVariant, 11, maxLines = 2)
+            }
+            Image(
+                painter = painterResource(R.drawable.ic_iconify_expand_more),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRotation }
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = spring(
+                    dampingRatio = 1f,
+                    stiffness = settingsMotionSpringStiffness(
+                        560f,
+                        activeMotionSpeed,
+                        activeMotionFine
+                    )
+                )
+            ) + fadeIn(
+                tween(
+                    settingsMotionDuration(150, activeMotionSpeed, activeMotionFine),
+                    easing = EaseOut
+                )
+            ),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = spring(
+                    dampingRatio = 1f,
+                    stiffness = settingsMotionSpringStiffness(
+                        560f,
+                        activeMotionSpeed,
+                        activeMotionFine
+                    )
+                )
+            ) + fadeOut(
+                tween(
+                    settingsMotionDuration(100, activeMotionSpeed, activeMotionFine),
+                    easing = EaseOut
+                )
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                content = fineContent
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsRenderFineGroup(
+    colors: M3Palette,
+    sliders: List<Pair<String, Int>>,
+    min: Int,
+    max: Int,
+    modifier: Modifier = Modifier,
+    onValueChange: (Int, Int) -> Unit,
+    onCommit: (Int, Int) -> Unit
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        sliders.forEachIndexed { index, (label, value) ->
+            IconMaterialSlider(
+                title = label,
+                valueText = "$value%",
+                value = value,
+                min = min,
+                max = max,
+                colors = colors,
+                onValueChange = { onValueChange(index, it) },
+                onCommit = { onCommit(index, it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsIconMaterialPreview(
+    params: SettingsIconMaterialPolicy.Params,
+    colors: M3Palette,
+    modifier: Modifier = Modifier
+) {
+    SettingsMaterialIcon(
+        drawableRes = R.drawable.ic_iconify_palette,
+        params = params,
+        colors = colors,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun SettingsMaterialIcon(
+    @DrawableRes drawableRes: Int,
+    params: SettingsIconMaterialPolicy.Params,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
+) {
+    val safe = SettingsIconMaterialPolicy.sanitize(params)
+    val isFrosted = safe.effect == SettingsIconMaterialPolicy.EFFECT_FROSTED_GLASS
+    val context = LocalContext.current
+    val hazeState = LocalSettingsHazeState.current
+    val renderQuality = LocalSettingsRenderQuality.current
+    val renderQualityFine = LocalSettingsRenderQualityFine.current
+    val qualityScale = settingsRenderQualityScale(renderQuality, renderQualityFine)
+    val maskBitmap = remember(context, drawableRes) {
+        loadSettingsMaterialIconMask(context, drawableRes)
+    }
+    val accessibleModifier = if (contentDescription.isNullOrBlank()) {
+        Modifier
+    } else {
+        Modifier.semantics {
+            this.contentDescription = contentDescription
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.then(accessibleModifier),
+        contentAlignment = Alignment.Center
+    ) {
+        val iconSide = minOf(maxWidth, maxHeight) * 0.76f
+        if (iconSide <= 0.dp) return@BoxWithConstraints
+
+        if (!isFrosted) {
+            val (gradientStart, _) = SettingsIconMaterialPolicy.resolvedGradientColors(
+                safe,
+                colors.primary.toArgb(),
+                colors.primaryContainer.toArgb()
+            )
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(Color(gradientStart)),
+                modifier = Modifier.size(iconSide)
+            )
+            return@BoxWithConstraints
+        }
+        // The material pass is clipped by the source icon silhouette. If the mask cannot be
+        // decoded, fall back to the source icon instead of exposing the offscreen square.
+        if (maskBitmap == null) {
+            val (gradientStart, _) = SettingsIconMaterialPolicy.resolvedGradientColors(
+                safe,
+                colors.primary.toArgb(),
+                colors.primaryContainer.toArgb()
+            )
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(Color(gradientStart)),
+                modifier = Modifier.size(iconSide)
+            )
+            return@BoxWithConstraints
+        }
+        val iconMask = maskBitmap
+        val (gradientStart, gradientEnd) = SettingsIconMaterialPolicy.resolvedGradientColors(
+            safe,
+            colors.primary.toArgb(),
+            colors.primaryContainer.toArgb()
+        )
+
+        val hazeStyle = remember(safe, renderQuality, renderQualityFine) {
+            HazeStyle(
+                backgroundColor = Color.Transparent,
+                tint = HazeTint(
+                    Color.White.copy(
+                        alpha = (safe.glassAlpha / 100f * 0.54f).coerceIn(0.04f, 0.34f)
+                    )
+                ),
+                blurRadius = (
+                    (4f + safe.blurPercent * 0.18f) * qualityScale
+                ).coerceIn(3f, 30f).dp,
+                noiseFactor = (
+                    (0.012f + safe.blurPercent / 100f * 0.018f) * qualityScale
+                ).coerceIn(0.008f, 0.045f),
+                fallbackTint = HazeTint(
+                    colors.surface.copy(
+                        alpha = (0.18f + safe.glassAlpha / 100f * 0.34f)
+                            .coerceIn(0.18f, 0.52f)
+                    )
+                )
+            )
+        }
+        val glassModifier = if (hazeState != null && safe.blurPercent > 0) {
+            Modifier.hazeEffect(state = hazeState, style = hazeStyle)
+        } else {
+            Modifier.background(
+                colors.surface.copy(
+                    alpha = (0.18f + safe.glassAlpha / 100f * 0.34f)
+                        .coerceIn(0.18f, 0.52f)
+                )
+            )
+        }
+
+        if (safe.shadowAlpha > 0 && safe.shadowBlurDp > 0) {
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(
+                    Color.Black.copy(alpha = safe.shadowAlpha / 100f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(iconSide)
+                    .offset(y = safe.shadowOffsetDp.dp)
+                    .blur((safe.shadowBlurDp * 0.42f).dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(iconSide)
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawWithCache {
+                    onDrawWithContent {
+                        drawContent()
+                        // Apply the icon alpha mask at the outermost layer. Haze and
+                        // highlight rendering below may use a square offscreen buffer,
+                        // but only the actual icon silhouette remains visible.
+                        drawImage(
+                            image = iconMask,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(glassModifier)
+                    .drawWithCache {
+                        val materialGradient = Brush.linearGradient(
+                            colors = listOf(
+                                Color(gradientStart),
+                                Color(gradientEnd)
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, size.height)
+                        )
+                        val highlightGradient = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.30f),
+                                Color.White.copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            start = Offset.Zero,
+                            end = Offset(size.width * 0.74f, size.height)
+                        )
+                        onDrawBehind {
+                            drawRect(
+                                brush = materialGradient,
+                                alpha = (0.18f + safe.glassAlpha / 100f * 0.34f)
+                                    .coerceIn(0.18f, 0.52f)
+                            )
+                            drawRect(
+                                brush = highlightGradient,
+                                alpha = safe.borderAlpha / 100f,
+                                blendMode = BlendMode.Plus
+                            )
+                        }
+                    }
+            )
+        }
+    }
+}
+
+private fun loadSettingsMaterialIconMask(
+    context: Context,
+    @DrawableRes drawableRes: Int
+): ImageBitmap? = runCatching {
+    val sizePx = 256
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val drawable = requireNotNull(
+        ContextCompat.getDrawable(context, drawableRes)
+    ).mutate()
+    drawable.setTint(AndroidColor.WHITE)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(android.graphics.Canvas(bitmap))
+    bitmap.asImageBitmap()
+}.getOrNull()
+
+@Composable
+private fun SettingsIconMaterialControls(
+    params: SettingsIconMaterialPolicy.Params,
+    colors: M3Palette,
+    onChange: (SettingsIconMaterialPolicy.Params) -> Unit,
+    onCommit: (SettingsIconMaterialPolicy.Params) -> Unit
+) {
+    var startPickerOpen by remember { mutableStateOf(false) }
+    var endPickerOpen by remember { mutableStateOf(false) }
+    val safe = SettingsIconMaterialPolicy.sanitize(params)
+    val controlShape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    val commit = { next: SettingsIconMaterialPolicy.Params ->
+        val sanitized = SettingsIconMaterialPolicy.sanitize(next)
+        onChange(sanitized)
+        onCommit(sanitized)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        M3Text("图标材质", colors.onSurface, 14, FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                SettingsIconMaterialPolicy.EFFECT_SOLID to "实色",
+                SettingsIconMaterialPolicy.EFFECT_FROSTED_GLASS to "毛玻璃"
+            ).forEach { (effect, label) ->
+                val selected = safe.effect == effect
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .clip(controlShape)
+                        .background(
+                            if (selected) colors.primary.copy(alpha = 0.15f)
+                            else Color.White.copy(alpha = 0.035f)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) colors.primary.copy(alpha = 0.42f)
+                            else colors.outline.copy(alpha = 0.12f),
+                            controlShape
+                        )
+                        .clickable {
+                            commit(safe.copy(effect = effect))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconifyChoiceLabel(
+                        label = label,
+                        selected = selected,
+                        colors = colors,
+                        textSizeSp = 13
+                    )
+                }
+            }
+        }
+        SettingsIconMaterialPreview(
+            params = safe,
+            colors = colors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                SettingsIconMaterialPolicy.COLOR_MODE_CUSTOM to "自定义取色",
+                SettingsIconMaterialPolicy.COLOR_MODE_DYNAMIC to "动态取色"
+            ).forEach { (mode, label) ->
+                val selected = safe.colorMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .clip(controlShape)
+                        .background(
+                            if (selected) colors.primary.copy(alpha = 0.15f)
+                            else Color.White.copy(alpha = 0.035f)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) colors.primary.copy(alpha = 0.42f)
+                            else colors.outline.copy(alpha = 0.12f),
+                            controlShape
+                        )
+                        .clickable { commit(safe.copy(colorMode = mode)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconifyChoiceLabel(
+                        label = label,
+                        selected = selected,
+                        colors = colors,
+                        textSizeSp = 13
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconMaterialColorButton(
+                title = "渐变起始色",
+                color = Color(safe.gradientStart),
+                colors = colors,
+                modifier = Modifier.weight(1f),
+                onClick = { if (safe.colorMode == SettingsIconMaterialPolicy.COLOR_MODE_CUSTOM) startPickerOpen = true }
+            )
+            IconMaterialColorButton(
+                title = "渐变结束色",
+                color = Color(safe.gradientEnd),
+                colors = colors,
+                modifier = Modifier.weight(1f),
+                onClick = { if (safe.colorMode == SettingsIconMaterialPolicy.COLOR_MODE_CUSTOM) endPickerOpen = true }
+            )
+        }
+        IconMaterialSlider(
+            title = "玻璃透明度",
+            valueText = "${safe.glassAlpha}%",
+            value = safe.glassAlpha,
+            min = 0,
+            max = 60,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(glassAlpha = it)) },
+            onCommit = { commit(safe.copy(glassAlpha = it)) }
+        )
+        IconMaterialSlider(
+            title = "模糊强度",
+            valueText = "${safe.blurPercent}%",
+            value = safe.blurPercent,
+            min = 0,
+            max = 100,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(blurPercent = it)) },
+            onCommit = { commit(safe.copy(blurPercent = it)) }
+        )
+        IconMaterialSlider(
+            title = "轮廓高光",
+            valueText = "${safe.borderAlpha}%",
+            value = safe.borderAlpha,
+            min = 0,
+            max = 100,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(borderAlpha = it)) },
+            onCommit = { commit(safe.copy(borderAlpha = it)) }
+        )
+        IconMaterialSlider(
+            title = "阴影透明度",
+            valueText = "${safe.shadowAlpha}%",
+            value = safe.shadowAlpha,
+            min = 0,
+            max = 50,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(shadowAlpha = it)) },
+            onCommit = { commit(safe.copy(shadowAlpha = it)) }
+        )
+        IconMaterialSlider(
+            title = "阴影模糊半径",
+            valueText = "${safe.shadowBlurDp}dp",
+            value = safe.shadowBlurDp,
+            min = 0,
+            max = 28,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(shadowBlurDp = it)) },
+            onCommit = { commit(safe.copy(shadowBlurDp = it)) }
+        )
+        IconMaterialSlider(
+            title = "阴影偏移",
+            valueText = "${safe.shadowOffsetDp}dp",
+            value = safe.shadowOffsetDp,
+            min = 0,
+            max = 12,
+            colors = colors,
+            onValueChange = { onChange(safe.copy(shadowOffsetDp = it)) },
+            onCommit = { commit(safe.copy(shadowOffsetDp = it)) }
+        )
+    }
+    if (startPickerOpen) {
+        AdvancedColorPickerDialog(
+            title = "渐变起始色",
+            initialColor = safe.gradientStart,
+            colors = colors,
+            onDismiss = { startPickerOpen = false },
+            onConfirm = {
+                commit(safe.copy(gradientStart = it))
+                startPickerOpen = false
+            }
+        )
+    }
+    if (endPickerOpen) {
+        AdvancedColorPickerDialog(
+            title = "渐变结束色",
+            initialColor = safe.gradientEnd,
+            colors = colors,
+            onDismiss = { endPickerOpen = false },
+            onConfirm = {
+                commit(safe.copy(gradientEnd = it))
+                endPickerOpen = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun IconMaterialColorButton(
+    title: String,
+    color: Color,
+    colors: M3Palette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.035f))
+            .border(1.dp, colors.outline.copy(alpha = 0.12f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(shape)
+                .background(color)
+                .border(1.dp, Color.White.copy(alpha = 0.20f), shape)
+        )
+        Column(Modifier.weight(1f).widthIn(min = 0.dp)) {
+            M3Text(title, colors.onSurface, 12, FontWeight.Medium, maxLines = 2)
+            M3Text(formatColor(color.toArgb()), colors.onSurfaceVariant, 10, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun IconMaterialSlider(
+    title: String,
+    valueText: String,
+    value: Int,
+    min: Int,
+    max: Int,
+    colors: M3Palette,
+    onValueChange: (Int) -> Unit,
+    onCommit: (Int) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            M3Text(title, colors.onSurface, 13, FontWeight.Medium)
+            M3Text(valueText, colors.primary, 12, FontWeight.SemiBold, maxLines = 1)
+        }
+        UnifiedSliderTrack(
+            value = value,
+            min = min,
+            max = max,
+            colors = colors,
+            modifier = Modifier.fillMaxWidth(),
+            onValueChange = onValueChange,
+            onInteractionEnd = onCommit
+        )
     }
 }
 
@@ -12043,7 +14715,12 @@ private fun SettingsInlineSegmentedControl(
                         .clickable { onSelect(index) },
                     contentAlignment = Alignment.Center
                 ) {
-                    M3Text(if (selected) "✓ $label" else label, if (selected) colors.primary else colors.onSurfaceVariant, 12, if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+                    IconifyChoiceLabel(
+                        label = label,
+                        selected = selected,
+                        colors = colors,
+                        textSizeSp = 12
+                    )
                 }
             }
         }
@@ -12079,7 +14756,12 @@ private fun PreferenceRow(
             trailingContent = {
                 when {
                     trailing != null -> M3Text(trailing, colors.primary, 13, FontWeight.SemiBold, maxLines = 1)
-                    onClick != null -> M3Text("›", colors.primary, 24, FontWeight.Normal)
+                    onClick != null -> IconifyImage(
+                        drawableRes = R.drawable.ic_iconify_chevron_right,
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp),
+                        contentDescription = "进入"
+                    )
                 }
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent)
@@ -12653,27 +15335,14 @@ private fun SegmentedPreferenceRow(
                             .clickable { onSelect(index) },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (horizontalScrollable) {
-                            Text(
-                                text = if (selected) "✓  $label" else label,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
-                                style = TextStyle(
-                                    color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            )
-                        } else {
-                            M3Text(
-                                text = if (selected) "✓  $label" else label,
-                                color = if (selected) colors.primary else colors.onSurfaceVariant,
-                                sizeSp = 14,
-                                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        }
+                        IconifyChoiceLabel(
+                            label = label,
+                            selected = selected,
+                            colors = colors,
+                            textSizeSp = 14,
+                            modifier = Modifier.padding(horizontal = if (horizontalScrollable) 16.dp else 8.dp),
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -13062,6 +15731,7 @@ private fun SwipeLabelSquarePreview(
     val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
     val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val backgroundEnabled = LocalSettingsBackgroundEnabled.current
+    val cardGlassEnabled = LocalSettingsCardGlassEnabled.current
     val shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, soft = true)
     val keycapPreviewColors = remember(context.resources, prefs, resetToken, darkColorMode) {
         SwipeLabelKeycapPreviewColorPolicy.resolve(context.resources, prefs, darkColorMode)
@@ -14942,23 +17612,12 @@ private fun KeySwapSavedPairChip(
                 .settingsNoRippleClickable(onClick = onRemove),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(Modifier.size(12.dp)) {
-                val stroke = 1.7.dp.toPx()
-                drawLine(
-                    color = colors.primary,
-                    start = Offset(size.width * 0.24f, size.height * 0.24f),
-                    end = Offset(size.width * 0.76f, size.height * 0.76f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = colors.primary,
-                    start = Offset(size.width * 0.76f, size.height * 0.24f),
-                    end = Offset(size.width * 0.24f, size.height * 0.76f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round
-                )
-            }
+            IconifyImage(
+                drawableRes = R.drawable.ic_iconify_close,
+                tint = colors.primary,
+                modifier = Modifier.size(15.dp),
+                contentDescription = "移除"
+            )
         }
     }
 }
@@ -15315,11 +17974,13 @@ private fun KeyPreviewKey(
         selected -> 1.015f
         else -> 1f
     }
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     val scale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = spring(
-            dampingRatio = 0.76f,
-            stiffness = settingsMotionSpringStiffness(520f, LocalSettingsMotionSpeed.current),
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(520f, motionSpeed, motionFine),
             visibilityThreshold = 0.001f
         ),
         label = "key-preview-drag-scale"
@@ -15332,7 +17993,7 @@ private fun KeyPreviewKey(
             else -> 0f
         },
         animationSpec = tween(
-            durationMillis = settingsMotionDuration(100, LocalSettingsMotionSpeed.current),
+            durationMillis = settingsMotionDuration(100, motionSpeed, motionFine),
             easing = EaseOut
         ),
         label = "key-preview-drag-lift"
@@ -15561,7 +18222,14 @@ private fun KeyDisplayIconPickerInline(
                         val title = iconOptions.firstOrNull { it.first == icon }?.second ?: "搜索键"
                         M3Text("$title  ${KeyDisplayCustomizationPolicy.builtinIconText(icon)}", colors.onSurfaceVariant, 12, maxLines = 1)
                     },
-                    trailingContent = { M3Text("⌄", colors.primary, 22, FontWeight.Bold) },
+                    trailingContent = {
+                        IconifyImage(
+                            drawableRes = R.drawable.ic_iconify_expand_more,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                            contentDescription = "展开"
+                        )
+                    },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                 )
             }
@@ -15988,7 +18656,14 @@ private fun ColorSystemPreferenceCard(
             ListItem(
                 headlineContent = { M3Text("调色板样式", colors.onSurface, 15, FontWeight.Medium) },
                 supportingContent = { M3Text(paletteLabel, colors.onSurfaceVariant, 13) },
-                trailingContent = { M3Text("›", colors.primary, 24) },
+                trailingContent = {
+                    IconifyImage(
+                        drawableRes = R.drawable.ic_iconify_chevron_right,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
+                        contentDescription = "打开"
+                    )
+                },
                 modifier = Modifier.settingsNoRippleClickable(onClick = onPaletteClick),
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
             )
@@ -16912,40 +19587,64 @@ private fun RowScope.SettingsBottomTab(
     selected: Boolean,
     iconKind: SettingsBottomTabIconKind,
     label: String,
+    colors: M3Palette,
     contentAlpha: Float,
     contentColor: Color,
     selectedContentColor: Color,
     selectedIconColor: Color,
     onClick: () -> Unit
 ) {
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressedScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(760f, motionSpeed, motionFine),
+            visibilityThreshold = 0.001f
+        ),
+        label = "settings-bottom-tab-press"
+    )
     val baseColor = if (selected) selectedContentColor else contentColor
     val color = baseColor.copy(alpha = baseColor.alpha * contentAlpha.coerceIn(0f, 1f))
-    Column(
+    Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 role = Role.Tab,
                 onClick = onClick
             )
             .fillMaxHeight()
             .weight(1f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        contentAlignment = Alignment.Center
     ) {
-        SettingsBottomTabIcon(
-            kind = iconKind,
-            color = if (selected) selectedIconColor else color,
-            selected = selected
-        )
-        Spacer(Modifier.height(4.dp))
-        M3Text(
-            text = label,
-            color = color,
-            sizeSp = 12,
-            weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-        )
+        Column(
+            modifier = Modifier.graphicsLayer {
+                scaleX = pressedScale
+                scaleY = pressedScale
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            SettingsBottomTabIcon(
+                kind = iconKind,
+                color = if (selected) selectedIconColor else color,
+                selected = selected,
+                colors = colors
+            )
+            Spacer(Modifier.height(4.dp))
+            M3Text(
+                text = label,
+                color = color,
+                sizeSp = 12,
+                weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -16953,7 +19652,7 @@ private enum class SettingsBottomTabIconKind {
     Quick,
     Panel,
     Appearance,
-    About
+    Module
 }
 
 private fun settingsBottomTabIconKind(index: Int, label: String): SettingsBottomTabIconKind =
@@ -16961,7 +19660,7 @@ private fun settingsBottomTabIconKind(index: Int, label: String): SettingsBottom
         "快捷" -> SettingsBottomTabIconKind.Quick
         "面板" -> SettingsBottomTabIconKind.Panel
         "外观" -> SettingsBottomTabIconKind.Appearance
-        "关于" -> SettingsBottomTabIconKind.About
+        "模块" -> SettingsBottomTabIconKind.Module
         else -> SettingsBottomTabIconKind.entries[index % SettingsBottomTabIconKind.entries.size]
     }
 
@@ -16970,353 +19669,41 @@ private fun SettingsBottomTabIcon(
     kind: SettingsBottomTabIconKind,
     color: Color,
     selected: Boolean,
+    colors: M3Palette,
     modifier: Modifier = Modifier
 ) {
-    if (kind == SettingsBottomTabIconKind.Appearance) {
-        Image(
-            painter = painterResource(R.drawable.ic_settings_appearance),
-            contentDescription = null,
-            colorFilter = ColorFilter.tint(color),
-            modifier = modifier.size(22.dp)
-        )
-        return
-    }
-
-    val strokeWidth = if (selected) 2.2.dp else 1.8.dp
-    Canvas(modifier.size(22.dp)) {
-        val width = size.width
-        val height = size.height
-        val stroke = Stroke(
-            width = strokeWidth.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
-        when (kind) {
-            SettingsBottomTabIconKind.Quick -> {
-                val path = Path().apply {
-                    moveTo(width * 0.58f, height * 0.08f)
-                    lineTo(width * 0.26f, height * 0.52f)
-                    lineTo(width * 0.49f, height * 0.52f)
-                    lineTo(width * 0.40f, height * 0.92f)
-                    lineTo(width * 0.75f, height * 0.43f)
-                    lineTo(width * 0.53f, height * 0.43f)
-                }
-                drawPath(path, color = color, style = stroke)
-            }
-
-            SettingsBottomTabIconKind.Panel -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(width * 0.12f, height * 0.18f),
-                    size = Size(width * 0.76f, height * 0.64f),
-                    cornerRadius = CornerRadius(width * 0.12f, height * 0.12f),
-                    style = stroke
-                )
-                val keyRadius = width * 0.035f
-                listOf(0.32f, 0.50f, 0.68f).forEach { x ->
-                    drawCircle(color, keyRadius, Offset(width * x, height * 0.40f))
-                }
-                listOf(0.38f, 0.62f).forEach { x ->
-                    drawCircle(color, keyRadius, Offset(width * x, height * 0.58f))
-                }
-            }
-
-            SettingsBottomTabIconKind.Appearance -> Unit
-
-            SettingsBottomTabIconKind.About -> {
-                drawCircle(
-                    color = color,
-                    radius = width * 0.36f,
-                    center = Offset(width * 0.50f, height * 0.50f),
-                    style = stroke
-                )
-                drawLine(
-                    color = color,
-                    start = Offset(width * 0.50f, height * 0.47f),
-                    end = Offset(width * 0.50f, height * 0.66f),
-                    strokeWidth = strokeWidth.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawCircle(
-                    color = color,
-                    radius = width * 0.035f,
-                    center = Offset(width * 0.50f, height * 0.34f)
-                )
-            }
-        }
-    }
-}
-
-private class SettingsInteractiveHighlight(
-    private val animationScope: kotlinx.coroutines.CoroutineScope
-) {
-    private val pressProgressAnimationSpec = spring(0.5f, 300f, 0.001f)
-    private val pressProgressAnimation = Animatable(0f, 0.001f)
-
-    val modifier: Modifier =
-        Modifier.drawWithContent {
-            val progress = pressProgressAnimation.value
-            if (progress > 0f) {
-                drawRect(
-                    Color.White.copy(alpha = 0.20f * progress),
-                    blendMode = BlendMode.Plus
-                )
-            }
-            drawContent()
-        }
-
-    val gestureModifier: Modifier =
-        Modifier.pointerInput(animationScope) {
-            inspectSettingsDragGestures(
-                onDragStart = {
-                    animationScope.launch {
-                        launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
-                    }
-                },
-                onDragEnd = {
-                    animationScope.launch {
-                        launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
-                    }
-                },
-                onDragCancel = {
-                    animationScope.launch {
-                        launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
-                    }
-                }
-            ) { _, _ -> }
-        }
-}
-
-private class SettingsDampedDragAnimation(
-    private val animationScope: kotlinx.coroutines.CoroutineScope,
-    initialValue: Float,
-    private val valueRange: ClosedRange<Float>,
-    visibilityThreshold: Float,
-    private val initialScale: Float,
-    private val pressedScale: Float,
-    private val motionSpeed: Int = 1,
-    private val onDragStarted: SettingsDampedDragAnimation.(position: Offset) -> Unit,
-    private val onDoubleTap: SettingsDampedDragAnimation.() -> Unit,
-    private val onDragStopped: SettingsDampedDragAnimation.() -> Unit,
-    private val onDrag: SettingsDampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit
-) {
-    private val valueAnimationSpec = spring(0.92f, settingsMotionSpringStiffness(1800f, motionSpeed), visibilityThreshold)
-    private val velocityAnimationSpec = spring(0.85f, settingsMotionSpringStiffness(900f, motionSpeed), visibilityThreshold * 10f)
-    private val pressProgressAnimationSpec = spring(1f, settingsMotionSpringStiffness(1000f, motionSpeed), 0.001f)
-    private val scaleXAnimationSpec = spring(0.6f, settingsMotionSpringStiffness(250f, motionSpeed), 0.001f)
-    private val scaleYAnimationSpec = spring(0.7f, settingsMotionSpringStiffness(250f, motionSpeed), 0.001f)
-    private val releaseProgressAnimationSpec = spring(1f, settingsMotionSpringStiffness(1900f, motionSpeed), 0.001f)
-    private val releaseScaleAnimationSpec = spring(0.92f, settingsMotionSpringStiffness(1500f, motionSpeed), 0.001f)
-
-    private val valueAnimation = Animatable(initialValue, visibilityThreshold)
-    private val velocityAnimation = Animatable(0f, 5f)
-    private val pressProgressAnimation = Animatable(0f, 0.001f)
-    private val scaleXAnimation = Animatable(initialScale, 0.001f)
-    private val scaleYAnimation = Animatable(initialScale, 0.001f)
-
-    private val mutatorMutex = MutatorMutex()
-    private val velocityTracker = VelocityTracker()
-    private var dragJob: Job? = null
-    private var requestedValue = initialValue
-
-    val value: Float get() = valueAnimation.value
-    val targetValue: Float get() = requestedValue
-    val pressProgress: Float get() = pressProgressAnimation.value
-    val scaleX: Float get() = scaleXAnimation.value
-    val scaleY: Float get() = scaleYAnimation.value
-    val velocity: Float get() = velocityAnimation.value
-
-    val modifier: Modifier = Modifier.pointerInput(Unit) {
-        var gestureTravel = 0f
-        var lastTapUptime = 0L
-        inspectSettingsDragGestures(
-            onDragStart = { down ->
-                gestureTravel = 0f
-                onDragStarted(down.position)
-                press()
-            },
-            onDragEnd = {
-                if (gestureTravel <= viewConfiguration.touchSlop) {
-                    val now = SystemClock.uptimeMillis()
-                    if (now - lastTapUptime <= viewConfiguration.doubleTapTimeoutMillis) {
-                        lastTapUptime = 0L
-                        onDoubleTap()
-                    } else {
-                        lastTapUptime = now
-                    }
-                } else {
-                    lastTapUptime = 0L
-                }
-                onDragStopped()
-                release()
-            },
-            onDragCancel = {
-                lastTapUptime = 0L
-                onDragStopped()
-                release()
-            }
-        ) { _, dragAmount ->
-            gestureTravel += dragAmount.getDistance()
-            onDrag(size, dragAmount)
-        }
-    }
-
-    fun press() {
-        velocityTracker.resetTracking()
-        animationScope.launch {
-            launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
-            launch { scaleXAnimation.animateTo(pressedScale, scaleXAnimationSpec) }
-            launch { scaleYAnimation.animateTo(pressedScale, scaleYAnimationSpec) }
-        }
-    }
-
-    fun release() {
-        animationScope.launch {
-            launch { pressProgressAnimation.animateTo(0f, releaseProgressAnimationSpec) }
-            launch { scaleXAnimation.animateTo(initialScale, releaseScaleAnimationSpec) }
-            launch { scaleYAnimation.animateTo(initialScale, releaseScaleAnimationSpec) }
-        }
-    }
-
-    fun dragTo(value: Float) {
-        val targetValue = value.coerceIn(valueRange)
-        requestedValue = targetValue
-        dragJob?.cancel()
-        dragJob = animationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            valueAnimation.snapTo(targetValue)
-            updateVelocity()
-        }
-    }
-
-    fun animateToValue(value: Float, pressFeedback: Boolean = true) {
-        animationScope.launch {
-            mutatorMutex.mutate {
-                dragJob?.cancel()
-                if (pressFeedback) press()
-                val targetValue = value.coerceIn(valueRange)
-                requestedValue = targetValue
-                valueAnimation.animateTo(
-                    targetValue,
-                    tween(durationMillis = settingsMotionDuration(105, motionSpeed), easing = EaseOut)
-                )
-                val sway = 0.045f
-                when {
-                    targetValue <= valueRange.start -> {
-                        valueAnimation.animateTo(
-                            (targetValue + sway).coerceIn(valueRange),
-                            spring(dampingRatio = 0.68f, stiffness = 1150f, visibilityThreshold = 0.001f)
-                        )
-                        valueAnimation.animateTo(
-                            targetValue,
-                            spring(dampingRatio = 1f, stiffness = 1350f, visibilityThreshold = 0.001f)
-                        )
-                    }
-                    targetValue >= valueRange.endInclusive -> {
-                        valueAnimation.animateTo(
-                            (targetValue - sway).coerceIn(valueRange),
-                            spring(dampingRatio = 0.68f, stiffness = 1150f, visibilityThreshold = 0.001f)
-                        )
-                        valueAnimation.animateTo(
-                            targetValue,
-                            spring(dampingRatio = 1f, stiffness = 1350f, visibilityThreshold = 0.001f)
-                        )
-                    }
-                    else -> {
-                        valueAnimation.animateTo(
-                            targetValue + sway,
-                            tween(durationMillis = settingsMotionDuration(20, motionSpeed), easing = LinearEasing)
-                        )
-                        valueAnimation.animateTo(
-                            targetValue,
-                            spring(dampingRatio = 0.72f, stiffness = 1250f, visibilityThreshold = 0.001f)
-                        )
-                    }
-                }
-                if (velocity != 0f) {
-                    velocityAnimation.animateTo(0f, velocityAnimationSpec)
-                }
-                if (pressFeedback) release()
-            }
-        }
-    }
-
-    private fun updateVelocity() {
-        velocityTracker.addPosition(
-            SystemClock.uptimeMillis(),
-            Offset(value, 0f)
-        )
-        val range = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
-        val targetVelocity = velocityTracker.calculateVelocity().x / range
-        animationScope.launch { velocityAnimation.animateTo(targetVelocity, velocityAnimationSpec) }
-    }
-}
-
-private suspend fun PointerInputScope.inspectSettingsDragGestures(
-    onDragStart: (down: PointerInputChange) -> Unit = {},
-    onDragEnd: (change: PointerInputChange) -> Unit = {},
-    onDragCancel: () -> Unit = {},
-    onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
-) {
-    awaitEachGesture {
-        val initialDown = awaitFirstDown(false, PointerEventPass.Initial)
-        val down = awaitFirstDown(false)
-
-        onDragStart(down)
-        onDrag(initialDown, Offset.Zero)
-        val upEvent = dragSettingsPointer(
-            pointerId = initialDown.id,
-            onDrag = { onDrag(it, it.positionChange()) }
-        )
-        if (upEvent == null) {
-            onDragCancel()
+    val iconRes = when (kind) {
+        SettingsBottomTabIconKind.Quick -> if (selected) {
+            R.drawable.ic_iconify_lightning_fill
         } else {
-            onDragEnd(upEvent)
+            R.drawable.ic_iconify_lightning_line
         }
-    }
-}
-
-private suspend fun AwaitPointerEventScope.dragSettingsPointer(
-    pointerId: PointerId,
-    onDrag: (PointerInputChange) -> Unit
-): PointerInputChange? {
-    val isPointerUp = currentEvent.changes.firstOrNull { it.id == pointerId }?.pressed != true
-    if (isPointerUp) {
-        return null
-    }
-    var pointer = pointerId
-    while (true) {
-        val change = awaitSettingsDragOrUp(pointer) ?: return null
-        if (change.isConsumed) {
-            return null
-        }
-        if (change.changedToUpIgnoreConsumed()) {
-            return change
-        }
-        onDrag(change)
-        pointer = change.id
-    }
-}
-
-private suspend fun AwaitPointerEventScope.awaitSettingsDragOrUp(
-    pointerId: PointerId
-): PointerInputChange? {
-    var pointer = pointerId
-    while (true) {
-        val event = awaitPointerEvent()
-        val dragEvent = event.changes.firstOrNull { it.id == pointer } ?: return null
-        if (dragEvent.changedToUpIgnoreConsumed()) {
-            val otherDown = event.changes.firstOrNull { it.pressed }
-            if (otherDown == null) {
-                return dragEvent
-            }
-            pointer = otherDown.id
+        SettingsBottomTabIconKind.Panel -> if (selected) {
+            R.drawable.ic_iconify_keyboard_rounded
         } else {
-            val hasDragged = dragEvent.previousPosition != dragEvent.position
-            if (hasDragged) {
-                return dragEvent
-            }
+            R.drawable.ic_iconify_keyboard_outline_rounded
+        }
+        SettingsBottomTabIconKind.Appearance -> if (selected) {
+            R.drawable.ic_iconify_color_filter_sharp
+        } else {
+            R.drawable.ic_iconify_color_filter_outline
+        }
+        SettingsBottomTabIconKind.Module -> if (selected) {
+            R.drawable.ic_iconify_home_bold
+        } else {
+            R.drawable.ic_iconify_home_line_duotone
         }
     }
+    SettingsMaterialIcon(
+        drawableRes = iconRes,
+        params = LocalSettingsIconMaterial.current,
+        colors = colors,
+        modifier = modifier
+            .size(22.dp)
+            .graphicsLayer {
+                alpha = if (selected) 1f else color.alpha.coerceIn(0.62f, 0.86f)
+            }
+    )
 }
 
 @Composable
@@ -17400,9 +19787,9 @@ private fun UnifiedGestureKeyTile(
     val compactScale = if (compact) layoutScale.coerceIn(0.76f, 1.08f) else 1f
     val directionTextSp = if (compact) (7f * compactScale).roundToInt().coerceIn(6, 8) else 9
     val keyTextSp = if (compact) (16f * compactScale).roundToInt().coerceIn(12, 17) else 15
-    fun compactLabel(prefix: String, value: String): String {
+    fun compactValue(value: String): String {
         val maxCharacters = if (compactScale < 0.78f) 2 else 3
-        return prefix + if (value.length <= maxCharacters) value else value.take(maxCharacters - 1) + "…"
+        return if (value.length <= maxCharacters) value else value.take(maxCharacters - 1) + "…"
     }
     val keyCornerDp = prefs.getInt(ActionConfig.KEY_UI_KEY_CORNER_RADIUS, ActionConfig.DEFAULT_UI_KEY_CORNER_RADIUS)
         .coerceIn(0, 60)
@@ -17442,13 +19829,24 @@ private fun UnifiedGestureKeyTile(
             // Keep both swipe directions pinned to separate corners. The old four-line Column could
             // clip the last (down-swipe) line on narrow QWERTY keys, making the preview appear to
             // support only swipe-up even though the binding was present.
-            M3Text(
-                if (compact) compactLabel("↑", upSummary) else "↑$upSummary",
-                colors.primary,
-                directionTextSp,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.TopEnd)
-            )
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconifyImage(
+                    drawableRes = R.drawable.ic_iconify_arrow_upward,
+                    tint = colors.primary,
+                    modifier = Modifier.size((directionTextSp + 4).dp),
+                    contentDescription = "上划"
+                )
+                M3Text(
+                    if (compact) compactValue(upSummary) else upSummary,
+                    colors.primary,
+                    directionTextSp,
+                    maxLines = 1
+                )
+            }
             M3Text(
                 keyLabel,
                 colors.onSurface,
@@ -17465,13 +19863,24 @@ private fun UnifiedGestureKeyTile(
                     modifier = Modifier.align(Alignment.BottomStart)
                 )
             }
-            M3Text(
-                if (compact) compactLabel("↓", downSummary) else "↓$downSummary",
-                colors.onSurfaceVariant,
-                directionTextSp,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomEnd)
-            )
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconifyImage(
+                    drawableRes = R.drawable.ic_iconify_direction_down,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size((directionTextSp + 4).dp),
+                    contentDescription = "下划"
+                )
+                M3Text(
+                    if (compact) compactValue(downSummary) else downSummary,
+                    colors.onSurfaceVariant,
+                    directionTextSp,
+                    maxLines = 1
+                )
+            }
         }
     }
     if (showDialog) {
@@ -17808,16 +20217,28 @@ private fun KeyUpTile(
     ) {
         Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             M3Text(keyLabel, colors.onSurface, 14, FontWeight.SemiBold, maxLines = 1)
-            Text(
-                text = "↑$summary",
-                color = colors.primary,
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconifyImage(
+                    drawableRes = R.drawable.ic_iconify_arrow_upward,
+                    tint = colors.primary,
+                    modifier = Modifier.size(14.dp),
+                    contentDescription = "上划"
+                )
+                Text(
+                    text = summary,
+                    color = colors.primary,
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
         }
     }
     if (dialogOpen) {
@@ -18125,7 +20546,7 @@ private fun ActivationChip(isActivated: Boolean, colors: M3Palette, onClick: () 
         onClick = onClick,
         label = {
             M3Text(
-                text = if (isActivated) "已激活 ✓" else "未激活 · 点击激活",
+                text = if (isActivated) "已激活" else "未激活 · 点击激活",
                 color = chipContent,
                 sizeSp = 12,
                 weight = FontWeight.Medium
@@ -18145,11 +20566,11 @@ private fun ActivationChip(isActivated: Boolean, colors: M3Palette, onClick: () 
 private val AboutDetailsBackground = Color(0xFF071124)
 private val AboutDetailsCard = Color(0xFF172133)
 private val AboutDetailsPrimaryText = Color.White.copy(alpha = 0.94f)
-private val AboutDetailsSecondaryText = Color.White.copy(alpha = 0.66f)
-private val AboutDetailsAccent = Color(0xFF78A9FF)
-private val AboutDetailsSuccess = Color(0xFF55D6B1)
+private val AboutDetailsSecondaryText = Color.White.copy(alpha = 0.68f)
+private val AboutDetailsAccent = Color(0xFF438BFF)
+private val AboutDetailsSuccess = Color(0xFF4FD6B0)
 private val AboutDetailsWarning = Color(0xFFFFC96B)
-private val AboutDetailsError = Color(0xFFFF7F8D)
+private val AboutDetailsError = Color(0xFFFF6B7A)
 
 private data class AboutDetailsInfoSpec(
     val title: String,
@@ -18179,6 +20600,7 @@ private data class AboutDetailsActionSpec(
     val summary: String,
     val trailingText: String? = null,
     val icon: AboutDetailsActionIcon = AboutDetailsActionIcon.Navigate,
+    val loading: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -18187,9 +20609,12 @@ private fun WeTyperAboutDetailsPage(
     colors: M3Palette,
     debugLogEnabled: Boolean,
     debugLogMaxMb: Int,
+    autoCheckUpdateEnabled: Boolean,
+    openRevision: Int,
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onCheckUpdate: suspend () -> String,
+    onAutoCheckUpdateEnabledChange: (Boolean) -> Unit,
     onDebugLogEnabledChange: (Boolean) -> Unit,
     onDebugLogMaxMbChange: (Int) -> Unit,
     onStatus: (String) -> Unit,
@@ -18200,10 +20625,9 @@ private fun WeTyperAboutDetailsPage(
     var lifecycleStarted by remember(lifecycle) {
         mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
-    var reloadRevision by rememberSaveable { mutableIntStateOf(0) }
+    var resumeRevision by remember { mutableIntStateOf(0) }
     var uiState by remember { mutableStateOf(AboutUiState()) }
-    var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
-    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
+    var showLicensePrivacyDialog by rememberSaveable { mutableStateOf(false) }
     var storageMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var updateChecking by rememberSaveable { mutableStateOf(false) }
     var updateStatus by rememberSaveable { mutableStateOf<String?>(null) }
@@ -18213,23 +20637,37 @@ private fun WeTyperAboutDetailsPage(
     var debugArchiveComplete by rememberSaveable { mutableStateOf(false) }
     var showClearDebugLogsDialog by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val pageColors = remember(colors) {
-        colors.copy(
-            background = AboutDetailsBackground,
-            surface = AboutDetailsCard,
-            surfaceContainer = Color(0xFF1A263A),
-            surfaceVariant = Color(0xFF22304A),
-            outline = Color.White.copy(alpha = 0.12f),
-            primary = AboutDetailsAccent,
-            onPrimary = AboutDetailsBackground,
-            primaryContainer = Color(0xFF243B64),
-            onPrimaryContainer = Color(0xFFDCE8FF),
-            onSurface = AboutDetailsPrimaryText,
-            onSurfaceVariant = AboutDetailsSecondaryText,
-            success = AboutDetailsSuccess,
-            error = AboutDetailsError
-        )
-    }
+    val skeletonTransition = rememberInfiniteTransition(label = "about-details-skeleton-shimmer")
+    val skeletonShimmerX by skeletonTransition.animateFloat(
+        initialValue = SETTINGS_SKELETON_SHIMMER_START,
+        targetValue = SETTINGS_SKELETON_SHIMMER_END,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                SETTINGS_SKELETON_SHIMMER_DURATION_MS,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "about-details-skeleton-shimmer-x"
+    )
+    // The about page is an app-owned brand surface. It deliberately does not inherit the
+    // user wallpaper or the settings-page sampling graph, otherwise the two screens can
+    // visually bleed into each other during navigation and top-bar blur.
+    val pageColors = colors.copy(
+        background = AboutDetailsBackground,
+        surface = AboutDetailsCard,
+        surfaceContainer = Color(0xFF1A263A),
+        surfaceVariant = Color(0xFF22304A),
+        outline = Color.White.copy(alpha = 0.12f),
+        primary = AboutDetailsAccent,
+        onPrimary = AboutDetailsBackground,
+        primaryContainer = Color(0xFF243B64),
+        onPrimaryContainer = Color(0xFFDCE8FF),
+        onSurface = AboutDetailsPrimaryText,
+        onSurfaceVariant = AboutDetailsSecondaryText,
+        success = AboutDetailsSuccess,
+        error = AboutDetailsError
+    )
     val heroVisibility by remember(listState) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) {
@@ -18240,43 +20678,50 @@ private fun WeTyperAboutDetailsPage(
         }
     }
     val collapseProgress = 1f - heroVisibility
-    val barProgress = ((collapseProgress - 0.08f) / 0.35f).coerceIn(0f, 1f)
-    val titleProgress = ((collapseProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    // Blur radius only transitions while leaving the absolute top, then stays at its configured
+    // value for the rest of the scroll. The compact title follows later on its own timeline.
+    val blurProgress = aboutTopBarBlurTransition(collapseProgress)
+    // Blur establishes the navigation layer first. The compact title then takes over from the
+    // scrolling hero title without a hard swap.
+    val titleProgress = aboutTopBarTitleTransition(collapseProgress)
     val entryAlpha = remember { Animatable(0f) }
     val entryOffset = remember { Animatable(10f) }
     val density = LocalDensity.current
     val settingsMotionSpeed = LocalSettingsMotionSpeed.current
-    val renderQuality = LocalSettingsRenderQuality.current
+    val settingsMotionFine = LocalSettingsMotionFine.current
     val pageInteractionSource = remember { MutableInteractionSource() }
     val pageScope = rememberCoroutineScope()
     val hapticView = LocalView.current
     val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // The details page owns a different background from the settings list. Keep its
-    // sampling graph local so the status bar samples this page's fluid background,
-    // rather than the background source owned by WeTyperSettingsApp.
     val detailsBackdropState = rememberHazeState()
-    val topBarHazeStyle = remember(renderQuality) {
+    // Keep the design strength separate from the actual dp radius. The stronger live radius
+    // is required because the progressive shader continuously reduces it toward the lower edge.
+    val topBarDesignBlurStrength = AboutDetailsTopBarDesignBlurStrength
+    val topBarEffectiveMaxBlurDp = aboutTopBarEffectiveBlurDp(
+        designStrength = topBarDesignBlurStrength,
+        density = density.density
+    )
+    val topBarBlurDp = topBarEffectiveMaxBlurDp * blurProgress
+    val topBarHazeStyle = remember(topBarBlurDp, blurProgress) {
         HazeStyle(
             backgroundColor = AboutDetailsBackground,
-            tint = HazeTint(Color(0xFF0B1628).copy(alpha = 0.36f)),
-            blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(24, renderQuality).dp,
-            noiseFactor = (0.025f * settingsRenderQualityScale(renderQuality)).coerceIn(0f, 0.05f),
-            fallbackTint = HazeTint(Color(0xFF0B1628).copy(alpha = 0.88f))
+            tint = HazeTint(
+                Color(0xFF081A2E).copy(alpha = 0.032f * blurProgress)
+            ),
+            blurRadius = topBarBlurDp.dp,
+            noiseFactor = 0.012f * blurProgress,
+            fallbackTint = HazeTint(
+                Color(0xFF081A2E).copy(alpha = 0.90f * blurProgress)
+            )
         )
     }
-    val powerSaveMode = remember(context) {
-        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
-    }
-    val fluidMotionSpeed = when {
-        settingsMotionSpeed == 0 -> 0f
-        powerSaveMode -> 0.16f
-        else -> 0.32f
-    }
-
+    val fluidMotionSpeed = if (settingsMotionSpeed == 0) 0f else 0.72f
+    val aboutBackgroundAlpha =
+        (0.86f - collapseProgress.coerceIn(0f, 1f) * 0.42f).coerceIn(0.44f, 0.86f)
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            if (event == Lifecycle.Event.ON_RESUME) reloadRevision++
+            if (event == Lifecycle.Event.ON_RESUME) resumeRevision++
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -18305,8 +20750,69 @@ private fun WeTyperAboutDetailsPage(
             controller?.isAppearanceLightNavigationBars = restoreLightSystemBars
         }
     }
-    LaunchedEffect(reloadRevision) {
-        uiState = AboutInfoProvider.load(context)
+    LaunchedEffect(openRevision, resumeRevision, lifecycleStarted) {
+        if (!lifecycleStarted) return@LaunchedEffect
+        // Read every time the page is opened or becomes visible again. The short retry window
+        // covers hook/framework heartbeats that arrive just after the details page is shown.
+        PersistentDebugLogger.event(
+            tag = "About",
+            name = "about_refresh",
+            fields = mapOf("phase" to "start")
+        )
+        var lastFailure: Throwable? = null
+        suspend fun refreshAboutState(attempt: Int): Boolean {
+            return runCatching { AboutInfoProvider.load(context) }
+                .onSuccess {
+                    uiState = it
+                    lastFailure = null
+                }
+                .onFailure {
+                    lastFailure = it
+                    PersistentDebugLogger.event(
+                        tag = "About",
+                        name = "about_refresh",
+                        fields = mapOf(
+                            "phase" to "retry",
+                            "attempt" to attempt,
+                            "error_type" to it.javaClass.simpleName
+                        ),
+                        level = "WARN"
+                    )
+                }
+                .isSuccess
+        }
+
+        var refreshed = refreshAboutState(attempt = 0)
+        var retryAttempt = 0
+        while (
+            lifecycleStarted &&
+            retryAttempt < 2 &&
+            (!refreshed || uiState.loading)
+        ) {
+            delay(320L)
+            retryAttempt++
+            refreshed = refreshAboutState(attempt = retryAttempt)
+        }
+        val failure = lastFailure
+        PersistentDebugLogger.event(
+            tag = "About",
+            name = "about_refresh",
+            fields = if (failure == null) {
+                mapOf(
+                    "phase" to "complete",
+                    "module_state" to uiState.moduleRuntimeLabel,
+                    "framework" to uiState.loadingMethodLabel,
+                    "ime_hook" to uiState.imeRuntimeLabel,
+                    "privilege" to uiState.privilege
+                )
+            } else {
+                mapOf(
+                    "phase" to "failure",
+                    "error_type" to failure.javaClass.simpleName
+                )
+            },
+            level = if (failure == null) "INFO" else "ERROR"
+        )
     }
     LaunchedEffect(Unit) {
         coroutineScope {
@@ -18314,7 +20820,7 @@ private fun WeTyperAboutDetailsPage(
                 entryAlpha.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = settingsMotionDuration(260, settingsMotionSpeed),
+                        durationMillis = settingsMotionDuration(260, settingsMotionSpeed, settingsMotionFine),
                         easing = FastOutSlowInEasing
                     )
                 )
@@ -18323,7 +20829,7 @@ private fun WeTyperAboutDetailsPage(
                 entryOffset.animateTo(
                     targetValue = 0f,
                     animationSpec = tween(
-                        durationMillis = settingsMotionDuration(300, settingsMotionSpeed),
+                        durationMillis = settingsMotionDuration(300, settingsMotionSpeed, settingsMotionFine),
                         easing = FastOutSlowInEasing
                     )
                 )
@@ -18345,49 +20851,45 @@ private fun WeTyperAboutDetailsPage(
         AboutDetailsActionSpec(
             title = "查看源代码",
             summary = "在 GitHub 上查看 WeTyper 项目",
-            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper") }
+            onClick = { onOpenUrl(ABOUT_SOURCE_URL) }
         ),
         AboutDetailsActionSpec(
-            title = "开源软件许可",
-            summary = "查看第三方开源组件及许可证信息",
-            onClick = { showLicenseDialog = true }
+            title = "许可与隐私",
+            summary = "查看开源许可与数据使用说明",
+            onClick = { showLicensePrivacyDialog = true }
         ),
         AboutDetailsActionSpec(
-            title = "检查更新",
-            summary = "检查 WeTyper 的最新可用版本",
+            title = "检测更新",
+            summary = "检测 WeTyper 的最新可用版本",
             trailingText = updateStatus,
             icon = AboutDetailsActionIcon.Refresh,
+            loading = updateChecking,
             onClick = {
                 if (!updateChecking) {
                     pageScope.launch {
                         updateChecking = true
                         updateStatus = "检测中…"
-                        onStatus("正在检查更新…")
+                        onStatus("正在检测更新…")
                         val result = runCatching { onCheckUpdate() }
-                            .getOrElse { it.message ?: "检查更新失败" }
+                            .getOrElse { it.message ?: "检测更新失败" }
                         updateStatus = result
                         updateChecking = false
                         onStatus(result)
                     }
                 }
             }
-        ),
-        AboutDetailsActionSpec(
-            title = "隐私说明",
-            summary = "查看诊断信息与本地数据的使用范围",
-            onClick = { showPrivacyDialog = true }
         )
     )
     val supportActions = listOf(
         AboutDetailsActionSpec(
             title = "问题反馈",
             summary = "报告问题或提交功能建议",
-            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper/issues") }
+            onClick = { onOpenUrl(ABOUT_FEEDBACK_URL) }
         ),
         AboutDetailsActionSpec(
             title = "更新日志",
-            summary = "查看版本发布记录与修改内容",
-            onClick = { onOpenUrl("https://github.com/A-Kevin1217/WeTyper/releases") }
+            summary = "查看酷安发布动态与版本修改内容",
+            onClick = { onOpenUrl(ABOUT_CHANGELOG_URL) }
         ),
         AboutDetailsActionSpec(
             title = "复制诊断信息",
@@ -18410,14 +20912,14 @@ private fun WeTyperAboutDetailsPage(
     val runtimeRows = remember(uiState) {
         listOf(
             AboutDetailsStatusSpec("模块状态", uiState.moduleRuntimeLabel),
-            AboutDetailsStatusSpec("加载方式", uiState.loadingMethodLabel),
-            AboutDetailsStatusSpec("当前特权", uiState.privilege),
-            AboutDetailsStatusSpec("输入法状态", uiState.imeSummaryLabel)
+            AboutDetailsStatusSpec("加载框架", uiState.loadingMethodLabel),
+            AboutDetailsStatusSpec("当前 Hook 作用域", uiState.imeRuntimeLabel),
+            AboutDetailsStatusSpec("当前特权", uiState.privilege)
         )
     }
     val debugEnvironmentText = remember(uiState, debugLogEnabled, debugLogMaxMb) {
         buildString {
-            append(uiState.diagnosticText().trimEnd())
+            append(uiState.debugDiagnosticText().trimEnd())
             appendLine()
             appendLine()
             appendLine("调试日志：${if (debugLogEnabled) "已开启" else "已关闭"}")
@@ -18427,36 +20929,35 @@ private fun WeTyperAboutDetailsPage(
     }
     val versionRows = remember(uiState) {
         buildList {
-            uiState.moduleVersion.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("模块版本", it))
-            }
             uiState.hostVersion?.takeIf(String::isNotBlank)?.let {
                 add(AboutDetailsInfoSpec("宿主版本", it))
             }
-            uiState.moduleApi?.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("模块 API", it))
+            uiState.apiVersionLabel?.let {
+                add(AboutDetailsInfoSpec("API 版本", it))
             }
             uiState.frameworkVersion?.takeIf(String::isNotBlank)?.let {
                 add(AboutDetailsInfoSpec("框架版本", it))
             }
-            uiState.npatchVersion?.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("NPatch 版本", it))
+            uiState.frameworkCoreVersion?.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("框架核心", it))
             }
-            uiState.sourcePackage?.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("激活来源", it, copyable = true))
-            }
-            uiState.error?.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("检测信息", it))
+            uiState.currentImeId?.takeIf(String::isNotBlank)?.let {
+                add(
+                    AboutDetailsInfoSpec(
+                        title = "当前选中输入法",
+                        value = it,
+                        copyable = true,
+                        monospace = true,
+                        maxLines = 3
+                    )
+                )
             }
         }
     }
     val deviceRows = remember(uiState) {
         buildList {
-            uiState.deviceManufacturer.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("设备厂商", it))
-            }
-            uiState.deviceModel.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("设备型号", it))
+            uiState.deviceLabel.takeIf(String::isNotBlank)?.let {
+                add(AboutDetailsInfoSpec("设备", it))
             }
             uiState.systemVersion.takeIf(String::isNotBlank)?.let {
                 add(AboutDetailsInfoSpec("系统版本", it))
@@ -18466,91 +20967,105 @@ private fun WeTyperAboutDetailsPage(
             }
         }
     }
-    val permissionRows = remember(uiState) {
-        buildList {
-            uiState.imeEnabled.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("输入法启用状态", it))
-            }
-            uiState.defaultIme.takeIf(String::isNotBlank)?.let {
-                add(AboutDetailsInfoSpec("默认输入法状态", it))
-            }
-            uiState.imeService?.takeIf(String::isNotBlank)?.let {
-                add(
-                    AboutDetailsInfoSpec(
-                        title = "输入法服务",
-                        value = it,
-                        displayValue = formatAboutServiceDisplayValue(it),
-                        copyable = true,
-                        monospace = true,
-                        maxLines = 2
-                    )
-                )
-            }
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(20f)
-            .background(AboutDetailsBackground)
-            .clickable(
-                interactionSource = pageInteractionSource,
-                indication = null,
-                onClick = {}
-            )
+    CompositionLocalProvider(
+        LocalSettingsHazeState provides detailsBackdropState
     ) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
-                .hazeSource(state = detailsBackdropState, zIndex = 0f)
+                .zIndex(20f)
+                .background(AboutDetailsBackground)
+                .clickable(
+                    interactionSource = pageInteractionSource,
+                    indication = null,
+                    onClick = {}
+                )
         ) {
-            HyperOsFluidBackground(
-                modifier = Modifier.fillMaxSize(),
-                playing = lifecycleStarted && fluidMotionSpeed > 0f,
-                motionSpeed = fluidMotionSpeed,
-                pointOffset = 0.14f,
-                colorTransitionSeconds = 7f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = detailsBackdropState, zIndex = 0f)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.14f),
-                                    Color.Black.copy(alpha = 0.22f),
-                                    Color.Black.copy(alpha = 0.34f)
+                        .matchParentSize()
+                        .background(AboutDetailsBackground)
+                )
+                HyperOsFluidBackground(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            alpha = aboutBackgroundAlpha
+                        },
+                    playing = lifecycleStarted && fluidMotionSpeed > 0f,
+                    motionSpeed = fluidMotionSpeed,
+                    pointOffset = 0.18f,
+                    colorTransitionSeconds = 4.8f,
+                    profile = HyperOsFluidBackgroundProfile.About
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.08f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.20f)
+                                    )
                                 )
                             )
-                        )
-                )
-            }
-        }
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val pageWidth = if (maxWidth > 760.dp) 760.dp else maxWidth
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .width(pageWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        alpha = entryAlpha.value
-                        translationY = with(density) { entryOffset.value.dp.toPx() }
-                    },
-                contentPadding = PaddingValues(
-                    start = 18.dp,
-                    top = statusBarInset + 50.dp,
-                    end = 18.dp,
-                    bottom = 36.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                    )
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val detailsWidthDp = maxWidth.value.roundToInt()
+                    val detailsHeightDp = maxHeight.value.roundToInt()
+                    val detailsTwoPane = SettingsTabletLayoutPolicy.usesModuleDetailsTwoPane(
+                        detailsWidthDp,
+                        detailsHeightDp
+                    )
+                    val compactHero = SettingsTabletLayoutPolicy.usesCompactModuleDetailsHero(
+                        detailsHeightDp
+                    )
+                    val pageWidth = SettingsTabletLayoutPolicy
+                        .moduleDetailsContentWidthDp(detailsWidthDp)
+                        .dp
+                    val pageHorizontalPadding = SettingsTabletLayoutPolicy
+                        .moduleDetailsHorizontalPaddingDp(detailsWidthDp)
+                        .dp
+                    val heroTopSpacing = SettingsTabletLayoutPolicy
+                        .moduleDetailsHeroTopSpacingDp(detailsHeightDp)
+                        .dp
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .width(pageWidth)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                alpha = entryAlpha.value
+                                translationY = with(density) { entryOffset.value.dp.toPx() }
+                            },
+                        contentPadding = PaddingValues(
+                            start = pageHorizontalPadding,
+                            top = statusBarInset +
+                                AboutDetailsToolbarHeight +
+                                AboutDetailsTopBarFeatherHeight +
+                                16.dp +
+                                heroTopSpacing,
+                            end = pageHorizontalPadding,
+                            bottom = 36.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     item {
                         AboutDetailsHero(
                             state = uiState,
                             colors = pageColors,
+                            compact = compactHero,
+                            titleHandoffProgress = titleProgress,
+                            brandMotionPlaying = lifecycleStarted && fluidMotionSpeed > 0f,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .graphicsLayer {
@@ -18560,259 +21075,347 @@ private fun WeTyperAboutDetailsPage(
                             }
                         )
                     }
-                    if (!uiState.loading) item {
-                        AboutDetailsSectionTitle("运行状态")
-                        AboutDetailsStatusCard(
-                            colors = pageColors,
-                            items = runtimeRows
-                        )
-                    }
-                    if (!uiState.loading && versionRows.isNotEmpty()) item {
-                        AboutDetailsSectionTitle("模块与版本")
-                        AboutDetailsInfoCard(
-                            colors = pageColors,
-                            rows = versionRows,
-                            onCopy = ::copyText
-                        )
-                    }
-                    if (!uiState.loading && deviceRows.isNotEmpty()) item {
-                        AboutDetailsSectionTitle("设备与系统")
-                        AboutDetailsInfoCard(
-                            colors = pageColors,
-                            rows = deviceRows,
-                            onCopy = ::copyText
-                        )
-                    }
-                    if (!uiState.loading && permissionRows.isNotEmpty()) item {
-                        AboutDetailsSectionTitle("输入法与权限")
-                        AboutDetailsInfoCard(
-                            colors = pageColors,
-                            rows = permissionRows,
-                            onCopy = ::copyText
-                        )
-                    }
                     item {
-                        AboutDetailsSectionTitle("关于项目")
-                        AboutDetailsActionCard(colors = pageColors, actions = projectActions)
-                    }
-                    item {
-                        AboutDetailsSectionTitle("支持与反馈")
-                        AboutDetailsActionCard(colors = pageColors, actions = supportActions)
-                    }
-                    item {
-                        AboutDetailsSectionTitle("调试")
-                        AboutDetailsSurface(colors = pageColors) {
-                            TaskSwitchLine(
-                                title = "调试模式",
-                                summary = "模块日志、生命周期与托管异常",
-                                checked = debugLogEnabled,
-                                colors = pageColors,
-                                onCheckedChange = onDebugLogEnabledChange
-                            )
-                            M3Text(
-                                "Java/Kotlin 未捕获异常会进入持久日志。日志异步写入 Download/WeTyper 并自动轮转；输入内容、激活码、令牌、密码和设备标识默认脱敏。",
-                                pageColors.onSurfaceVariant,
-                                11,
-                                maxLines = 4
-                            )
-                            M3Text(
-                                "不采集 android.util.Log/Logcat、native fatal signals 或系统 Tombstones。",
-                                pageColors.onSurfaceVariant,
-                                11,
-                                maxLines = 3
-                            )
-                            AnimatedVisibility(
-                                visible = debugLogEnabled,
-                                enter = expandVertically(
-                                    expandFrom = Alignment.Top,
-                                    animationSpec = tween(
-                                        settingsMotionDuration(180, settingsMotionSpeed),
-                                        easing = FastOutSlowInEasing
+                        val runtimeSection: @Composable () -> Unit = {
+                            AboutDetailsSectionBlock("运行状态", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonStatusCard(
+                                        colors = pageColors,
+                                        shimmerX = skeletonShimmerX
                                     )
-                                ) + fadeIn(
-                                    tween(
-                                        settingsMotionDuration(160, settingsMotionSpeed),
-                                        easing = FastOutSlowInEasing
-                                    )
-                                ),
-                                exit = shrinkVertically(
-                                    shrinkTowards = Alignment.Top,
-                                    animationSpec = tween(
-                                        settingsMotionDuration(140, settingsMotionSpeed),
-                                        easing = EaseOut
-                                    )
-                                ) + fadeOut(
-                                    tween(
-                                        settingsMotionDuration(110, settingsMotionSpeed),
-                                        easing = EaseOut
-                                    )
-                                )
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Spacer(Modifier.height(10.dp))
-                                    AboutDetailsDivider()
-                                    Box(Modifier.fillMaxWidth()) {
-                                        PreferenceRow(
-                                            title = "日志存储上限",
-                                            summary = "当前 ${DebugLogRetentionPolicy.label(debugLogMaxMb)}",
-                                            colors = pageColors,
-                                            onClick = { storageMenuExpanded = true }
-                                        )
-                                        AnchoredChoiceMenu(
-                                            expanded = storageMenuExpanded,
-                                            colors = pageColors,
-                                            onDismiss = { storageMenuExpanded = false }
-                                        ) {
-                                            DebugLogRetentionPolicy.choicesMb.forEach { choice ->
-                                                AnchoredChoiceItem(
-                                                    title = DebugLogRetentionPolicy.label(choice),
-                                                    summary = if (choice == DebugLogRetentionPolicy.UNLIMITED_MB) {
-                                                        "保留全部历史压缩包"
-                                                    } else {
-                                                        "超限后优先清理最旧压缩包"
-                                                    },
-                                                    colors = pageColors,
-                                                    selected = debugLogMaxMb == choice,
-                                                    onClick = {
-                                                        storageMenuExpanded = false
-                                                        onDebugLogMaxMbChange(choice)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                    AboutDetailsDivider()
-                                    AboutDetailsActionRow(
-                                        action = AboutDetailsActionSpec(
-                                            title = "导出日志",
-                                            summary = "将当前会话整理为 ZIP 并保存到 Download/WeTyper",
-                                            trailingText = if (debugArchiveBusy) "处理中…" else null,
-                                            icon = when {
-                                                debugArchiveComplete -> AboutDetailsActionIcon.Check
-                                                else -> AboutDetailsActionIcon.Archive
-                                            },
-                                            onClick = {
-                                                if (!debugArchiveBusy) {
-                                                    pageScope.launch {
-                                                        debugArchiveBusy = true
-                                                        val archived = withContext(Dispatchers.IO) {
-                                                            PersistentDebugLogger.archiveCurrentSession()
-                                                        }
-                                                        debugArchiveBusy = false
-                                                        debugArchiveComplete = archived
-                                                        onStatus(
-                                                            if (archived) {
-                                                                "日志已导出到 Download/WeTyper"
-                                                            } else {
-                                                                "日志导出失败"
-                                                            }
-                                                        )
-                                                        if (archived) {
-                                                            delay(1_200L)
-                                                            debugArchiveComplete = false
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        ),
-                                        colors = pageColors
-                                    )
-                                    AboutDetailsDivider()
-                                    AboutDetailsActionRow(
-                                        action = AboutDetailsActionSpec(
-                                            title = "清除日志",
-                                            summary = "删除 Download/WeTyper 中的原始日志与归档",
-                                            icon = AboutDetailsActionIcon.Delete,
-                                            onClick = { showClearDebugLogsDialog = true }
-                                        ),
-                                        colors = pageColors
-                                    )
-                                    AboutDetailsDivider()
-                                    AboutDetailsActionRow(
-                                        action = AboutDetailsActionSpec(
-                                            title = "复制完整环境信息",
-                                            summary = "包含框架、组件、ABI 与调试日志配置",
-                                            icon = if (debugEnvironmentCopied) {
-                                                AboutDetailsActionIcon.Check
-                                            } else {
-                                                AboutDetailsActionIcon.Copy
-                                            },
-                                            onClick = {
-                                                if (copyText("WeTyper 完整环境信息", debugEnvironmentText)) {
-                                                    debugEnvironmentCopied = true
-                                                    pageScope.launch {
-                                                        delay(1_200L)
-                                                        debugEnvironmentCopied = false
-                                                    }
-                                                }
-                                            }
-                                        ),
-                                        colors = pageColors
+                                } else {
+                                    AboutDetailsStatusCard(
+                                        colors = pageColors,
+                                        items = runtimeRows
                                     )
                                 }
                             }
                         }
+                        val versionSection: @Composable () -> Unit = {
+                            AboutDetailsSectionBlock("版本与宿主", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonInfoCard(
+                                        colors = pageColors,
+                                        rowCount = 6,
+                                        shimmerX = skeletonShimmerX
+                                    )
+                                } else {
+                                    AboutDetailsInfoCard(
+                                        colors = pageColors,
+                                        rows = versionRows.ifEmpty {
+                                            listOf(AboutDetailsInfoSpec("版本信息", "未检测到"))
+                                        },
+                                        onCopy = ::copyText
+                                    )
+                                }
+                            }
+                        }
+                        val deviceSection: @Composable () -> Unit = {
+                            AboutDetailsSectionBlock("设备与系统", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonInfoCard(
+                                        colors = pageColors,
+                                        rowCount = 3,
+                                        shimmerX = skeletonShimmerX
+                                    )
+                                } else {
+                                    AboutDetailsInfoCard(
+                                        colors = pageColors,
+                                        rows = deviceRows.ifEmpty {
+                                            listOf(AboutDetailsInfoSpec("设备信息", "未检测到"))
+                                        },
+                                        onCopy = ::copyText
+                                    )
+                                }
+                            }
+                        }
+                        val projectSection: @Composable () -> Unit = {
+                            AboutDetailsSectionBlock("关于项目", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonActionCard(
+                                        colors = pageColors,
+                                        rowCount = 3,
+                                        footerRow = true,
+                                        shimmerX = skeletonShimmerX
+                                    )
+                                } else {
+                                    AboutDetailsActionCard(
+                                        colors = pageColors,
+                                        actions = projectActions,
+                                        footer = {
+                                            TaskSwitchLine(
+                                                title = "自动检测更新",
+                                                summary = "启动时提示可选更新；必要更新不受此开关影响",
+                                                checked = autoCheckUpdateEnabled,
+                                                colors = pageColors,
+                                                onCheckedChange = onAutoCheckUpdateEnabledChange
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        val supportSection: @Composable () -> Unit = {
+                            AboutDetailsSectionBlock("支持与反馈", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonActionCard(
+                                        colors = pageColors,
+                                        rowCount = 3,
+                                        shimmerX = skeletonShimmerX
+                                    )
+                                } else {
+                                    AboutDetailsActionCard(
+                                        colors = pageColors,
+                                        actions = supportActions
+                                    )
+                                }
+                            }
+                        }
+                        val debugSection: @Composable () -> Unit = {
+                            val debugSummary: @Composable ColumnScope.() -> Unit = {
+                                TaskSwitchLine(
+                                    title = "调试模式",
+                                    summary = "模块日志、生命周期与托管异常",
+                                    checked = debugLogEnabled,
+                                    colors = pageColors,
+                                    onCheckedChange = onDebugLogEnabledChange
+                                )
+                                M3Text(
+                                    "Java/Kotlin 未捕获异常会进入持久日志。日志异步写入 Download/WeTyper 并自动轮转；输入内容、激活码、令牌、密码和设备标识默认脱敏。",
+                                    pageColors.onSurfaceVariant,
+                                    11,
+                                    maxLines = 4
+                                )
+                                M3Text(
+                                    "不采集 android.util.Log/Logcat、native fatal signals 或系统 Tombstones。",
+                                    pageColors.onSurfaceVariant,
+                                    11,
+                                    maxLines = 3
+                                )
+                            }
+                            val debugControls: @Composable ColumnScope.() -> Unit = {
+                                AnimatedVisibility(
+                                    visible = debugLogEnabled,
+                                    enter = expandVertically(
+                                        expandFrom = Alignment.Top,
+                                        animationSpec = tween(
+                                            settingsMotionDuration(180, settingsMotionSpeed, settingsMotionFine),
+                                            easing = FastOutSlowInEasing
+                                        )
+                                    ) + fadeIn(
+                                        tween(
+                                            settingsMotionDuration(160, settingsMotionSpeed, settingsMotionFine),
+                                            easing = FastOutSlowInEasing
+                                        )
+                                    ),
+                                    exit = shrinkVertically(
+                                        shrinkTowards = Alignment.Top,
+                                        animationSpec = tween(
+                                            settingsMotionDuration(140, settingsMotionSpeed, settingsMotionFine),
+                                            easing = EaseOut
+                                        )
+                                    ) + fadeOut(
+                                        tween(
+                                            settingsMotionDuration(110, settingsMotionSpeed, settingsMotionFine),
+                                            easing = EaseOut
+                                        )
+                                    )
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Spacer(Modifier.height(10.dp))
+                                        AboutDetailsDivider()
+                                        Box(Modifier.fillMaxWidth()) {
+                                            PreferenceRow(
+                                                title = "日志存储上限",
+                                                summary = "当前 ${DebugLogRetentionPolicy.label(debugLogMaxMb)}",
+                                                colors = pageColors,
+                                                onClick = { storageMenuExpanded = true }
+                                            )
+                                            AnchoredChoiceMenu(
+                                                expanded = storageMenuExpanded,
+                                                colors = pageColors,
+                                                onDismiss = { storageMenuExpanded = false }
+                                            ) {
+                                                DebugLogRetentionPolicy.choicesMb.forEach { choice ->
+                                                    AnchoredChoiceItem(
+                                                        title = DebugLogRetentionPolicy.label(choice),
+                                                        summary = if (choice == DebugLogRetentionPolicy.UNLIMITED_MB) {
+                                                            "保留全部历史压缩包"
+                                                        } else {
+                                                            "超限后优先清理最旧压缩包"
+                                                        },
+                                                        colors = pageColors,
+                                                        selected = debugLogMaxMb == choice,
+                                                        onClick = {
+                                                            storageMenuExpanded = false
+                                                            onDebugLogMaxMbChange(choice)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        AboutDetailsDivider()
+                                        AboutDetailsActionRow(
+                                            action = AboutDetailsActionSpec(
+                                                title = "导出日志",
+                                                summary = "将当前会话整理为 ZIP 并保存到 Download/WeTyper",
+                                                trailingText = if (debugArchiveBusy) "处理中…" else null,
+                                                icon = when {
+                                                    debugArchiveComplete -> AboutDetailsActionIcon.Check
+                                                    else -> AboutDetailsActionIcon.Archive
+                                                },
+                                                onClick = {
+                                                    if (!debugArchiveBusy) {
+                                                        pageScope.launch {
+                                                            debugArchiveBusy = true
+                                                            val archived = withContext(Dispatchers.IO) {
+                                                                PersistentDebugLogger.archiveCurrentSession()
+                                                            }
+                                                            PersistentDebugLogger.event(
+                                                                tag = "Diagnostic",
+                                                                name = "debug_log_archive",
+                                                                fields = mapOf("result" to if (archived) "success" else "failure"),
+                                                                level = if (archived) "INFO" else "ERROR"
+                                                            )
+                                                            debugArchiveBusy = false
+                                                            debugArchiveComplete = archived
+                                                            onStatus(
+                                                                if (archived) {
+                                                                    "日志已导出到 Download/WeTyper"
+                                                                } else {
+                                                                    "日志导出失败"
+                                                                }
+                                                            )
+                                                            if (archived) {
+                                                                delay(1_200L)
+                                                                debugArchiveComplete = false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            ),
+                                            colors = pageColors
+                                        )
+                                        AboutDetailsDivider()
+                                        AboutDetailsActionRow(
+                                            action = AboutDetailsActionSpec(
+                                                title = "清除日志",
+                                                summary = "删除 Download/WeTyper 中的原始日志与归档",
+                                                icon = AboutDetailsActionIcon.Delete,
+                                                onClick = { showClearDebugLogsDialog = true }
+                                            ),
+                                            colors = pageColors
+                                        )
+                                        AboutDetailsDivider()
+                                        AboutDetailsActionRow(
+                                            action = AboutDetailsActionSpec(
+                                                title = "复制完整环境信息",
+                                                summary = "包含框架、组件、ABI 与调试日志配置",
+                                                icon = if (debugEnvironmentCopied) {
+                                                    AboutDetailsActionIcon.Check
+                                                } else {
+                                                    AboutDetailsActionIcon.Copy
+                                                },
+                                                onClick = {
+                                                    if (copyText("WeTyper 完整环境信息", debugEnvironmentText)) {
+                                                        debugEnvironmentCopied = true
+                                                        pageScope.launch {
+                                                            delay(1_200L)
+                                                            debugEnvironmentCopied = false
+                                                        }
+                                                    }
+                                                }
+                                            ),
+                                            colors = pageColors
+                                        )
+                                    }
+                                }
+                            }
+                            AboutDetailsSectionBlock("调试", pageColors) {
+                                if (uiState.loading) {
+                                    AboutDetailsSkeletonDebugCard(
+                                        colors = pageColors,
+                                        shimmerX = skeletonShimmerX
+                                    )
+                                } else {
+                                    AboutDetailsSurface(colors = pageColors) {
+                                        debugSummary()
+                                        debugControls()
+                                    }
+                                }
+                            }
+                        }
+                        AboutDetailsBalancedColumns(
+                            enabled = detailsTwoPane,
+                            singleColumn = {
+                                runtimeSection()
+                                versionSection()
+                                deviceSection()
+                                projectSection()
+                                supportSection()
+                                debugSection()
+                            },
+                            left = {
+                                runtimeSection()
+                                supportSection()
+                                debugSection()
+                            },
+                            right = {
+                                versionSection()
+                                deviceSection()
+                                projectSection()
+                            }
+                        )
                     }
                     item {
                         Spacer(Modifier.navigationBarsPadding())
                     }
+                    }
+                }
             }
-        }
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val pageWidth = if (maxWidth > 760.dp) 760.dp else maxWidth
-            AboutDetailsTopBar(
-                barProgress = barProgress,
-                titleProgress = titleProgress,
-                statusBarInset = statusBarInset,
-                hazeState = detailsBackdropState,
-                hazeStyle = topBarHazeStyle,
-                colors = pageColors,
-                onBack = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .zIndex(10f)
-            )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val topBarWidthDp = maxWidth.value.roundToInt()
+                val topBarContentWidth = SettingsTabletLayoutPolicy
+                    .moduleDetailsContentWidthDp(topBarWidthDp)
+                    .dp
+                val topBarHorizontalPadding = SettingsTabletLayoutPolicy
+                    .moduleDetailsHorizontalPaddingDp(topBarWidthDp)
+                    .dp
+                AboutDetailsTopBar(
+                    blurProgress = blurProgress,
+                    titleProgress = titleProgress,
+                    statusBarInset = statusBarInset,
+                    contentWidth = topBarContentWidth,
+                    contentHorizontalPadding = topBarHorizontalPadding,
+                    hazeState = detailsBackdropState,
+                    hazeStyle = topBarHazeStyle,
+                    colors = pageColors,
+                    onBack = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .zIndex(10f)
+                )
+            }
         }
     }
 
-    if (showLicenseDialog) {
+    if (showLicensePrivacyDialog) {
         AlertDialog(
-            onDismissRequest = { showLicenseDialog = false },
+            onDismissRequest = { showLicensePrivacyDialog = false },
             title = {
-                M3Text("开源软件许可", colors.onSurface, 20, FontWeight.SemiBold)
+                M3Text("许可与隐私", colors.onSurface, 20, FontWeight.SemiBold)
             },
             text = {
                 M3Text(
-                    "WeTyper 的动态背景包含基于 compose-miuix-ui 与 InstallerX-Revived 视觉思路自行实现的 Apache-2.0 许可代码。完整第三方声明记录在项目的 THIRD_PARTY_NOTICES.md。",
+                    "WeTyper 使用的第三方开源组件及许可证记录在项目的 THIRD_PARTY_NOTICES.md。\n\n本页只读取本机应用版本、模块连接状态、系统与输入法配置。复制诊断信息不包含输入内容、激活码、账号、令牌或用户文件路径；只有主动复制时才会写入系统剪贴板。",
                     colors.onSurfaceVariant,
                     13,
-                    maxLines = 8
+                    maxLines = 12
                 )
             },
             confirmButton = {
-                TextButton("知道了", colors) { showLicenseDialog = false }
-            },
-            containerColor = colors.surface,
-            shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
-        )
-    }
-    if (showPrivacyDialog) {
-        AlertDialog(
-            onDismissRequest = { showPrivacyDialog = false },
-            title = {
-                M3Text("隐私说明", colors.onSurface, 20, FontWeight.SemiBold)
-            },
-            text = {
-                M3Text(
-                    "本页只读取本机应用版本、模块连接状态、系统与输入法配置。复制诊断信息不会包含输入内容、激活码、账号、令牌或用户文件路径；只有在你主动点击复制时才会写入系统剪贴板。",
-                    colors.onSurfaceVariant,
-                    13,
-                    maxLines = 8
-                )
-            },
-            confirmButton = {
-                TextButton("知道了", colors) { showPrivacyDialog = false }
+                TextButton("知道了", colors) { showLicensePrivacyDialog = false }
             },
             containerColor = colors.surface,
             shape = settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)
@@ -18839,6 +21442,12 @@ private fun WeTyperAboutDetailsPage(
                         val cleared = withContext(Dispatchers.IO) {
                             PersistentDebugLogger.clearStoredLogs()
                         }
+                        PersistentDebugLogger.event(
+                            tag = "Diagnostic",
+                            name = "debug_log_clear",
+                            fields = mapOf("result" to if (cleared) "success" else "failure"),
+                            level = if (cleared) "INFO" else "ERROR"
+                        )
                         onStatus(if (cleared) "调试日志已清除" else "调试日志清除失败")
                     }
                 }
@@ -18854,91 +21463,218 @@ private fun WeTyperAboutDetailsPage(
 
 @Composable
 private fun AboutDetailsTopBar(
-    barProgress: Float,
+    blurProgress: Float,
     titleProgress: Float,
     statusBarInset: Dp,
+    contentWidth: Dp,
+    contentHorizontalPadding: Dp,
     hazeState: HazeState?,
     hazeStyle: HazeStyle,
     colors: M3Palette,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val clampedBarProgress = barProgress.coerceIn(0f, 1f)
-    Box(modifier = modifier) {
-        // In the expanded state the status bar must remain part of the details page background.
-        // A fixed scrim here flattened the first frame into a separate dark strip. The collapsed
-        // chrome below still covers this area once the toolbar starts appearing.
+    val density = LocalDensity.current
+    val blurLayerHeight =
+        statusBarInset + AboutDetailsToolbarHeight + AboutDetailsTopBarFeatherHeight
+    val blurLayerHeightPx = with(density) {
+        blurLayerHeight.toPx()
+    }.coerceAtLeast(1f)
+    val coreHeightPx = with(density) {
+        (statusBarInset + AboutDetailsToolbarHeight).toPx()
+    }
+    val featherStartYpx = with(density) {
+        (
+            statusBarInset +
+                AboutDetailsToolbarHeight -
+                AboutDetailsTopBarFeatherOverlap
+            ).toPx()
+        }
+    val featherEndYpx = with(density) {
+        (
+            statusBarInset +
+                AboutDetailsToolbarHeight +
+                AboutDetailsTopBarFeatherHeight -
+                AboutDetailsTopBarTransparentTail
+            ).toPx()
+        }
+    val coreFraction = (
+        coreHeightPx / blurLayerHeightPx
+        ).coerceIn(0.40f, 0.80f)
+    val featherStartFraction = (featherStartYpx / blurLayerHeightPx)
+        .coerceIn(0f, 1f)
+    val featherEndFraction = (
+        featherEndYpx / blurLayerHeightPx
+        ).coerceIn(featherStartFraction + 0.08f, 0.98f)
+    // Haze samples in the effect layer's pixel space. The Gaussian radius now decreases
+    // over the complete measured height, while the final transparent tail remains outside
+    // the active blur range to prevent a visible physical edge.
+    val blurGradientStartY = 0f
+    val blurGradientEndY = blurLayerHeightPx * featherEndFraction
+    val gaussianFalloffEasing = remember {
+        Easing { fraction -> aboutTopBarGaussianFalloffProgress(fraction) }
+    }
+    // Both values already come from the same scroll-domain smoothstep. Applying another
+    // easing here makes the material lag behind the gesture and then catch up abruptly.
+    val visualBlurProgress = blurProgress.coerceIn(0f, 1f)
+    val visualTitleProgress = titleProgress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .height(blurLayerHeight)
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithCache {
+                val featherMask = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.White,
+                        featherStartFraction to Color.White,
+                        (featherStartFraction + (featherEndFraction - featherStartFraction) * 0.44f)
+                            .coerceIn(0f, 1f) to Color.White.copy(alpha = 0.985f),
+                        (featherEndFraction - 0.08f).coerceIn(0f, 1f) to Color.White.copy(alpha = 0.72f),
+                        featherEndFraction to Color.White.copy(alpha = 0.08f),
+                        1f to Color.Transparent
+                    )
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = featherMask,
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+            }
+    ) {
+        // Blur the live page source first. The Gaussian radius continuously weakens from the
+        // status-bar edge to zero, using the measured layer height rather than fixed screen pixels.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(statusBarInset + 57.dp)
-                .graphicsLayer { alpha = clampedBarProgress }
+                .height(blurLayerHeight)
                 .then(
                     if (hazeState != null) {
-                        Modifier.hazeEffect(state = hazeState, style = hazeStyle)
+                        Modifier.hazeEffect(state = hazeState, style = hazeStyle) {
+                            blurEnabled = visualBlurProgress > 0.001f
+                            progressive = HazeProgressive.verticalGradient(
+                                easing = gaussianFalloffEasing,
+                                startY = blurGradientStartY,
+                                startIntensity = 1f,
+                                endY = blurGradientEndY,
+                                endIntensity = 0f,
+                                preferPerformance = false
+                            )
+                        }
                     } else {
                         Modifier
                     }
                 )
-                .background(Color(0xFF0B1628).copy(alpha = 0.72f))
         )
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Spacer(Modifier.height(statusBarInset))
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
-                    .align(Alignment.CenterHorizontally)
-                    .height(56.dp)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AboutDetailsBackButton(colors = colors, onClick = onBack)
-                Spacer(Modifier.width(12.dp))
-                M3Text(
-                    text = "关于 WeTyper",
-                    color = colors.onSurface.copy(alpha = titleProgress.coerceIn(0f, 1f)),
-                    sizeSp = 18,
-                    weight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(blurLayerHeight)
+                .graphicsLayer {
+                    alpha = visualBlurProgress
+                }
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color(0xFF081A2E).copy(alpha = 0.10f),
+                            coreFraction * 0.68f to
+                                Color(0xFF081A2E).copy(alpha = 0.066f),
+                            coreFraction to
+                                Color(0xFF081A2E).copy(alpha = 0.038f),
+                            (featherStartFraction + (featherEndFraction - featherStartFraction) * 0.50f)
+                                .coerceIn(0f, 1f) to
+                                Color(0xFF081A2E).copy(alpha = 0.016f),
+                            (featherEndFraction - 0.08f).coerceIn(0f, 1f) to
+                                Color(0xFF081A2E).copy(alpha = 0.003f),
+                            featherEndFraction to Color.Transparent,
+                            1f to Color.Transparent
+                        )
+                    )
                 )
-            }
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarInset)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.08f * clampedBarProgress))
-            )
+                    .width(contentWidth)
+                    .align(Alignment.TopCenter)
+                    .height(AboutDetailsToolbarHeight)
+                    .padding(horizontal = contentHorizontalPadding)
+            ) {
+                Box(
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    AboutDetailsBackButton(colors = colors, onClick = onBack)
+                }
+                M3Text(
+                    text = "关于 WeTyper",
+                    color = colors.onSurface,
+                    sizeSp = 18,
+                    weight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 64.dp)
+                        .graphicsLayer {
+                            alpha = visualTitleProgress
+                            translationY = with(density) {
+                                (1f - visualTitleProgress) * 10.dp.toPx()
+                            }
+                            val scale = 0.965f + visualTitleProgress * 0.035f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun AboutDetailsBackButton(colors: M3Palette, onClick: () -> Unit) {
-    val engine = LocalSettingsUiEngine.current
-    val shape = SettingsSceneShapeTokens.control(engine, small = true)
-    val clickModifier = if (engine == 1) {
-        Modifier.settingsNoRippleClickable(role = Role.Button, onClick = onClick)
-    } else {
-        Modifier.clickable(role = Role.Button, onClick = onClick)
-    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
+    val pressedScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(620f, motionSpeed, motionFine)
+        ),
+        label = "about-details-back-press"
+    )
     Box(
         modifier = Modifier
-            .size(42.dp)
-            .clip(shape)
-            .background(colors.surface.copy(alpha = 0.58f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-            .then(clickModifier)
+            .size(48.dp)
+            .graphicsLayer {
+                scaleX = pressedScale
+                scaleY = pressedScale
+            }
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = if (pressed) 0.10f else 0f))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
             .semantics { contentDescription = "返回" },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(20.dp)) {
-            val strokeWidth = 2.dp.toPx()
-            val centerY = size.height * 0.50f
-            drawLine(colors.onSurface, Offset(size.width * 0.76f, centerY), Offset(size.width * 0.24f, centerY), strokeWidth, StrokeCap.Round)
-            drawLine(colors.onSurface, Offset(size.width * 0.24f, centerY), Offset(size.width * 0.46f, size.height * 0.28f), strokeWidth, StrokeCap.Round)
-            drawLine(colors.onSurface, Offset(size.width * 0.24f, centerY), Offset(size.width * 0.46f, size.height * 0.72f), strokeWidth, StrokeCap.Round)
-        }
+        IconifyImage(
+            drawableRes = R.drawable.ic_iconify_arrow_back,
+            tint = colors.onSurface,
+            modifier = Modifier.size(20.dp),
+            contentDescription = "返回"
+        )
     }
 }
 
@@ -18946,20 +21682,30 @@ private fun AboutDetailsBackButton(colors: M3Palette, onClick: () -> Unit) {
 private fun AboutDetailsHero(
     state: AboutUiState,
     colors: M3Palette,
+    compact: Boolean,
+    titleHandoffProgress: Float,
+    brandMotionPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val handoff = titleHandoffProgress.coerceIn(0f, 1f)
     Column(
-        modifier = modifier.padding(top = 4.dp, bottom = 8.dp),
+        modifier = modifier.padding(
+            top = if (compact) 0.dp else 4.dp,
+            bottom = if (compact) 2.dp else 8.dp
+        ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Image(
             painter = painterResource(R.drawable.icon),
             contentDescription = "WeTyper",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.size(88.dp)
+            modifier = Modifier.size(if (compact) 72.dp else 88.dp)
         )
-        Spacer(Modifier.height(10.dp))
-        M3Text("WeTyper", colors.onSurface, 32, FontWeight.Bold)
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+        AboutDetailsFluidBrandTitle(
+            playing = brandMotionPlaying,
+            handoffProgress = handoff
+        )
         Spacer(Modifier.height(4.dp))
         M3Text(
             text = state.versionLabel,
@@ -18968,9 +21714,65 @@ private fun AboutDetailsHero(
             maxLines = 2,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
         AboutDetailsStatusPill(state = state, colors = colors)
     }
+}
+
+@Composable
+private fun AboutDetailsFluidBrandTitle(
+    playing: Boolean,
+    handoffProgress: Float,
+    modifier: Modifier = Modifier
+) {
+    var phase by remember { mutableFloatStateOf(0.12f) }
+    val density = LocalDensity.current
+    val handoff = handoffProgress.coerceIn(0f, 1f)
+
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var previousFrameNanos = withFrameNanos { it }
+        while (isActive) {
+            val frameNanos = withFrameNanos { it }
+            val deltaSeconds = ((frameNanos - previousFrameNanos).toFloat() / 1_000_000_000f)
+                .coerceIn(0f, 0.05f)
+            previousFrameNanos = frameNanos
+            phase = (phase + deltaSeconds / 5.8f) % 1f
+        }
+    }
+
+    val sweep = ((1f - cos(phase * 2f * PI)) * 0.5f).toFloat()
+    val gradientStartX = with(density) { (-72.dp + 96.dp * sweep).toPx() }
+    val gradientEndX = gradientStartX + with(density) { 240.dp.toPx() }
+    val titleBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFF4F8FF),
+            Color(0xFF75B7FF),
+            Color(0xFF52D7E3),
+            Color(0xFFA88CFF),
+            Color(0xFFF0F5FF)
+        ),
+        start = Offset(gradientStartX, 0f),
+        end = Offset(gradientEndX, 0f)
+    )
+
+    Text(
+        text = "WeTyper",
+        modifier = modifier.graphicsLayer {
+            alpha = 1f - handoff
+            translationY = with(density) {
+                -handoff * 4.dp.toPx()
+            }
+        },
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
+        style = TextStyle(
+            brush = titleBrush,
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.sp
+        )
+    )
 }
 
 @Composable
@@ -18979,6 +21781,7 @@ private fun AboutDetailsStatusPill(state: AboutUiState, colors: M3Palette) {
         AboutModuleState.Checking -> colors.primary
         AboutModuleState.Active -> colors.success
         AboutModuleState.Inactive -> AboutDetailsWarning
+        AboutModuleState.Disabled -> colors.onSurfaceVariant
         AboutModuleState.Error -> colors.error
     }
     Surface(
@@ -19001,14 +21804,71 @@ private fun AboutDetailsStatusPill(state: AboutUiState, colors: M3Palette) {
 }
 
 @Composable
-private fun AboutDetailsSectionTitle(text: String) {
+private fun AboutDetailsSectionTitle(
+    text: String,
+    colors: M3Palette
+) {
     M3Text(
         text = text,
-        color = Color.White.copy(alpha = 0.74f),
+        color = colors.onSurface.copy(alpha = 0.74f),
         sizeSp = 15,
         weight = FontWeight.Medium,
         modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp)
     )
+}
+
+@Composable
+private fun AboutDetailsSectionBlock(
+    title: String,
+    colors: M3Palette,
+    content: @Composable () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        AboutDetailsSectionTitle(title, colors)
+        content()
+    }
+}
+
+@Composable
+private fun AboutDetailsBalancedColumns(
+    enabled: Boolean,
+    singleColumn: @Composable ColumnScope.() -> Unit,
+    left: @Composable ColumnScope.() -> Unit,
+    right: @Composable ColumnScope.() -> Unit
+) {
+    if (!enabled) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = singleColumn
+        )
+        return
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val widthDp = maxWidth.value.roundToInt()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(
+                SettingsTabletLayoutPolicy.moduleDetailsPaneGapDp(widthDp).dp
+            ),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = left
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(min = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = right
+            )
+        }
+    }
 }
 
 @Composable
@@ -19048,6 +21908,273 @@ private fun AboutDetailsInfoCard(
     }
 }
 
+private val AboutDetailsStatusRowHeight = 80.dp
+private val AboutDetailsInfoRowHeight = 88.dp
+private val AboutDetailsActionSkeletonRowHeight = 82.dp
+private val AboutDetailsDebugSkeletonHeight = 142.dp
+
+@Composable
+private fun AboutDetailsSkeletonStatusCard(
+    colors: M3Palette,
+    shimmerX: Float
+) {
+    AboutDetailsSurface(colors = colors) {
+        repeat(2) { rowIndex ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(AboutDetailsStatusRowHeight),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(2) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(min = 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AboutDetailsSkeletonBlock(
+                            colors = colors,
+                            shimmerX = shimmerX,
+                            modifier = Modifier
+                                .fillMaxWidth(0.70f)
+                                .height(14.dp)
+                        )
+                        AboutDetailsSkeletonBlock(
+                            colors = colors,
+                            shimmerX = shimmerX,
+                            modifier = Modifier
+                                .fillMaxWidth(0.88f)
+                                .height(18.dp)
+                        )
+                    }
+                }
+            }
+            if (rowIndex == 0) AboutDetailsDivider()
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsSkeletonInfoCard(
+    colors: M3Palette,
+    rowCount: Int,
+    copyableRows: Int = 0,
+    shimmerX: Float
+ ) {
+    AboutDetailsSurface(colors = colors) {
+        repeat(rowCount.coerceAtLeast(1)) { rowIndex ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(AboutDetailsInfoRowHeight),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(min = 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.46f)
+                            .height(16.dp)
+                    )
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.82f)
+                            .height(20.dp)
+                    )
+                }
+                if (rowIndex >= rowCount - copyableRows.coerceAtLeast(0)) {
+                    Spacer(Modifier.width(12.dp))
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+            }
+            if (rowIndex < rowCount.coerceAtLeast(1) - 1) AboutDetailsDivider()
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsSkeletonActionCard(
+    colors: M3Palette,
+    rowCount: Int,
+    footerRow: Boolean = false,
+    shimmerX: Float
+) {
+    AboutDetailsSurface(colors = colors) {
+        repeat(rowCount.coerceAtLeast(1)) { rowIndex ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(AboutDetailsActionSkeletonRowHeight),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(min = 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.46f)
+                            .height(16.dp)
+                    )
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(14.dp)
+                    )
+                }
+                Spacer(Modifier.width(18.dp))
+                AboutDetailsSkeletonBlock(
+                    colors = colors,
+                    shimmerX = shimmerX,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (rowIndex < rowCount.coerceAtLeast(1) - 1) {
+                AboutDetailsDivider()
+            }
+        }
+        if (footerRow) {
+            AboutDetailsDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(70.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(min = 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.40f)
+                            .height(15.dp)
+                    )
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(13.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                AboutDetailsSkeletonBlock(
+                    colors = colors,
+                    shimmerX = shimmerX,
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(28.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsSkeletonDebugCard(
+    colors: M3Palette,
+    shimmerX: Float
+) {
+    AboutDetailsSurface(colors = colors) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(AboutDetailsDebugSkeletonHeight)
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(min = 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.28f)
+                            .height(15.dp)
+                    )
+                    AboutDetailsSkeletonBlock(
+                        colors = colors,
+                        shimmerX = shimmerX,
+                        modifier = Modifier
+                            .fillMaxWidth(0.64f)
+                            .height(13.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                AboutDetailsSkeletonBlock(
+                    colors = colors,
+                    shimmerX = shimmerX,
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(28.dp)
+                )
+            }
+            AboutDetailsSkeletonBlock(
+                colors = colors,
+                shimmerX = shimmerX,
+                modifier = Modifier
+                    .fillMaxWidth(0.96f)
+                    .height(12.dp)
+            )
+            AboutDetailsSkeletonBlock(
+                colors = colors,
+                shimmerX = shimmerX,
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailsSkeletonBlock(
+    colors: M3Palette,
+    shimmerX: Float,
+    modifier: Modifier
+ ) {
+    SettingsSkeletonBlock(
+        modifier = modifier,
+        baseColor = colors.onSurface.copy(alpha = 0.13f),
+        highlightColor = Color.White.copy(alpha = 0.17f),
+        shimmerX = shimmerX
+    )
+}
+
+
 @Composable
 private fun AboutDetailsStatusCard(
     colors: M3Palette,
@@ -19059,6 +22186,7 @@ private fun AboutDetailsStatusCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(AboutDetailsStatusRowHeight)
                     .padding(vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -19103,6 +22231,7 @@ private fun AboutDetailsInfoRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(AboutDetailsInfoRowHeight)
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -19171,53 +22300,29 @@ private fun AboutDetailsCopyButton(
             .semantics { contentDescription = "复制" },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(18.dp)) {
-            val stroke = Stroke(width = 1.6.dp.toPx())
-            if (copied) {
-                drawLine(
-                    color = colors.success,
-                    start = Offset(size.width * 0.18f, size.height * 0.52f),
-                    end = Offset(size.width * 0.42f, size.height * 0.76f),
-                    strokeWidth = 1.9.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = colors.success,
-                    start = Offset(size.width * 0.42f, size.height * 0.76f),
-                    end = Offset(size.width * 0.84f, size.height * 0.28f),
-                    strokeWidth = 1.9.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                return@Canvas
-            }
-            val radius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
-            drawRoundRect(
-                color = colors.primary.copy(alpha = 0.72f),
-                topLeft = Offset(size.width * 0.30f, size.height * 0.18f),
-                size = Size(size.width * 0.52f, size.height * 0.56f),
-                cornerRadius = radius,
-                style = stroke
-            )
-            drawRoundRect(
-                color = colors.primary,
-                topLeft = Offset(size.width * 0.17f, size.height * 0.31f),
-                size = Size(size.width * 0.52f, size.height * 0.56f),
-                cornerRadius = radius,
-                style = stroke
-            )
-        }
+        IconifyImage(
+            drawableRes = if (copied) R.drawable.ic_iconify_check else R.drawable.ic_iconify_copy,
+            tint = if (copied) colors.success else colors.primary,
+            modifier = Modifier.size(18.dp),
+            contentDescription = if (copied) "已复制" else "复制"
+        )
     }
 }
 
 @Composable
 private fun AboutDetailsActionCard(
     colors: M3Palette,
-    actions: List<AboutDetailsActionSpec>
+    actions: List<AboutDetailsActionSpec>,
+    footer: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     AboutDetailsSurface(colors = colors) {
         actions.forEachIndexed { index, action ->
             AboutDetailsActionRow(action = action, colors = colors)
             if (index < actions.lastIndex) AboutDetailsDivider()
+        }
+        footer?.let {
+            if (actions.isNotEmpty()) AboutDetailsDivider()
+            it()
         }
     }
 }
@@ -19266,138 +22371,51 @@ private fun AboutDetailsActionRow(action: AboutDetailsActionSpec, colors: M3Pale
             )
             Spacer(Modifier.width(8.dp))
         }
-        AboutDetailsActionTrailingIcon(action.icon, colors)
+        AboutDetailsActionTrailingIcon(action.icon, action.loading, colors)
     }
 }
 
 @Composable
 private fun AboutDetailsActionTrailingIcon(
     icon: AboutDetailsActionIcon,
+    loading: Boolean,
     colors: M3Palette
 ) {
-    Canvas(Modifier.size(18.dp)) {
-        val color = if (icon == AboutDetailsActionIcon.Check) colors.success else colors.onSurfaceVariant
-        val strokeWidth = 1.8.dp.toPx()
-        when (icon) {
-            AboutDetailsActionIcon.Navigate -> {
-                drawLine(color, Offset(size.width * 0.36f, size.height * 0.22f), Offset(size.width * 0.66f, size.height * 0.50f), strokeWidth, StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.66f, size.height * 0.50f), Offset(size.width * 0.36f, size.height * 0.78f), strokeWidth, StrokeCap.Round)
+    val showProgress = loading && icon == AboutDetailsActionIcon.Refresh
+    AnimatedContent(
+        targetState = showProgress,
+        transitionSpec = {
+            fadeIn(tween(durationMillis = 140, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(durationMillis = 90, easing = FastOutSlowInEasing))
+        },
+        contentAlignment = Alignment.Center,
+        label = "about-update-status-icon",
+        modifier = Modifier.size(20.dp)
+    ) { progressVisible ->
+        if (progressVisible) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(17.dp),
+                color = colors.onSurfaceVariant,
+                strokeWidth = 1.8.dp
+            )
+        } else {
+            val drawableRes = when (icon) {
+                AboutDetailsActionIcon.Navigate -> R.drawable.ic_iconify_chevron_right
+                AboutDetailsActionIcon.Copy -> R.drawable.ic_iconify_copy
+                AboutDetailsActionIcon.Refresh -> R.drawable.ic_iconify_refresh
+                AboutDetailsActionIcon.Archive -> R.drawable.ic_iconify_archive
+                AboutDetailsActionIcon.Delete -> R.drawable.ic_iconify_delete
+                AboutDetailsActionIcon.Check -> R.drawable.ic_iconify_check
             }
-            AboutDetailsActionIcon.Copy -> {
-                val radius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
-                drawRoundRect(
-                    color = color.copy(alpha = 0.70f),
-                    topLeft = Offset(size.width * 0.30f, size.height * 0.18f),
-                    size = Size(size.width * 0.52f, size.height * 0.56f),
-                    cornerRadius = radius,
-                    style = Stroke(strokeWidth)
-                )
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.17f, size.height * 0.31f),
-                    size = Size(size.width * 0.52f, size.height * 0.56f),
-                    cornerRadius = radius,
-                    style = Stroke(strokeWidth)
-                )
-            }
-            AboutDetailsActionIcon.Refresh -> {
-                drawArc(
-                    color = color,
-                    startAngle = -45f,
-                    sweepAngle = 285f,
-                    useCenter = false,
-                    topLeft = Offset(size.width * 0.16f, size.height * 0.16f),
-                    size = Size(size.width * 0.68f, size.height * 0.68f),
-                    style = Stroke(strokeWidth, cap = StrokeCap.Round)
-                )
-                drawLine(color, Offset(size.width * 0.78f, size.height * 0.14f), Offset(size.width * 0.84f, size.height * 0.38f), strokeWidth, StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.84f, size.height * 0.38f), Offset(size.width * 0.62f, size.height * 0.32f), strokeWidth, StrokeCap.Round)
-            }
-            AboutDetailsActionIcon.Archive -> {
-                val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.16f, size.height * 0.36f),
-                    size = Size(size.width * 0.68f, size.height * 0.48f),
-                    cornerRadius = radius,
-                    style = Stroke(strokeWidth)
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.26f, size.height * 0.20f),
-                    Offset(size.width * 0.74f, size.height * 0.20f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.50f, size.height * 0.10f),
-                    Offset(size.width * 0.50f, size.height * 0.58f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.36f, size.height * 0.45f),
-                    Offset(size.width * 0.50f, size.height * 0.58f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.50f, size.height * 0.58f),
-                    Offset(size.width * 0.64f, size.height * 0.45f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-            }
-            AboutDetailsActionIcon.Delete -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(size.width * 0.28f, size.height * 0.30f),
-                    size = Size(size.width * 0.44f, size.height * 0.56f),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                    style = Stroke(strokeWidth)
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.20f, size.height * 0.24f),
-                    Offset(size.width * 0.80f, size.height * 0.24f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color,
-                    Offset(size.width * 0.40f, size.height * 0.14f),
-                    Offset(size.width * 0.60f, size.height * 0.14f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color.copy(alpha = 0.72f),
-                    Offset(size.width * 0.42f, size.height * 0.42f),
-                    Offset(size.width * 0.42f, size.height * 0.72f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-                drawLine(
-                    color.copy(alpha = 0.72f),
-                    Offset(size.width * 0.58f, size.height * 0.42f),
-                    Offset(size.width * 0.58f, size.height * 0.72f),
-                    strokeWidth,
-                    StrokeCap.Round
-                )
-            }
-            AboutDetailsActionIcon.Check -> {
-                drawLine(color, Offset(size.width * 0.18f, size.height * 0.52f), Offset(size.width * 0.42f, size.height * 0.76f), strokeWidth, StrokeCap.Round)
-                drawLine(color, Offset(size.width * 0.42f, size.height * 0.76f), Offset(size.width * 0.84f, size.height * 0.28f), strokeWidth, StrokeCap.Round)
-            }
+            IconifyImage(
+                drawableRes = drawableRes,
+                tint = if (icon == AboutDetailsActionIcon.Check) colors.success else colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+                contentDescription = null
+            )
         }
     }
 }
-
-private fun formatAboutServiceDisplayValue(value: String): String =
-    value.replaceFirst("/", "/\n")
 
 @Composable
 private fun AboutDetailsDivider() {
@@ -19430,7 +22448,9 @@ private fun AboutTitleBarIdentityActions(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val identity: @Composable () -> Unit = {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AboutModuleIcon(onDoubleClick = onLogoDoubleClick)
+                AboutModuleIcon(
+                    onDoubleClick = onLogoDoubleClick
+                )
                 Spacer(Modifier.width(12.dp))
                 AboutModuleIdentity(versionLabel, colors, Alignment.Start, TextAlign.Start, Modifier.weight(1f))
             }
@@ -19452,7 +22472,9 @@ private fun AboutTitleBarIdentityActions(
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun AboutModuleIcon(onDoubleClick: () -> Unit) {
+private fun AboutModuleIcon(
+    onDoubleClick: () -> Unit
+) {
     Image(
         painter = painterResource(R.drawable.icon),
         contentDescription = "模块图标",
@@ -19495,11 +22517,6 @@ private fun openExternalUrlSafely(context: Context, rawUrl: String, onFailure: (
         addCategory(Intent.CATEGORY_BROWSABLE)
         if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    val canHandle = runCatching { intent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
-    if (!canHandle) {
-        onFailure()
-        return
-    }
     runCatching { context.startActivity(intent) }.onFailure { onFailure() }
 }
 
@@ -19517,12 +22534,12 @@ private fun ProjectCommunityTextLinkGrid(colors: M3Palette, onOpenUrl: (String) 
     val entrances = listOf(
         CommunityEntranceSpec(
             title = "项目主页",
-            iconRes = R.drawable.ic_about_project,
-            url = "https://github.com/A-Kevin1217/WeTyper"
+            iconRes = R.drawable.ic_iconify_code,
+            url = "https://github.com/A-Kevin1217/WeTyper_Download"
         ),
         CommunityEntranceSpec(
             title = "酷安社区",
-            iconRes = R.drawable.ic_about_coolapk,
+            iconRes = R.drawable.ic_iconify_community,
             menuLinks = listOf(
                 CommunityMenuLinkSpec("小丞主页", "https://www.coolapk.com/u/672348"),
                 CommunityMenuLinkSpec("尘诺岚主页", "https://www.coolapk.com/u/34879510")
@@ -19530,7 +22547,7 @@ private fun ProjectCommunityTextLinkGrid(colors: M3Palette, onOpenUrl: (String) 
         ),
         CommunityEntranceSpec(
             title = "交流社群",
-            iconRes = R.drawable.ic_about_community,
+            iconRes = R.drawable.ic_iconify_forum,
             menuLinks = listOf(
                 CommunityMenuLinkSpec("Telegram 社区", "https://t.me/+l2kd07Hxy7s1Nzg1"),
                 CommunityMenuLinkSpec("QQ 交流群", "https://qm.qq.com/q/yFssFOHNeM")
@@ -19572,22 +22589,17 @@ private fun ExperimentalFeaturesOverviewCard(
     onRestoreDictionary: () -> Unit
 ) {
     val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     val iconRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = settingsMotionSpringStiffness(520f, motionSpeed)),
+        animationSpec = spring(
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(520f, motionSpeed, motionFine)
+        ),
         label = "settings-experimental-card-chevron"
     )
     ToolboxItemSurface(colors = colors, modifier = modifier.fillMaxWidth()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = settingsMotionSpringStiffness(430f, motionSpeed)
-                    )
-                )
-        ) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -19621,7 +22633,7 @@ private fun ExperimentalFeaturesOverviewCard(
                 ExperimentalChip(WeTyperExperimentalFeatures.LABEL, colors)
                 Spacer(Modifier.width(8.dp))
                 Image(
-                    painter = painterResource(R.drawable.ic_expand_line),
+                    painter = painterResource(R.drawable.ic_iconify_expand_more),
                     contentDescription = if (expanded) "收起实验性功能" else "展开实验性功能",
                     colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                     modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
@@ -19632,17 +22644,24 @@ private fun ExperimentalFeaturesOverviewCard(
                 enter = expandVertically(
                     expandFrom = Alignment.Top,
                     animationSpec = spring(
-                        dampingRatio = 0.84f,
-                        stiffness = settingsMotionSpringStiffness(400f, motionSpeed)
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(460f, motionSpeed, motionFine)
                     )
-                ) + fadeIn(tween(settingsMotionDuration(180, motionSpeed), easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))),
+                ) + fadeIn(
+                    tween(
+                        settingsMotionDuration(180, motionSpeed, motionFine),
+                        easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                    )
+                ),
                 exit = shrinkVertically(
                     shrinkTowards = Alignment.Top,
                     animationSpec = spring(
-                        dampingRatio = 0.90f,
-                        stiffness = settingsMotionSpringStiffness(500f, motionSpeed)
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(460f, motionSpeed, motionFine)
                     )
-                ) + fadeOut(tween(settingsMotionDuration(120, motionSpeed), easing = EaseOut))
+                ) + fadeOut(
+                    tween(settingsMotionDuration(120, motionSpeed, motionFine), easing = EaseOut)
+                )
             ) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                     M3Divider(colors)
@@ -20360,13 +23379,26 @@ private fun HapticCustomPresetManagementCard(
                                 .clickable { onSelect(preset) },
                             contentAlignment = Alignment.Center
                         ) {
-                            M3Text(
-                                if (selected) "✓ ${preset.name.take(4)}" else preset.name.take(5),
-                                if (selected) colors.primary else colors.onSurfaceVariant,
-                                12,
-                                if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selected) {
+                                    IconifyImage(
+                                        drawableRes = R.drawable.ic_iconify_check,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(13.dp),
+                                        contentDescription = "已选择"
+                                    )
+                                }
+                                M3Text(
+                                    preset.name.take(if (selected) 4 else 5),
+                                    if (selected) colors.primary else colors.onSurfaceVariant,
+                                    12,
+                                    if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -20517,15 +23549,20 @@ private fun ExpandableSettingsGroup(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = token.sectionSpringDampingRatio,
+            stiffness = token.sectionSpringStiffness
+        ),
+        label = "settings-expandable-group-chevron"
+    )
     Column(
-        modifier = modifier.then(Modifier.animateContentSize(
-            animationSpec = spring(
-                dampingRatio = token.sectionSpringDampingRatio,
-                stiffness = token.sectionSpringStiffness
-            )
-        ))
+        modifier = modifier
     ) {
-        ToolboxItemSurface(colors = colors, soft = !expanded) {
+        // Keep one material identity for both states. Switching between primary
+        // and secondary Haze while the card resizes is perceived as a flash.
+        ToolboxItemSurface(colors = colors) {
             ListItem(
                 modifier = Modifier.fillMaxWidth(),
                 headlineContent = {
@@ -20565,12 +23602,12 @@ private fun ExpandableSettingsGroup(
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.ic_expand_line),
+                                painter = painterResource(R.drawable.ic_iconify_expand_more),
                                 contentDescription = null,
                                 colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
+                                    .graphicsLayer { rotationZ = chevronRotation }
                             )
                         }
                     }
@@ -20580,10 +23617,22 @@ private fun ExpandableSettingsGroup(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(expandFrom = Alignment.Top) +
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = spring(
+                    dampingRatio = token.sectionSpringDampingRatio,
+                    stiffness = token.sectionSpringStiffness
+                )
+            ) +
                 fadeIn(tween(token.pageEnterDurationMs, easing = EaseOut)) +
                 scaleIn(tween(token.pageEnterDurationMs, easing = EaseOut), initialScale = token.sectionInitialScale),
-            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(tween(90))
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = spring(
+                    dampingRatio = token.sectionSpringDampingRatio,
+                    stiffness = token.sectionSpringStiffness
+                )
+            ) + fadeOut(tween(90))
         ) {
             CompositionLocalProvider(
                 LocalSettingsSurfaceDepth provides LocalSettingsSurfaceDepth.current + 1
@@ -20626,6 +23675,7 @@ private fun LockedSettingsGroup(
                 modifier = Modifier
                     .matchParentSize()
                     .zIndex(1f)
+                    .clip(settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.PrimaryCard))
                     .drawBehind {
                         val bleed = 2.dp.toPx()
                         drawRect(
@@ -20660,50 +23710,33 @@ private fun LockedSettingsGroup(
 
 @Composable
 private fun rememberSettingsCardHazeStyle(
-    colors: M3Palette,
-    token: SettingsThemeRendererPolicy.Tokens
+    containerColor: Color,
+    accentColor: Color,
+    params: SettingsCardGlassPolicy.Params,
+    fallbackAlpha: Float = 1f
 ): HazeStyle {
-    val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
-    val cardBlurPercent = LocalSettingsCardBlurPercent.current
-    val renderQuality = LocalSettingsRenderQuality.current
-    return remember(colors, cardBlurPercent, renderQuality, token) {
-        val strength = SettingsBlurPreferencePolicy.sanitizePercent(cardBlurPercent) / 50f
-        val qualityScale = settingsRenderQualityScale(renderQuality)
+    val safe = SettingsCardGlassPolicy.sanitize(params)
+    val temperatureColor = settingsCardGlassTemperatureColor(
+        containerColor = containerColor,
+        accentColor = accentColor,
+        params = safe
+    )
+    return remember(containerColor, temperatureColor, safe, fallbackAlpha) {
         HazeStyle(
-            backgroundColor = if (miuix) Color.Transparent else colors.surface,
-            tint = HazeTint(colors.surface.copy(alpha = settingsCardGlassTintAlpha(token, strength))),
-            blurRadius = SettingsBlurPreferencePolicy.materialBlurDp(
-                token.glassBlurDp,
-                cardBlurPercent,
-                renderQuality
-            ).dp,
-            noiseFactor = ((if (miuix) 0.022f else 0.045f) * qualityScale *
-                if (cardBlurPercent <= 0) 0f else 1f).coerceIn(0.0f, 0.08f),
-            fallbackTint = HazeTint(colors.surface.copy(alpha = settingsCardGlassFallbackAlpha(token, strength)))
+            backgroundColor = Color.Transparent,
+            tint = HazeTint(
+                temperatureColor.copy(alpha = SettingsCardGlassPolicy.tintAlpha(safe))
+            ),
+            blurRadius = SettingsCardGlassPolicy.blurRadiusDp(safe).dp,
+            noiseFactor = SettingsCardGlassPolicy.noiseFactor(safe),
+            fallbackTint = HazeTint(
+                temperatureColor.copy(
+                    alpha = SettingsCardGlassPolicy.fallbackAlpha(safe) *
+                        fallbackAlpha.coerceIn(0f, 1f)
+                )
+            )
         )
     }
-}
-
-private fun settingsCardGlassTintAlpha(
-    token: SettingsThemeRendererPolicy.Tokens,
-    strength: Float
-): Float {
-    val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
-    val minimum = if (miuix) 0.58f else 0.52f
-    val maximum = if (miuix) 1.58f else 1.48f
-    return (token.glassTintAlpha * (minimum + (maximum - minimum) * (strength / 2f)))
-        .coerceIn(0f, 1f)
-}
-
-private fun settingsCardGlassFallbackAlpha(
-    token: SettingsThemeRendererPolicy.Tokens,
-    strength: Float
-): Float {
-    val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
-    val minimum = if (miuix) 0.74f else 0.88f
-    val maximum = if (miuix) 1.36f else 1.08f
-    return (token.glassFallbackAlpha * (minimum + (maximum - minimum) * (strength / 2f)))
-        .coerceIn(0f, 1f)
 }
 
 @Composable
@@ -20717,8 +23750,10 @@ private fun ToolboxItemSurface(
     val token = SettingsThemeRendererPolicy.tokensFor(LocalSettingsUiEngine.current)
     val miuix = token.renderer == SettingsThemeRendererPolicy.Renderer.MiuiX
     val backgroundEnabled = LocalSettingsBackgroundEnabled.current
+    val cardGlassEnabled = LocalSettingsCardGlassEnabled.current
     val effectiveSoft = soft || LocalSettingsSurfaceDepth.current > 0
     val renderer = if (effectiveSoft) LocalSettingsSurfacePlan.current.secondaryRenderer else LocalSettingsSurfacePlan.current.primaryRenderer
+    val cardGlass = SettingsCardGlassPolicy.sanitize(LocalSettingsCardGlass.current)
     val materialTokens = SettingsSurfaceMaterialPolicy.tokens(
         if (effectiveSoft) SettingsSurfaceMaterialPolicy.Variant.SecondaryOverlay else SettingsSurfaceMaterialPolicy.Variant.PrimarySurface,
         LocalSettingsUiEngine.current,
@@ -20727,11 +23762,22 @@ private fun ToolboxItemSurface(
         renderQuality = LocalSettingsRenderQuality.current
     )
     val hazeState = LocalSettingsHazeState.current
-    val glassPrimary = materialTokens.allowBlur
-    val hazeActive = glassPrimary && backgroundEnabled && hazeState != null
+    val glassPrimary = renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass
+    val hazeActive = glassPrimary && cardGlassEnabled && hazeState != null
     val solidOpacity = settingsCardOpacityFactor()
-    val hazeStyle = rememberSettingsCardHazeStyle(colors, token)
+    val isLight = colors.surface.luminance() >= 0.5f
+    val glassTemperatureColor = settingsCardGlassTemperatureColor(
+        containerColor = colors.surface,
+        accentColor = colors.primary,
+        params = cardGlass
+    )
+    val hazeStyle = rememberSettingsCardHazeStyle(
+        containerColor = colors.surface,
+        accentColor = colors.primary,
+        params = cardGlass
+    )
     val cardShape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, effectiveSoft)
+    val glassShadowAlpha = SettingsCardGlassPolicy.shadowAlpha(cardGlass)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -20740,24 +23786,97 @@ private fun ToolboxItemSurface(
                 horizontal = token.horizontalPaddingDp.dp,
                 vertical = token.verticalPaddingDp.dp
             )
-            .clip(cardShape)
             .then(
-                if (hazeActive) Modifier.hazeEffect(state = hazeState, style = hazeStyle)
-                else Modifier
+                if (glassPrimary) {
+                    Modifier.graphicsLayer {
+                        this.shape = cardShape
+                        clip = false
+                        shadowElevation = SettingsCardGlassPolicy.shadowElevationDp(cardGlass).dp.toPx()
+                        val shadowColor = Color.Black.copy(alpha = glassShadowAlpha)
+                        ambientShadowColor = shadowColor
+                        spotShadowColor = shadowColor
+                    }
+                } else {
+                    Modifier
+                }
             )
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+                clip = true
+                shape = cardShape
+            }
+            .then(
+                if (hazeActive) {
+                    Modifier.hazeEffect(state = hazeState, style = hazeStyle) {
+                        // Keep the live page sample stable while the content height
+                        // changes. The old pre-clip plus Offscreen path rebuilt the
+                        // blur buffer on every expansion frame.
+                        blurredEdgeTreatment = BlurredEdgeTreatment(cardShape)
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .drawWithCache {
+                val radius = materialTokens.cornerRadiusDp.dp.toPx()
+                val softnessAlpha = SettingsCardGlassPolicy.backgroundSoftnessAlpha(cardGlass) *
+                    if (isLight) 0.52f else 0.40f
+                val softening = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to glassTemperatureColor.copy(alpha = softnessAlpha),
+                        0.58f to glassTemperatureColor.copy(alpha = softnessAlpha * 0.72f),
+                        1f to glassTemperatureColor.copy(alpha = softnessAlpha * 0.42f)
+                    )
+                )
+                val highlightAlpha = SettingsCardGlassPolicy.highlightAlpha(cardGlass) *
+                    if (isLight) 0.90f else 0.72f
+                val topHighlight = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.White.copy(alpha = highlightAlpha),
+                        0.14f to Color.White.copy(alpha = highlightAlpha * 0.34f),
+                        0.34f to Color.Transparent,
+                        1f to Color.Transparent
+                    )
+                )
+                onDrawBehind {
+                    if (glassPrimary) {
+                        drawRoundRect(softening, cornerRadius = CornerRadius(radius, radius))
+                        if (highlightAlpha > 0f) {
+                            drawRoundRect(
+                                topHighlight,
+                                cornerRadius = CornerRadius(radius, radius)
+                            )
+                        }
+                    }
+                }
+            }
+            .clip(cardShape)
             .then(if (onClick == null) Modifier else Modifier.settingsNoRippleClickable(onClick = onClick)),
         shape = cardShape,
         color = when {
             hazeActive -> Color.Transparent
-            glassPrimary -> colors.surface.copy(alpha = materialTokens.fallbackSurfaceAlpha)
+            glassPrimary -> glassTemperatureColor.copy(
+                alpha = SettingsCardGlassPolicy.fallbackAlpha(cardGlass)
+            )
             backgroundEnabled -> colors.surface.copy(alpha = (if (miuix) 0.82f else 0.76f) * solidOpacity)
             effectiveSoft -> colors.surfaceVariant.copy(alpha = solidOpacity)
             miuix -> colors.surface.copy(alpha = solidOpacity)
             else -> colors.surfaceContainer.copy(alpha = solidOpacity)
         },
         tonalElevation = if (effectiveSoft || miuix || backgroundEnabled) 0.dp else 1.dp,
-        shadowElevation = if (!effectiveSoft && !backgroundEnabled) token.cardShadowDp.dp else 0.dp,
+        shadowElevation = if (!glassPrimary && !effectiveSoft && !backgroundEnabled) {
+            token.cardShadowDp.dp
+        } else {
+            0.dp
+        },
         border = when {
+            glassPrimary -> BorderStroke(
+                0.8.dp,
+                Color.White.copy(
+                    alpha = SettingsCardGlassPolicy.borderAlpha(cardGlass) *
+                        if (isLight) 0.86f else 0.68f
+                )
+            )
             backgroundEnabled && miuix -> BorderStroke(
                 1.dp,
                 Color.White.copy(alpha = if (effectiveSoft) 0.08f else 0.13f)
@@ -20779,64 +23898,76 @@ private fun DebugField(
     colors: M3Palette,
     onSave: () -> Unit
 ) {
-    Surface(
+    val shape = SettingsSceneShapeTokens.card(
+        LocalSettingsUiEngine.current,
+        emphasized = true
+    )
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = SettingsSceneShapeTokens.card(LocalSettingsUiEngine.current, emphasized = true),
-        color = colors.primaryContainer.copy(alpha = 0.46f),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.18f))
+        contentAlignment = Alignment.Center
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 72.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .settingsSceneMaterial(
+                    scene = SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay,
+                    containerColor = colors.primaryContainer,
+                    shape = shape,
+                    modifierFallbackAlpha = 0.46f
+                )
+                .clip(shape)
         ) {
-            Column(
-                modifier = Modifier.width(54.dp),
-                verticalArrangement = Arrangement.Center
-            ) {
-                M3Text("调试", colors.onPrimaryContainer, 15, FontWeight.SemiBold)
-                Spacer(Modifier.height(2.dp))
-                M3Text("预览", colors.onPrimaryContainer.copy(alpha = 0.72f), 12)
-            }
-            Spacer(Modifier.width(10.dp))
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(54.dp),
-                placeholder = { M3Text("输入调试内容", colors.onSurfaceVariant, 15) },
-                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = colors.primary.copy(alpha = 0.52f),
-                    unfocusedBorderColor = colors.outline.copy(alpha = 0.18f),
-                    focusedContainerColor = colors.surface.copy(alpha = 0.52f),
-                    unfocusedContainerColor = colors.surface.copy(alpha = 0.36f),
-                    disabledContainerColor = Color.Transparent
-                )
-            )
-            Spacer(Modifier.width(10.dp))
-            MaterialButton(
-                onClick = onSave,
-                modifier = Modifier
-                    .height(46.dp)
-                    .width(66.dp),
-                shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.onPrimary
-                )
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 72.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                M3Text("保存", colors.onPrimary, 14, FontWeight.SemiBold)
+                Column(
+                    modifier = Modifier.width(54.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    M3Text("调试", colors.onPrimaryContainer, 15, FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    M3Text("预览", colors.onPrimaryContainer.copy(alpha = 0.72f), 12)
+                }
+                Spacer(Modifier.width(10.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.onSurface, fontSize = 15.sp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp),
+                    placeholder = { M3Text("输入调试内容", colors.onSurfaceVariant, 15) },
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary.copy(alpha = 0.52f),
+                        unfocusedBorderColor = colors.outline.copy(alpha = 0.18f),
+                        focusedContainerColor = colors.surface.copy(alpha = 0.52f),
+                        unfocusedContainerColor = colors.surface.copy(alpha = 0.36f),
+                        disabledContainerColor = Color.Transparent
+                    )
+                )
+                Spacer(Modifier.width(10.dp))
+                MaterialButton(
+                    onClick = onSave,
+                    modifier = Modifier
+                        .height(46.dp)
+                        .width(66.dp),
+                    shape = SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current),
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary
+                    )
+                ) {
+                    M3Text("保存", colors.onPrimary, 14, FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -21119,25 +24250,17 @@ private fun SettingsBackgroundImageCard(
     onScaleModeSelect: (Int) -> Unit
 ) {
     val motionSpeed = LocalSettingsMotionSpeed.current
+    val motionFine = LocalSettingsMotionFine.current
     val iconRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = settingsMotionSpringStiffness(520f, motionSpeed)
+            dampingRatio = 1f,
+            stiffness = settingsMotionSpringStiffness(520f, motionSpeed, motionFine)
         ),
         label = "settings-background-card-chevron"
     )
     ToolboxItemSurface(colors = colors, modifier = modifier) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = settingsMotionSpringStiffness(430f, motionSpeed)
-                    )
-                )
-        ) {
+        Column(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -21158,7 +24281,7 @@ private fun SettingsBackgroundImageCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Image(
-                    painter = painterResource(R.drawable.ic_expand_line),
+                    painter = painterResource(R.drawable.ic_iconify_expand_more),
                     contentDescription = if (expanded) "收起自定义背景壁纸" else "展开自定义背景壁纸",
                     colorFilter = ColorFilter.tint(colors.onSurfaceVariant),
                     modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = iconRotation }
@@ -21169,19 +24292,24 @@ private fun SettingsBackgroundImageCard(
                 enter = expandVertically(
                     expandFrom = Alignment.Top,
                     animationSpec = spring(
-                        dampingRatio = 0.84f,
-                        stiffness = settingsMotionSpringStiffness(400f, motionSpeed)
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(460f, motionSpeed, motionFine)
                     )
                 ) + fadeIn(
-                    tween(settingsMotionDuration(180, motionSpeed), easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                    tween(
+                        settingsMotionDuration(180, motionSpeed, motionFine),
+                        easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                    )
                 ),
                 exit = shrinkVertically(
                     shrinkTowards = Alignment.Top,
                     animationSpec = spring(
-                        dampingRatio = 0.90f,
-                        stiffness = settingsMotionSpringStiffness(500f, motionSpeed)
+                        dampingRatio = 1f,
+                        stiffness = settingsMotionSpringStiffness(460f, motionSpeed, motionFine)
                     )
-                ) + fadeOut(tween(settingsMotionDuration(120, motionSpeed), easing = EaseOut))
+                ) + fadeOut(
+                    tween(settingsMotionDuration(120, motionSpeed, motionFine), easing = EaseOut)
+                )
             ) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                     M3Divider(colors)
@@ -21611,7 +24739,7 @@ private fun AdvancedColorPickerDialog(
                                             if ((argb and 0x00FFFFFF) == (selected and 0x00FFFFFF)) colors.primary else Color.White.copy(alpha = 0.16f),
                                             SettingsSceneShapeTokens.control(LocalSettingsUiEngine.current, small = true)
                                         )
-                                        .clickable { setColor(((alpha shl 24) or (argb and 0x00FFFFFF.toInt()))) }
+                                        .clickable { setColor((alpha shl 24) or (argb and 0x00FFFFFF)) }
                                 )
                             }
                             repeat(8 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -21949,6 +25077,19 @@ private fun defaultIntForPref(key: String): Int =
         }
     }
 
+private fun SharedPreferences.Editor.putSystemBottomBarConfiguration(
+    enabled: Boolean
+): SharedPreferences.Editor {
+    val flags = SystemBottomBarPolicy.legacyFlags(enabled)
+    return putBoolean(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED, enabled)
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, flags.miuiEnabled)
+        .putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, flags.universalEnabled)
+        // Legacy color keys stay synchronized for older hook processes. New runtime code
+        // always derives dynamic color from the unified switch.
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED, enabled)
+        .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR, enabled)
+}
+
 private fun defaultBooleanForPref(key: String): Boolean =
     when {
         key == ActionConfig.KEY_UI_WINDOW_BLUR_ENABLED -> ActionConfig.DEFAULT_UI_WINDOW_BLUR_ENABLED
@@ -21978,6 +25119,7 @@ private fun defaultBooleanForPref(key: String): Boolean =
         key == ActionConfig.KEY_UI_SYSTEM_FONT_ENABLED -> ActionConfig.DEFAULT_UI_SYSTEM_FONT_ENABLED
         key == ActionConfig.KEY_UI_CUSTOM_FONT_ENABLED -> ActionConfig.DEFAULT_UI_CUSTOM_FONT_ENABLED
         key == ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED -> ActionConfig.DEFAULT_UI_CUSTOM_LOGO_ENABLED
+        key == ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED -> ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
         key == ActionConfig.KEY_MIUI_BOTTOM_COLOR_ENABLED -> ActionConfig.DEFAULT_MIUI_BOTTOM_COLOR_ENABLED
         key == ActionConfig.KEY_MIUI_BOTTOM_AUTO_COLOR -> ActionConfig.DEFAULT_MIUI_BOTTOM_AUTO_COLOR
         key == ActionConfig.KEY_SOUND_ENABLED -> ActionConfig.DEFAULT_SOUND_ENABLED
@@ -22015,7 +25157,9 @@ private fun formatColor(value: Int): String =
 private fun applyFactoryDefaults(prefs: SharedPreferences) {
     val preservedLauncher = prefs.getBoolean("show_launcher_icon", true)
     val preservedDebug = prefs.getString("debug_input", "").orEmpty()
-    val preservedActivation = prefs.getBoolean(ActionConfig.KEY_MODULE_ACTIVATED, false)
+    val preservedOnboardingState = ONBOARDING_STATE_KEYS.mapNotNull { key ->
+        prefs.all[key]?.let { value -> key to value }
+    }
     val editor = prefs.edit().clear()
     ActionConfig.DEFAULT_KEYS.forEach { key -> editor.putString(key[0], ActionConfig.defaultAction(key[0])) }
     // Apply factory-only down defaults (S2_key_z, S3_key_z → selectall).
@@ -22040,7 +25184,8 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
     editor
         .putBoolean("show_launcher_icon", preservedLauncher)
         .putString("debug_input", preservedDebug)
-        .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, preservedActivation)
+        .putBoolean(KEY_AUTO_CHECK_UPDATE, DEFAULT_AUTO_CHECK_UPDATE)
+        .putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, ActionConfig.DEFAULT_MODULE_ACTIVATED)
         .putBoolean(ActionConfig.KEY_MODULE_USER_ENABLED, ActionConfig.DEFAULT_MODULE_USER_ENABLED)
         .remove(ActionConfig.KEY_SWIPE_LABEL_ENABLED)
         .remove(ActionConfig.KEY_SWIPE_LABEL_TEXT_SIZE)
@@ -22084,6 +25229,7 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putBoolean(ActionConfig.KEY_UI_CLIPBOARD_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_AUTO_RETURN_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_CLIPBOARD_PIN_TOP_ENABLED, ActionConfig.DEFAULT_UI_CLIPBOARD_PIN_TOP_ENABLED)
         .putBoolean(ActionConfig.KEY_UI_EMOJI_AUTO_RETURN_ENABLED, ActionConfig.DEFAULT_UI_EMOJI_AUTO_RETURN_ENABLED)
+        .putBoolean(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED, ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_INITIALIZED, true)
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, ActionConfig.DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT)
@@ -22106,7 +25252,17 @@ private fun applyFactoryDefaults(prefs: SharedPreferences) {
         .putInt(KEY_SETTINGS_BACKGROUND_BLUR_AMOUNT, SettingsBackgroundSamplingPolicy.DEFAULT_BLUR_PERCENT)
         .putInt(KEY_SETTINGS_BACKGROUND_SCALE_MODE, DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE)
         .putLong(ActionConfig.KEY_CONFIG_VERSION, System.currentTimeMillis())
-        .commit()
+    preservedOnboardingState.forEach { (key, value) ->
+        when (value) {
+            is Boolean -> editor.putBoolean(key, value)
+            is String -> editor.putString(key, value)
+            is Long -> editor.putLong(key, value)
+            is Int -> editor.putInt(key, value)
+            is Float -> editor.putFloat(key, value)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
+    }
+    editor.commit()
     resetAppearance(prefs)
 }
 
@@ -22312,8 +25468,9 @@ private fun resetAppearance(prefs: SharedPreferences) {
 private fun syncPersonalizationPrefs(
     context: Context,
     prefs: SharedPreferences,
-    appearanceEnabled: Boolean
-) {
+    appearanceEnabled: Boolean,
+    synchronous: Boolean = true
+): Boolean {
     val windowAppearanceEnabled = appearanceEnabled && prefs.getBoolean(
         ActionConfig.KEY_UI_APPEARANCE_WINDOW_ENABLED,
         ActionConfig.DEFAULT_UI_APPEARANCE_WINDOW_ENABLED
@@ -22650,6 +25807,24 @@ private fun syncPersonalizationPrefs(
         .putString("custom_font_path", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_PATH, ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_PATH)
         .putString("custom_font_name", prefs.getString(ActionConfig.KEY_UI_CUSTOM_FONT_NAME, ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME) ?: ActionConfig.DEFAULT_UI_CUSTOM_FONT_NAME)
         .putBoolean("disable_hot_update", prefs.getBoolean("disable_hot_update", false))
+        .putBoolean(
+            ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+            SystemBottomBarPolicy.enabledFromStoredValues(
+                hasUnifiedValue = prefs.contains(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED),
+                unifiedValue = prefs.getBoolean(
+                    ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED,
+                    ActionConfig.DEFAULT_SYSTEM_BOTTOM_BAR_ENABLED
+                ),
+                legacyMiuiValue = prefs.getBoolean(
+                    ActionConfig.KEY_MIUI_BOTTOM_ENABLED,
+                    ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED
+                ),
+                legacyUniversalValue = prefs.getBoolean(
+                    ActionConfig.KEY_OPPO_BOTTOM_ENABLED,
+                    ActionConfig.DEFAULT_OPPO_BOTTOM_ENABLED
+                )
+            )
+        )
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, ActionConfig.DEFAULT_MIUI_BOTTOM_ENABLED))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_UNLOCK_SUPPORT, ActionConfig.DEFAULT_MIUI_BOTTOM_UNLOCK_SUPPORT))
         .putBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, prefs.getBoolean(ActionConfig.KEY_MIUI_BOTTOM_PREVENT_REMOVE, ActionConfig.DEFAULT_MIUI_BOTTOM_PREVENT_REMOVE))
@@ -22774,7 +25949,14 @@ private fun syncPersonalizationPrefs(
         .copyExpandedSurface(ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_NORMAL_BG_CORNER, "expanded_stroke_normal_bg", ActionConfig.DEFAULT_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_NORMAL_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_NORMAL_BG_ALPHA_DARK, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_NORMAL_BG_CORNER)
         .copyExpandedSurface(ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_LIGHT, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_DARK, ActionConfig.KEY_UI_EXPANDED_STROKE_SELECTED_BG_CORNER, "expanded_stroke_selected_bg", ActionConfig.DEFAULT_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_SELECTED_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_SELECTED_BG_ALPHA_DARK, ActionConfig.DEFAULT_UI_EXPANDED_STROKE_SELECTED_BG_CORNER)
         .copyExpandedSurface(ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_LIGHT, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_ALPHA_DARK, ActionConfig.KEY_UI_EXPANDED_DELETE_BG_CORNER, "expanded_delete_bg", ActionConfig.DEFAULT_UI_EXPANDED_DELETE_BG_COLOR_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_DELETE_BG_COLOR_DARK, ActionConfig.DEFAULT_UI_EXPANDED_DELETE_BG_ALPHA_LIGHT, ActionConfig.DEFAULT_UI_EXPANDED_DELETE_BG_ALPHA_DARK, ActionConfig.DEFAULT_UI_EXPANDED_DELETE_BG_CORNER)
-        .commit()
+        .let { editor ->
+            if (synchronous) {
+                editor.commit()
+            } else {
+                editor.apply()
+                true
+            }
+        }
     Log.d(
         "WeTyperDiag",
         "syncPersonalizationPrefs saved=$saved" +
@@ -22803,6 +25985,7 @@ private fun syncPersonalizationPrefs(
             " custom_logo_enabled=$effectiveCustomLogoEnabled" +
             " force_p_logo_enabled=$effectiveForcePLogoEnabled"
     )
+    return saved
 }
 
 private fun exportConfigToUri(context: Context, uri: Uri, categories: Set<String>): Boolean =
@@ -23780,25 +26963,12 @@ private fun StepperIconButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(16.dp)) {
-            val strokeWidth = 2.dp.toPx()
-            drawLine(
-                color = iconColor,
-                start = Offset(size.width * 0.20f, size.height * 0.50f),
-                end = Offset(size.width * 0.80f, size.height * 0.50f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-            if (increment) {
-                drawLine(
-                    color = iconColor,
-                    start = Offset(size.width * 0.50f, size.height * 0.20f),
-                    end = Offset(size.width * 0.50f, size.height * 0.80f),
-                    strokeWidth = strokeWidth,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
+        IconifyImage(
+            drawableRes = if (increment) R.drawable.ic_iconify_add else R.drawable.ic_iconify_remove,
+            tint = iconColor,
+            modifier = Modifier.size(16.dp),
+            contentDescription = if (increment) "增加" else "减少"
+        )
     }
 }
 

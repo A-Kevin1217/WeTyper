@@ -6,9 +6,159 @@ import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import com.xposed.wetypehook.ModuleActivationTracker
 import com.topjohnwu.superuser.Shell
 import rikka.shizuku.Shizuku
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val ROOT_PROBE_ATTEMPTS = 3
+private const val ROOT_PROBE_RETRY_DELAY_MS = 120L
+private const val ROOT_SHELL_TIMEOUT_SECONDS = 3L
+private const val ROOT_COMMAND_TIMEOUT_SECONDS = 2L
+private const val ROOT_PROBE_CACHE_TTL_MS = 1_500L
+private val ROOT_EXECUTABLE_CANDIDATES = listOf(
+    "su",
+    "/system/bin/su",
+    "/system/xbin/su",
+    "/sbin/su",
+    "/vendor/bin/su",
+    "/data/adb/ksu/bin/su",
+    "/data/adb/magisk/su"
+)
+private val ROOT_COMMAND_ARGUMENTS = listOf("-c", "id -u")
+
+private fun outputProvesRoot(output: String): Boolean =
+    output.lineSequence().any { line ->
+        val value = line.trim()
+        value == "0" ||
+            value.startsWith("uid=0") ||
+            value.substringBefore(' ').endsWith("=0") ||
+            value.contains(" uid=0")
+    }
+
+private fun compactProbeOutput(output: String): String =
+    output.replace('\n', ' ').replace('\r', ' ').trim().take(120)
+
+private fun newRootShell(): Shell? {
+    val shell = runCatching {
+        // Build a fresh auto-root shell instead of putting `su` into a normal shell's
+        // initialization command list. The latter can leave libsu with a non-root cached
+        // shell on providers that expose a delayed or daemon-backed su implementation.
+        Shell.Builder.create()
+            .setTimeout(ROOT_SHELL_TIMEOUT_SECONDS)
+            .build()
+    }.getOrNull() ?: return null
+    if (shell.isRoot) return shell
+    runCatching { shell.close() }
+    return null
+}
+
+private fun shellHasRootUid(shell: Shell): Boolean {
+    val result = shell.newJob().add("id -u").exec()
+    val output = (result.out + result.err).joinToString("\n")
+    val commandConfirmsRoot = result.isSuccess && outputProvesRoot(output)
+    val libsuConfirmsRoot = shell.isRoot
+    Log.i(
+        "WeTyperRoot",
+        "libsu uid probe shellRoot=$libsuConfirmsRoot commandSuccess=${result.isSuccess} " +
+            "output=${compactProbeOutput(output)}"
+    )
+    return libsuConfirmsRoot && (commandConfirmsRoot || output.isBlank())
+}
+
+private sealed interface RootCommandProbe {
+    data object Granted : RootCommandProbe
+    data object Denied : RootCommandProbe
+    data object Unknown : RootCommandProbe
+}
+
+private fun directSuProbe(): RootCommandProbe {
+    var startedCommand = false
+    var completedCommand = false
+    for (executable in ROOT_EXECUTABLE_CANDIDATES) {
+        // File.canExecute() is not reliable for Android system partitions when called from an
+        // app UID. Let ProcessBuilder perform the real access check instead.
+        if (executable != "su" && !File(executable).exists()) {
+            continue
+        }
+        val process = runCatching {
+            ProcessBuilder(listOf(executable) + ROOT_COMMAND_ARGUMENTS)
+                .redirectErrorStream(true)
+                .start()
+        }.getOrElse {
+            Log.d(
+                "WeTyperRoot",
+                "su probe start failed executable=$executable type=${it.javaClass.simpleName}"
+            )
+            continue
+        }
+        startedCommand = true
+        try {
+            val completed = process.waitFor(ROOT_COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (!completed) {
+                process.destroyForcibly()
+                Log.w("WeTyperRoot", "su probe timed out executable=$executable")
+                continue
+            }
+            completedCommand = true
+            val output = runCatching {
+                process.inputStream.bufferedReader().use { it.readText() }
+            }.getOrDefault("")
+            val uidIsRoot = outputProvesRoot(output)
+            val exitCode = process.exitValue()
+            Log.i(
+                "WeTyperRoot",
+                "su probe executable=$executable args=$ROOT_COMMAND_ARGUMENTS exit=$exitCode " +
+                    "rootUid=$uidIsRoot output=${compactProbeOutput(output)}"
+            )
+            if (exitCode == 0 && uidIsRoot) {
+                return RootCommandProbe.Granted
+            }
+        } finally {
+            runCatching { process.inputStream.close() }
+            runCatching { process.destroy() }
+        }
+    }
+    return when {
+        completedCommand -> RootCommandProbe.Denied
+        startedCommand -> RootCommandProbe.Unknown
+        else -> RootCommandProbe.Unknown
+    }
+}
+
+private fun libsuPermissionProbe(): RootCommandProbe {
+    val appGranted = runCatching { Shell.isAppGrantedRoot() }.getOrNull()
+    Log.i(
+        "WeTyperRoot",
+        "libsu permission probe appGranted=$appGranted appUid=${android.os.Process.myUid()}"
+    )
+    if (appGranted == true) return RootCommandProbe.Granted
+
+    val commandResult = runCatching {
+        Shell.cmd("id -u").exec()
+    }.getOrNull()
+    if (commandResult != null) {
+        val output = (commandResult.out + commandResult.err).joinToString("\n")
+        val uidIsRoot = commandResult.isSuccess && outputProvesRoot(output)
+        Log.i(
+            "WeTyperRoot",
+            "libsu command probe success=${commandResult.isSuccess} code=${commandResult.code} " +
+                "rootUid=$uidIsRoot output=${compactProbeOutput(output)}"
+        )
+        if (uidIsRoot) return RootCommandProbe.Granted
+    } else {
+        Log.w("WeTyperRoot", "libsu command probe returned no result")
+    }
+
+    return when (appGranted) {
+        false -> RootCommandProbe.Denied
+        else -> RootCommandProbe.Unknown
+    }
+}
 
 /** Explicit, optional Shizuku controller. It never asks for permission until requestPermission is called. */
 class ShizukuImeRestartController(
@@ -26,10 +176,147 @@ class ShizukuImeRestartController(
         private const val KEY_AUTH_GENERATION = "shizuku_auth_generation"
         private const val KEY_AUTH_PHASE = "shizuku_auth_phase"
         private const val KEY_PENDING_RESTART_IME = "shizuku_pending_restart_ime"
+        private val rootProbeLock = Any()
+        private val rootPrewarmInFlight = AtomicBoolean(false)
+        @Volatile
+        private var cachedRootPermission: Boolean? = null
+        @Volatile
+        private var cachedRootPermissionAt: Long = 0L
 
-        fun rootPermissionGranted(): Boolean? = runCatching {
-            if (Shell.getCachedShell()?.isRoot == true) true else Shell.isAppGrantedRoot()
-        }.getOrNull()
+        /**
+         * Reads the actual ability of this app UID to obtain uid 0.
+         *
+         * The short cache prevents the guide from launching several expensive su probes during
+         * one recomposition, while forceRefresh keeps the explicit "重新检测" action truthful.
+         */
+        fun rootPermissionGranted(forceRefresh: Boolean = false): Boolean? {
+            synchronized(rootProbeLock) {
+                val now = SystemClock.elapsedRealtime()
+                val cached = cachedRootPermission
+                if (!forceRefresh &&
+                    cached != null &&
+                    now - cachedRootPermissionAt <= ROOT_PROBE_CACHE_TTL_MS
+                ) {
+                    Log.i(
+                        "WeTyperRoot",
+                        "root probe cache result=$cached age=${now - cachedRootPermissionAt}ms " +
+                            "process=${runCatching { android.app.Application.getProcessName() }.getOrDefault("")}"
+                    )
+                    return cached
+                }
+                var sawDenied = false
+                var sawUnknown = false
+                repeat(ROOT_PROBE_ATTEMPTS) { attempt ->
+                    // Direct su is the source of truth for the permission shown in the guide.
+                    // KernelSU grants this exact command to the app UID even when libsu's
+                    // cached PATH state is still null or false.
+                    when (directSuProbe()) {
+                        RootCommandProbe.Granted -> {
+                            Log.i(
+                                "WeTyperRoot",
+                                "root probe granted source=direct-su attempt=${attempt + 1} " +
+                                    "uid=${android.os.Process.myUid()} " +
+                                    "process=${runCatching { android.app.Application.getProcessName() }.getOrDefault("")}"
+                            )
+                            cachedRootPermission = true
+                            cachedRootPermissionAt = SystemClock.elapsedRealtime()
+                            return true
+                        }
+                        RootCommandProbe.Denied -> sawDenied = true
+                        RootCommandProbe.Unknown -> sawUnknown = true
+                    }
+
+                    when (libsuPermissionProbe()) {
+                        RootCommandProbe.Granted -> {
+                        Log.i(
+                            "WeTyperRoot",
+                            "root probe granted source=libsu-permission attempt=${attempt + 1} " +
+                                "uid=${android.os.Process.myUid()} " +
+                                "process=${runCatching { android.app.Application.getProcessName() }.getOrDefault("")}"
+                            )
+                            cachedRootPermission = true
+                            cachedRootPermissionAt = SystemClock.elapsedRealtime()
+                            return true
+                        }
+                        RootCommandProbe.Denied -> sawDenied = true
+                        RootCommandProbe.Unknown -> sawUnknown = true
+                    }
+
+                    val libsuResult = runCatching {
+                        val shell = newRootShell() ?: return@runCatching null
+                        try {
+                            shellHasRootUid(shell)
+                        } finally {
+                            runCatching { shell.close() }
+                        }
+                    }.getOrElse {
+                        sawUnknown = true
+                        Log.w(
+                            "WeTyperRoot",
+                            "libsu probe failed attempt=${attempt + 1} type=${it.javaClass.simpleName}"
+                        )
+                        null
+                    }
+                    if (libsuResult == true) {
+                        Log.i(
+                            "WeTyperRoot",
+                            "root probe granted source=libsu attempt=${attempt + 1} " +
+                            "uid=${android.os.Process.myUid()} " +
+                            "process=${runCatching { android.app.Application.getProcessName() }.getOrDefault("")}"
+                        )
+                        cachedRootPermission = true
+                        cachedRootPermissionAt = SystemClock.elapsedRealtime()
+                        return true
+                    }
+                    if (libsuResult == null) {
+                        sawUnknown = true
+                    }
+                    if (attempt < ROOT_PROBE_ATTEMPTS - 1) {
+                        runCatching { Thread.sleep(ROOT_PROBE_RETRY_DELAY_MS) }
+                    }
+                }
+                val result = when {
+                    sawDenied && !sawUnknown -> false
+                    sawDenied || sawUnknown -> null
+                    else -> false
+                }
+                cachedRootPermission = result
+                cachedRootPermissionAt = SystemClock.elapsedRealtime()
+                Log.i(
+                    "WeTyperRoot",
+                    "root probe finished result=$result denied=$sawDenied unknown=$sawUnknown"
+                )
+                return result
+            }
+        }
+
+        /**
+         * Creates a fresh root shell using the same path as the visible Root probe.
+         * Callers own the returned shell and must close it.
+         */
+        internal fun rootShellOrNull(): Shell? = newRootShell()
+
+        fun prewarmRootPermissionProbe() {
+            if (!rootPrewarmInFlight.compareAndSet(false, true)) return
+            Thread(
+                {
+                    runCatching {
+                        rootPermissionGranted(forceRefresh = true)
+                    }.onFailure {
+                        Log.w(
+                            "WeTyperRoot",
+                            "root probe prewarm failed type=${it.javaClass.simpleName}"
+                        )
+                    }.also {
+                        rootPrewarmInFlight.set(false)
+                    }
+                },
+                "WeTyper-RootProbe"
+            ).apply {
+                isDaemon = true
+                start()
+            }
+        }
     }
 
     private data class RootAttempt(
@@ -327,24 +614,34 @@ class ShizukuImeRestartController(
     }
 
     private fun runRoot(command: List<String>): RootAttempt = runCatching {
-        val shell = Shell.getShell()
-        if (!shell.isRoot) return@runCatching RootAttempt(
+        val shell = newRootShell() ?: return@runCatching RootAttempt(
             available = false,
             succeeded = false,
             failure = "未授权或 su 被拒绝"
         )
-        val result = shell.newJob().add(command.joinToString(" ") { shellQuote(it) }).exec()
-        val output = (result.out + result.err).joinToString(" ").take(180)
-        if (result.isSuccess) {
-            RootAttempt(available = true, succeeded = true, failure = "", exitCode = result.code, output = output)
-        } else {
-            RootAttempt(
-                available = true,
-                succeeded = false,
-                failure = "force-stop 失败（退出码 ${result.code}）${result.err.firstOrNull()?.let { "：$it" }.orEmpty()}",
-                exitCode = result.code,
-                output = output
-            )
+        try {
+            if (!shellHasRootUid(shell)) {
+                return@runCatching RootAttempt(
+                    available = false,
+                    succeeded = false,
+                    failure = "su 未返回 Root UID"
+                )
+            }
+            val result = shell.newJob().add(command.joinToString(" ") { shellQuote(it) }).exec()
+            val output = (result.out + result.err).joinToString(" ").take(180)
+            if (result.isSuccess) {
+                RootAttempt(available = true, succeeded = true, failure = "", exitCode = result.code, output = output)
+            } else {
+                RootAttempt(
+                    available = true,
+                    succeeded = false,
+                    failure = "force-stop 失败（退出码 ${result.code}）${result.err.firstOrNull()?.let { "：$it" }.orEmpty()}",
+                    exitCode = result.code,
+                    output = output
+                )
+            }
+        } finally {
+            runCatching { shell.close() }
         }
     }.getOrElse {
         RootAttempt(

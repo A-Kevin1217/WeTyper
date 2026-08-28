@@ -13,6 +13,14 @@ class ModernXposedBackend(
 ) : XposedHookBackend {
     private val hookSequences = ConcurrentHashMap<String, Int>()
 
+    override fun frameworkInfo(): HookFrameworkInfo = HookFrameworkInfo(
+        name = runCatching { api.frameworkName }.getOrDefault("").trim(),
+        version = runCatching { api.frameworkVersion }.getOrDefault("").trim(),
+        versionCode = runCatching { api.frameworkVersionCode }.getOrDefault(0L),
+        apiVersion = runCatching { api.apiVersion }.getOrDefault(0),
+        properties = runCatching { api.frameworkProperties }.getOrDefault(0L)
+    )
+
     override fun hookBefore(
         executable: Executable,
         exceptionMode: HookExceptionMode,

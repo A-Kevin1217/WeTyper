@@ -109,9 +109,11 @@ internal object SettingsSearchIndexPolicy {
             "按键气泡", "appearance-popup", "按键气泡", "气泡背景", "气泡不透明度", "浅色复制到深色", "深色复制到浅色", "恢复宿主默认", "长按气泡", "popup", "key bubble"),
         cardEntry(2, "工具栏图标", "候选工具区图标背景颜色、不透明度及浅深色复制", Destination.Appearance,
             "工具栏图标", "appearance-toolbar-icon", "工具栏图标背景", "工具栏背景不透明度", "工具栏透明度", "候选工具区", "toolbar icon"),
-        cardEntry(2, "系统底栏", "适配 MIUI、HyperOS、ColorOS、realme UI 与荣耀/HarmonyOS 底栏", Destination.Appearance,
-            "系统底栏", "appearance-bottom-bar", "底栏优化", "适配类型", "MIUI", "HyperOS", "通用", "ColorOS", "realme UI", "荣耀", "HarmonyOS", "鸿蒙", "再次点击关闭",
-            "底栏颜色", "跟随键盘背景", "采样平滑", "动态混合强度", "动态取色", "模糊", "手动颜色", "图标替换", "图标预设", "VIVO", "iOS", "自定义图标", "左侧图标", "右侧图标"),
+        cardEntry(2, "系统底栏", "统一开关，自动识别当前系统并同步底栏动态取色与图标替换", Destination.Appearance,
+            "系统底栏", "appearance-bottom-bar", "底栏优化", "自动适配", "当前系统", "系统识别",
+            "MIUI", "HyperOS", "ColorOS", "realme UI", "荣耀", "HarmonyOS", "鸿蒙",
+            "动态取色", "背景采样", "采样平滑", "背景融合", "动态混合强度", "模糊",
+            "图标替换", "图标预设", "VIVO", "iOS", "自定义图标", "左侧图标", "右侧图标"),
         cardEntry(2, "Logo 与字体", "切换无标、P 标或自定义 Logo，并选择默认、系统或自定义字体", Destination.Appearance,
             "Logo 与字体", "appearance-logo-font", "工具栏 Logo 类型", "无标", "P 标", "自定义 Logo", "选择 Logo 文件", "从 URL 导入 Logo", "清除自定义 Logo", "字体模式", "选择字体文件", "清除自定义字体", "ttf", "otf"),
 
@@ -270,7 +272,7 @@ internal object SettingsSearchIndexPolicy {
         0 -> "快捷"
         1 -> "面板"
         2 -> "外观"
-        else -> "关于"
+        else -> "模块"
     }
 
     fun experimentalLabel(entry: Entry): String? = entry.experimentalFeatureId

@@ -426,16 +426,19 @@ class Phase3CConfigContractTest {
         assertFalse(updateHooks.contains("hot_word"))
         assertFalse(updateHooks.contains("hotword"))
     }
-    @Test fun settingsUpdatePromptRespectsDisableHotUpdateEverywhere() {
-        assertTrue(settingsActivity.contains("var disableHotUpdate by remember"))
-        assertTrue(settingsActivity.contains("LaunchedEffect(silentBackgroundEnabled, disableHotUpdate)"))
-        assertTrue(settingsActivity.contains("updatePrompt = null"))
-        assertTrue(settingsActivity.contains("updatePrompt.takeUnless { disableHotUpdate }"))
-        assertTrue(settingsActivity.contains("if (disableHotUpdate) {\n            updatePrompt = null"))
+    @Test fun wetyperUpdateFlowIsIndependentFromHostHotUpdateBlocking() {
+        assertFalse(settingsActivity.contains("var disableHotUpdate by remember"))
+        assertTrue(settingsActivity.contains("LaunchedEffect(autoCheckUpdateEnabled, showFirstInstallGuide)"))
+        assertTrue(settingsActivity.contains("updatePrompt.takeUnless { showFirstInstallGuide }"))
+        assertTrue(settingsActivity.contains("trigger = UpdateController.CheckTrigger.Automatic"))
+        assertFalse(settingsActivity.contains("if (disableHotUpdate) {\n            updatePrompt = null"))
         assertFalse(settingsActivity.contains(".putBoolean(\"disable_hot_update\", true)"))
         val updateController = File("src/main/java/com/kmodules/wxswipe/UpdateController.kt").readText()
-        assertTrue(updateController.contains("fun isBlockedBySettings(context: Context): Boolean"))
-        assertTrue(updateController.contains("return@withContext CheckResult.UpToDate"))
+        assertFalse(updateController.contains("isBlockedBySettings"))
+        assertFalse(updateController.contains("\"disable_hot_update\""))
+        assertTrue(updateController.contains("val updateInfo = retryUpdateRequest"))
+        assertTrue(updateController.contains("private const val MAX_SILENT_RETRIES = 3"))
+        assertTrue(mainHook.contains("WeTypeSettings.isDisableHotUpdateXposed()"))
     }
     @Test fun mainHookBindsModernPreferencesConsolidated() {
         assertTrue(
@@ -728,8 +731,8 @@ class Phase3DBSettingsSearchAndCompatibilityContractTest {
         assertTrue(settings.contains("requester.bringIntoView()"))
         assertFalse(settings.contains("listState.requestScrollToItem(1)"))
         assertFalse(settings.contains("withFrameNanos { }\n                            listState.animateScrollToItem(1)"))
-        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"关于\") }"))
-        assertFalse(settings.contains("listOf(\"快捷\", \"面板\", \"外观\", \"搜索\", \"关于\")"))
+        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"模块\") }"))
+        assertFalse(settings.contains("listOf(\"快捷\", \"面板\", \"外观\", \"搜索\", \"模块\")"))
     }
     @Test fun searchTargetsFeedbackSettingsAndPreservesBottomNavigationStructure() {
         val sound = SettingsSearchIndexPolicy.search("删除 音效").first { it.destination == SettingsSearchIndexPolicy.Destination.SoundFeedback }

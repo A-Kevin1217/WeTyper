@@ -12,14 +12,13 @@ internal object StartupMotionPolicy {
         val motionSpeed: Int,
         val reduceMotion: Boolean,
         val animationsEnabled: Boolean,
-        val powerSave: Boolean,
         val capable: Boolean,
         val coldStart: Boolean
     )
 
     fun decide(input: Input): Mode {
         if (!input.coldStart || !input.animationsEnabled) return Mode.None
-        if (input.reduceMotion || input.powerSave || !input.capable) return Mode.Fade
+        if (input.reduceMotion || !input.capable) return Mode.Fade
         val render = input.renderQuality.coerceIn(0, 2)
         val motion = input.motionSpeed.coerceIn(0, 2)
         return when {

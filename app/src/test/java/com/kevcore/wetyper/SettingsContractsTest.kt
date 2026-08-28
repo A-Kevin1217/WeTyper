@@ -32,23 +32,29 @@ class SettingsBackgroundSamplingPolicyTest {
     }
     @Test fun sourceContractPlacesBackdropBeforeComposedUiAndInvalidatesBlurByValue() {
         val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
-        val app = settings.substringAfter("private fun WeTyperSettingsApp(").substringBefore("private fun StartupEntrance(")
-        val source = app.indexOf(".hazeSource(state = hazeState, zIndex = 0f)")
-        val content = app.indexOf("WeTyperSettingsScreen(")
-        assertTrue(source >= 0 && content > source)
+        val app = settings.substringAfter("internal fun WeTyperSettingsApp(")
+            .substringBefore("private data class SettingsWallpaperSample(")
+        val screen = settings.substringAfter("private fun WeTyperSettingsScreen(")
+            .substringBefore("private fun FloatingSettingsBottomBar(")
+        val source = screen.indexOf(".hazeSource(state = hazeState, zIndex = 0f)")
+        val content = screen.indexOf("backgroundContent()", source)
+        val bar = screen.indexOf("FloatingSettingsBottomBar(", content)
+        assertTrue(source >= 0 && content > source && bar > content)
+        assertTrue(app.contains("val hazeState = rememberHazeState()"))
+        assertTrue(app.contains("hazeState = hazeState"))
         assertTrue(app.contains("LaunchedEffect(backgroundPath)"))
         assertTrue(app.contains("withContext(Dispatchers.IO)"))
         assertTrue(app.contains("resolveSettingsBackgroundResource(backgroundPath)"))
         assertTrue(app.contains("clearInvalidSettingsBackgroundPreference(settingsPrefs, backgroundPath)"))
         assertTrue(app.contains("rememberSettingsWallpaperSample(backgroundResource)"))
-        assertTrue(app.contains("settings_background_image_sample_failed"))
-        assertTrue(app.contains("onInvalidResource = {"))
-        assertTrue(app.contains("view.onPlaybackError = onInvalidResource"))
-        assertTrue(app.contains("handlePlaybackFailure(path, \"settings_background_video_player_error\")"))
+        assertTrue(settings.contains("settings_background_image_sample_failed"))
+        assertTrue(settings.contains("onInvalidResource = {"))
+        assertTrue(settings.contains("view.onPlaybackError = onInvalidResource"))
+        assertTrue(settings.contains("handlePlaybackFailure(path, \"settings_background_video_player_error\")"))
         assertTrue(app.contains("key(backgroundResource?.cacheKey.orEmpty(), backgroundBlurAmount, renderQuality, backgroundScaleMode)"))
         assertTrue(app.contains("SettingsBackgroundSamplingPolicy.shouldRenderPageBlur"))
-        assertEquals(1, Regex("hazeSource\\(state = hazeState").findAll(app).count())
-        assertFalse(app.substring(content).contains("hazeSource(state = hazeState"))
+        assertEquals(1, Regex("hazeSource\\(state = hazeState").findAll(settings).count())
+        assertFalse(screen.substring(bar).contains("hazeSource(state = hazeState"))
         val screenRoot = settings.substringAfter("val settingsBackgroundEnabled = LocalSettingsBackgroundEnabled.current")
             .substringBefore("val availableWidthDp")
         assertFalse(screenRoot.contains("Scene.PageBackground"))
@@ -64,6 +70,8 @@ class SettingsBackgroundSamplingPolicyTest {
     }
     @Test fun firstInstallGuideIsOneShotAndUsesCurrentSettingsMaterial() {
         val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+        val rootController = File("src/main/java/com/kevcore/wetyper/ShizukuImeRestartController.kt").readText()
+        val manifest = File("src/main/AndroidManifest.xml").readText()
         val guide = settings
             .substringAfter("private enum class FirstInstallGuidePageKind")
             .substringBefore("@Composable\nprivate fun ResetAppearanceDialog")
@@ -75,7 +83,7 @@ class SettingsBackgroundSamplingPolicyTest {
         assertFalse(settings.contains("private fun FirstInstallGuideDialog("))
         assertTrue(settings.contains("putBoolean(KEY_FIRST_INSTALL_GUIDE_ACCEPTED, true)"))
         assertTrue(settings.contains("putBoolean(KEY_ONBOARDING_COMPLETED, true)"))
-        assertTrue(settings.contains("updatePrompt.takeUnless { disableHotUpdate || showFirstInstallGuide }"))
+        assertTrue(settings.contains("updatePrompt.takeUnless { showFirstInstallGuide }"))
         assertTrue(guide.contains("FirstInstallGuidePage("))
         assertTrue(guide.contains("rememberSaveable { mutableIntStateOf(0) }"))
         assertTrue(guide.contains("currentPage"))
@@ -84,6 +92,30 @@ class SettingsBackgroundSamplingPolicyTest {
         assertTrue(guide.contains("权限与环境"))
         assertTrue(guide.contains("title = \"Root 权限\""))
         assertTrue(guide.contains("title = \"Shizuku 权限\""))
+        assertTrue(rootController.contains("Shell.Builder.create()"))
+        assertFalse(rootController.contains(".setCommands(\"su\")"))
+        assertTrue(rootController.contains(".setTimeout(ROOT_SHELL_TIMEOUT_SECONDS)"))
+        assertTrue(rootController.contains(".build()"))
+        assertTrue(rootController.contains("shellHasRootUid(shell)"))
+        assertTrue(rootController.contains("ProcessBuilder(listOf(executable) + ROOT_COMMAND_ARGUMENTS)"))
+        assertTrue(rootController.contains("result.out + result.err"))
+        assertTrue(rootController.contains("value == \"0\" ||"))
+        assertTrue(rootController.contains("value.startsWith(\"uid=0\")"))
+        assertTrue(rootController.contains("ROOT_PROBE_ATTEMPTS = 3"))
+        assertTrue(rootController.contains("Shell.isAppGrantedRoot()"))
+        assertFalse(rootController.contains("fun rootPermissionGranted(): Boolean? = runCatching"))
+        assertTrue(settings.contains("val preservedOnboardingState = ONBOARDING_STATE_KEYS.mapNotNull"))
+        assertTrue(settings.contains("preservedOnboardingState.forEach"))
+        assertTrue(settings.contains("private val ONBOARDING_STATE_KEYS = arrayOf("))
+        assertTrue(settings.contains("KEY_ONBOARDING_COMPLETED_APP_VERSION"))
+        assertTrue(guide.contains("onOpenFrameworkScope = { openFrameworkScopeManager(context) }"))
+        assertTrue(guide.contains("onAction = onOpenFrameworkScope"))
+        assertTrue(settings.contains("\"org.lsposed.manager\""))
+        assertTrue(settings.contains("\"top.nkbe.npatch\""))
+        assertTrue(settings.contains("\"org.lsposed.lspatch\""))
+        assertTrue(manifest.contains("<package android:name=\"org.lsposed.manager\" />"))
+        assertTrue(manifest.contains("<package android:name=\"top.nkbe.npatch\" />"))
+        assertTrue(manifest.contains("<package android:name=\"org.lsposed.lspatch\" />"))
         assertTrue(guide.contains("permissionState.requiredChecksSatisfied"))
         val networkItem = guide
             .substringAfter("title = \"网络访问\"")
@@ -202,18 +234,16 @@ class SettingsBottomBarInteractionContractTest {
     }
 
     @Test fun tapsAnimateDirectlyAndDragReleaseHandsOffWithoutJumpingBack() {
-        val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
-            .substringBefore("private fun bottomBarEffectLabel(")
-        assertFalse(bottom.contains("pointerSelection"))
-        assertFalse(bottom.contains("releaseVelocityItems"))
-        assertTrue(bottom.contains("val releaseSelection = remember {"))
-        assertTrue(bottom.contains("fun settleSelectionFrom(from: Float, targetIndex: Int)"))
-        assertTrue(bottom.contains("releaseSelection.snapTo(from.coerceIn"))
-        assertTrue(bottom.contains("releaseSelection.animateTo("))
-        assertTrue(bottom.contains("settleSelectionFrom(previewPosition, latestIndex)"))
-        assertTrue(bottom.contains("if (releaseSelectionActive) {"))
-        assertTrue(bottom.contains("settleSelectionFrom(releaseSelection.value, index)"))
-        assertTrue(bottom.contains("} else {\n                            onSelect(index)"))
+        val liquid = File(
+            "src/main/java/dev/ujhhgtg/wekit/ui/content/FloatingBottomBar.kt"
+        ).readText()
+        assertTrue(liquid.contains("onTap = {"))
+        assertTrue(liquid.contains("onLongPress = {"))
+        assertTrue(liquid.contains("val releaseVelocityInTabs ="))
+        assertTrue(liquid.contains("releaseVelocityPxPerSecond / tabWidthPx"))
+        assertTrue(liquid.contains("initialVelocity = releaseVelocityInTabs"))
+        assertFalse(liquid.contains("pointerSelection"))
+        assertFalse(liquid.contains("releaseVelocityItems"))
     }
 
     @Test fun selectedCapsuleIsCenteredOnceAndSelectionMotionOnlyChangesHorizontalPosition() {
@@ -227,11 +257,44 @@ class SettingsBottomBarInteractionContractTest {
     }
 }
 
+// Source: SettingsActivity floating bottom-bar Haze contract.
+class SettingsBottomBarBackdropContractTest {
+    private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
+
+    @Test fun floatingBarSamplesTheLiveScrollingContentWithoutSamplingItself() {
+        val sourceStart = settings.indexOf(".hazeSource(state = hazeState, zIndex = 0f)")
+        val barStart = settings.indexOf("\n        FloatingSettingsBottomBar(", sourceStart)
+        assertTrue(sourceStart >= 0)
+        assertTrue(barStart > sourceStart)
+        val source = settings.substring(sourceStart, barStart)
+        assertTrue(source.contains(".hazeSource(state = hazeState, zIndex = 0f)"))
+        assertTrue(source.contains("backgroundContent()"))
+        assertFalse(source.contains("hazeEffect("))
+        assertFalse(source.contains(".layerBackdrop("))
+        assertFalse(source.contains(".drawBackdrop("))
+        assertFalse(settings.contains("LocalSettingsBottomBarHazeState.current?.let { bottomBarBackdropState ->"))
+
+        val bottom = File(
+            "src/main/java/dev/ujhhgtg/wekit/ui/content/FloatingBottomBar.kt"
+        ).readText()
+        assertFalse(bottom.contains("hazeSource("))
+        assertFalse(bottom.contains("rememberSafeLayerBackdrop("))
+        assertFalse(bottom.contains("tabsBackdrop"))
+        assertFalse(bottom.contains("tabs_backdrop_capture"))
+        assertFalse(bottom.contains(".layerBackdrop("))
+        assertFalse(bottom.contains(".drawBackdrop("))
+        assertFalse(bottom.contains("sampledBackdrop"))
+        assertTrue(bottom.contains(".hazeEffect("))
+        assertTrue(bottom.contains("state = requireNotNull(hazeState)"))
+    }
+}
+
 // Source: SettingsActivity activation and locked-overlay contracts.
 class SettingsActivationAndLockedOverlayContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val validator = File("src/main/java/com/kmodules/wxswipe/LicenseValidator.kt").readText()
     private val backend = File("src/main/java/com/kmodules/wxswipe/BackendApiClient.kt").readText()
+    private val networkGuard = File("src/main/java/com/kmodules/wxswipe/NetworkAccessGuard.kt").readText()
 
     @Test fun automaticActivationRefreshIsFastAndDoesNotBlockFirstGuideStartup() {
         val refresh = settings.substringAfter("suspend fun refreshActivationFromStoredOrDevice(")
@@ -240,12 +303,21 @@ class SettingsActivationAndLockedOverlayContractTest {
         assertTrue(refresh.contains("verifyStoredActivation(context, force = publishFailures)"))
         assertTrue(refresh.contains("withTimeoutOrNull(AUTO_ACTIVATION_REFRESH_TIMEOUT_MS)"))
 
-        val startupRefresh = settings.substringAfter("LaunchedEffect(showFirstInstallGuide)")
-            .substringBefore("LaunchedEffect(silentBackgroundEnabled")
+        val startupRefresh = settings.substringAfter("LaunchedEffect(showFirstInstallGuide, isActivated, activationLoading)")
+            .substringBefore("LaunchedEffect(autoCheckUpdateEnabled")
         assertTrue(startupRefresh.contains("if (showFirstInstallGuide && !isActivated && !activationLoading && !onboardingAutoActivationRequested)"))
         assertTrue(startupRefresh.contains("onboardingAutoActivationRequested = true"))
-        assertTrue(startupRefresh.contains("} else if (!showFirstInstallGuide && !isActivated)"))
+        assertTrue(startupRefresh.contains("!mainAutoActivationRequested"))
+        assertTrue(startupRefresh.contains("mainAutoActivationRequested = true"))
         assertTrue(startupRefresh.contains("refreshActivationFromStoredOrDevice(autoActivateMissing = true)"))
+    }
+
+    @Test fun unsupportedInternetAppOpIsQueriedOnlyOncePerProcess() {
+        assertTrue(networkGuard.contains("@Volatile"))
+        assertTrue(networkGuard.contains("private var internetAppOpQueryable = true"))
+        assertTrue(networkGuard.contains("if (!internetAppOpQueryable) return null"))
+        assertTrue(networkGuard.contains("internetAppOpQueryable = false"))
+        assertFalse(networkGuard.contains("OPSTR_INTERNET_FALLBACK"))
     }
 
     @Test fun deviceRestoreUsesQuickBackendTimeoutWithoutChangingManualActivationTimeout() {
@@ -449,20 +521,32 @@ class SettingsCrashDiagnosticsPolicyTest {
 
 // Source: SettingsDeviceMaterialVisualModelTest.kt
 class SettingsDeviceMaterialVisualModelTest {
-    @Test fun frostedOpticsAreQualityGatedWithoutExtraRendererBranches() {
-        val tokens = SettingsSurfaceMaterialPolicy.tokens(
-            SettingsSurfaceMaterialPolicy.Variant.PrimarySurface,
-            SettingsThemeRendererPolicy.ENGINE_MATERIAL3,
-            SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass,
-            materialBlurPercent = 60,
-            renderQuality = 2
+    @Test fun cardGlassOpticsAreIndependentInsteadOfQualityGated() {
+        val quiet = SettingsCardGlassPolicy.Params(
+            blur = 0,
+            tint = 32,
+            temperature = 42,
+            backgroundSoftness = 30,
+            highlight = 18,
+            border = 24,
+            shadow = 12,
+            noise = 4
         )
-        val low = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics(tokens, quality = 0, isLight = false)
-        val high = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics(tokens, quality = 2, isLight = false)
-        assertTrue(tokens.allowBlur)
-        assertTrue(high.blurScale > low.blurScale)
-        assertTrue(high.rimAlpha > low.rimAlpha)
-        assertTrue(high.sheenAlpha > low.sheenAlpha)
+        val strongerBlur = quiet.copy(blur = 100)
+        assertTrue(
+            SettingsCardGlassPolicy.blurRadiusDp(strongerBlur) >
+                SettingsCardGlassPolicy.blurRadiusDp(quiet)
+        )
+        assertEquals(
+            SettingsCardGlassPolicy.tintAlpha(quiet),
+            SettingsCardGlassPolicy.tintAlpha(strongerBlur),
+            0.0001f
+        )
+        assertEquals(
+            SettingsCardGlassPolicy.highlightAlpha(quiet),
+            SettingsCardGlassPolicy.highlightAlpha(strongerBlur),
+            0.0001f
+        )
     }
     @Test fun bottomBarFrostedPlanUsesSingleVisibleOwner() {
         val plan = SettingsBottomBarMaterialPolicy.plan(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS)
@@ -562,15 +646,18 @@ class SettingsInteractionCorrectionsContractTest {
         assertFalse(capsule.contains("rememberInfiniteTransition"))
         assertFalse(capsule.contains("长按失败"))
     }
-    @Test fun interfaceEffectCardUniquelyOwnsQualitySpeedAndStrength() {
+    @Test fun interfaceEffectCardUniquelyOwnsPresetsAndFineControls() {
         val callSite = settings.substringBefore("private fun SettingsInterfaceEffectCard(")
         assertEquals(1, Regex("SettingsInterfaceEffectCard\\(").findAll(callSite).count())
         assertFalse(callSite.contains("SegmentedPreferenceRow(\n                        modifier = Modifier.searchCardAnchor(\"settings-ui-render-quality\")"))
         val card = settings.substringAfter("private fun SettingsInterfaceEffectCard(")
             .substringBefore("private fun PreferenceRow(")
         assertTrue(card.contains("SettingsInlineSegmentedControl("))
-        assertTrue(card.contains("M3Text(\"效果强度\""))
-        assertTrue(card.contains("controlsSideBySide = maxWidth >= 520.dp"))
+        assertFalse(card.contains("效果强度"))
+        assertTrue(card.contains("SettingsRenderMotionControls("))
+        assertTrue(settings.contains("private fun SettingsRenderFineGroup("))
+        assertTrue(settings.contains("渲染细调"))
+        assertTrue(settings.contains("动画细调"))
         assertEquals(1, Regex("putInt\\(KEY_SETTINGS_RENDER_QUALITY").findAll(settings).count())
         assertEquals(1, Regex("putInt\\(KEY_SETTINGS_MOTION_SPEED").findAll(settings).count())
     }
@@ -615,7 +702,7 @@ class SettingsSecondarySurfaceAndExpansionContractTest {
         val palette = block("private fun PaletteStyleChoiceDialog(", "private fun ConfigCategoryDialog(")
         assertTrue(palette.contains("AnchoredChoiceMenu("))
         assertFalse(palette.contains("AlertDialog("))
-        val effect = block("private fun BottomBarEffectDialog(", "@Composable\nprivate fun RowScope.SettingsBottomTab")
+        val effect = block("private fun BottomBarEffectDialog(", "private fun interfaceEffectStrengthSummary(")
         assertTrue(effect.contains("AnchoredChoiceMenu("))
         assertFalse(effect.contains("AlertDialog("))
         listOf(
@@ -645,6 +732,7 @@ class SettingsSecondarySurfaceAndExpansionContractTest {
             listOf(
                 "KEY_SETTINGS_BACKGROUND_CARD_EXPANDED",
                 "KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED",
+                "KEY_SETTINGS_INTERFACE_EFFECT_EXPANDED",
                 "KEY_SETTINGS_EXPERIMENTAL_FEATURES_EXPANDED",
                 "KEY_SETTINGS_SOUND_FEEDBACK_EXPANDED",
                 "KEY_SETTINGS_HAPTIC_FEEDBACK_EXPANDED",
@@ -658,7 +746,9 @@ class SettingsSecondarySurfaceAndExpansionContractTest {
                 "KEY_SETTINGS_KEY_TOOLBAR_APPEARANCE_EXPANDED",
                 "KEY_SETTINGS_COLOR_APPEARANCE_EXPANDED",
                 "KEY_SETTINGS_KEY_DISPLAY_APPEARANCE_EXPANDED",
-                "KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED"
+                "KEY_SETTINGS_LOGO_FONT_APPEARANCE_EXPANDED",
+                "KEY_SETTINGS_ICON_MATERIAL_EXPANDED",
+                "KEY_SETTINGS_RENDER_MOTION_EXPANDED"
             ),
             keys
         )
@@ -712,7 +802,9 @@ class SettingsSliderInteractionContractTest {
             .substringBefore("private fun RowScope.SettingsBottomTab(")
         assertTrue(bottom.contains("val bottomBarScope = rememberCoroutineScope()"))
         assertTrue(bottom.contains("bottomBarScope.launch(start = CoroutineStart.UNDISPATCHED)"))
-        assertTrue(bottom.contains("if (dragged) onSelect(latestIndex)"))
+        assertTrue(bottom.contains("if (dragged) {"))
+        assertTrue(bottom.contains("settleSelectionFrom("))
+        assertTrue(bottom.contains("initialVelocity = velocityItems"))
         assertFalse(bottom.contains("selectedPosition.snapTo(previewPosition"))
         assertFalse(bottom.contains("awaitEachGesture {\n                            selectedPosition.snapTo"))
     }
@@ -720,7 +812,7 @@ class SettingsSliderInteractionContractTest {
         val app = settings.substringAfter("internal fun WeTyperSettingsApp(")
             .substringBefore("private fun StartupEntrance(")
         assertTrue(app.contains("val settingsPrefs = remember(prefs, context)"))
-        assertTrue(app.contains("applyAndPersistSettingsMaterialStartupPolicy(prefs)"))
+        assertFalse(app.contains("applyAndPersistSettingsMaterialStartupPolicy(prefs)"))
         assertTrue(app.contains("markSettingsMaterialStartupSuccess(prefs, settingsBottomBarEffect)"))
         assertFalse(app.contains("applyAndPersistSettingsMaterialStartupPolicy(settingsPrefs)"))
         assertFalse(app.contains("markSettingsMaterialStartupSuccess(settingsPrefs, settingsBottomBarEffect)"))

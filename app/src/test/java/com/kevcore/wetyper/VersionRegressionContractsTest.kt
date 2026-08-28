@@ -327,20 +327,22 @@ class V221BottomBarAndSearchPolishContractTest {
             settings.indexOf("private fun RowScope.SettingsBottomTab(")
         )
         assertFalse(bar.contains("tween(settingsMotionDuration(120, motionSpeed), easing = EaseOut)"))
-        assertTrue(bar.contains("settingsMotionSpringStiffness(560f, motionSpeed)"))
+        assertTrue(bar.contains("settingsMotionSpringStiffness(560f, motionSpeed, motionFine)"))
         assertTrue(bar.contains("val displayedPosition = animatedSelectedPosition.coerceIn"))
         assertFalse(bar.contains("pointerSelection"))
-        assertTrue(bar.contains("fun settleSelectionFrom(from: Float, targetIndex: Int)"))
+        assertTrue(bar.contains("fun settleSelectionFrom("))
+        assertTrue(bar.contains("initialVelocity: Float = 0f"))
         assertTrue(bar.contains("releaseSelection.animateTo("))
         assertFalse(bar.contains("bottomRebound"))
         assertFalse(bar.contains("settings-bottom-bar-liquid-interaction"))
         assertFalse(settings.contains("val pageContentModifier = Modifier"))
         assertFalse(settings.contains("selectedSettingsPage"))
-        assertTrue(settings.contains("var bottomBarTargetPage by rememberSaveable"))
-        assertTrue(settings.contains("targetValue = bottomBarTargetPage.coerceIn"))
-        assertTrue(settings.contains("bottomBarTargetPage = page"))
-        assertTrue(settings.contains("settingsPage = target"))
-        assertFalse(settings.contains("settingsPage = page"))
+        assertFalse(settings.contains("bottomBarTargetPage"))
+        assertTrue(settings.contains("fun selectSettingsPage(index: Int)"))
+        assertTrue(settings.contains("targetValue = settingsPage.coerceIn"))
+        assertTrue(settings.contains("settingsPage = page"))
+        assertTrue(bar.contains("initialVelocity = carriedVelocity"))
+        assertTrue(bar.contains("val decelerationRate = 0.99f"))
         assertTrue(settings.contains("listState.scrollToItem(0)"))
         assertFalse(settings.contains("yield()\n                        listState.scrollToItem(0)"))
     }
@@ -356,20 +358,37 @@ class V221BottomBarAndSearchPolishContractTest {
     @Test fun renderQualityAndMotionSpeedSettingsAreRestoredAndWired() {
         assertTrue(settings.contains("private const val KEY_SETTINGS_RENDER_QUALITY = \"settings_render_quality\""))
         assertTrue(settings.contains("private const val KEY_SETTINGS_MOTION_SPEED = \"settings_motion_speed\""))
+        assertTrue(settings.contains("private const val KEY_SETTINGS_RENDER_QUALITY_FINE = \"settings_render_quality_fine_v1\""))
+        assertTrue(settings.contains("private const val KEY_SETTINGS_MOTION_FINE = \"settings_motion_fine_v1\""))
+        assertTrue(settings.contains("SettingsRenderMotionPolicy.KEY_RENDER_BLUR"))
+        assertTrue(settings.contains("SettingsRenderMotionPolicy.KEY_MOTION_SPRING"))
         assertTrue(settings.contains("LocalSettingsRenderQuality provides renderQuality"))
+        assertTrue(settings.contains("LocalSettingsRenderQualityFine provides renderQualityFine"))
         assertTrue(settings.contains("LocalSettingsMotionSpeed provides motionSpeed"))
+        assertTrue(settings.contains("LocalSettingsMotionFine provides motionFine"))
+        assertTrue(settings.contains("LocalSettingsRenderMotion provides renderMotion"))
         assertTrue(settings.contains("var settingsRenderQuality by remember"))
+        assertTrue(settings.contains("var settingsRenderQualityFine by remember"))
         assertTrue(settings.contains("var settingsMotionSpeed by remember"))
+        assertTrue(settings.contains("var settingsMotionFine by remember"))
         assertTrue(settings.contains("title = \"渲染效果质量\""))
         assertTrue(settings.contains("title = \"动画速率\""))
         assertTrue(settings.contains("labels = listOf(\"效率\", \"均衡\", \"精致\")"))
         assertTrue(settings.contains("labels = listOf(\"快速\", \"均衡\", \"优雅\")"))
-        assertTrue(settings.contains("blurRadius = SettingsBlurPreferencePolicy.chromeBlurDp(18, renderQuality).dp"))
-        assertTrue(settings.contains("val frostedOptics = SettingsSurfaceMaterialPolicy.frostedSurfaceOptics("))
+        assertTrue(settings.contains("private fun SettingsRenderFineGroup("))
+        assertTrue(settings.contains("\"采样精度\""))
+        assertTrue(settings.contains("\"合成细节\""))
+        assertTrue(settings.contains("\"图层解析\""))
+        assertTrue(settings.contains("\"刷新响应\""))
+        assertTrue(settings.contains("\"弹性阻尼\""))
+        assertFalse(settings.contains("效果强度"))
+        assertTrue(settings.contains("settingsRenderQualityScale(renderQuality, renderQualityFine)"))
+        assertTrue(settings.contains("SettingsCardGlassPolicy.blurRadiusDp"))
+        assertFalse(settings.contains("frostedSurfaceOptics"))
         assertFalse(settings.contains("tween(settingsMotionDuration(pageMotionTokens.pageEnterDurationMs, motionSpeed)"))
         assertFalse(settings.contains("remember(pageKey, layer) { Animatable(0f) }"))
-        assertTrue(settings.contains("settingsMotionDuration(if (bottomBarVisible) 180 else 140, motionSpeed)"))
-        assertTrue(settings.contains("settingsMotionSpringStiffness(1800f, motionSpeed)"))
+        assertTrue(settings.contains("if (bottomBarVisible) 180 else 140,\n                    motionSpeed,\n                    settingsMotionFine"))
+        assertTrue(settings.contains("settingsMotionSpringStiffness(1800f, motionSpeed, motionFine)"))
         val quality = SettingsSearchIndexPolicy.search("渲染质量").first()
         assertEquals("渲染效果质量", quality.title)
         assertEquals("界面呈现", quality.group)
@@ -396,7 +415,7 @@ class V221BottomBarAndSearchPolishContractTest {
         val end = settings.indexOf("private fun ResponsiveSettingsTwoColumnLayout(", start)
         assertTrue(start >= 0 && end > start)
         val header = settings.substring(start, end)
-        assertTrue(header.contains("Box(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .heightIn(min = if (pageTitle == \"关于\") 58.dp else 54.dp)"))
+        assertTrue(header.contains("Box(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .heightIn(min = if (isModulePage) 58.dp else 54.dp)"))
         assertTrue(header.contains("val actionClusterWidth = if (showModuleMenu) 92.dp else 44.dp"))
         assertTrue(header.contains(".padding(end = actionClusterWidth + 8.dp)"))
         assertTrue(header.contains("modifier = if (searchExpanded) {\n                        Modifier\n                            .align(Alignment.CenterEnd)\n                            .fillMaxWidth()\n                            .zIndex(2f)"))
@@ -960,10 +979,12 @@ class V221SettingsIaAndThemeContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun fourPageNavigationRenamesAppearanceButKeepsSemantics() {
         assertEquals(4, SettingsPageNavigationPolicy.PAGE_COUNT)
-        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"关于\") }"))
+        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"模块\") }"))
         assertTrue(settings.contains("\"外观\" -> SettingsBottomTabIconKind.Appearance"))
-        assertFalse(settings.contains("listOf(\"快捷\", \"面板\", \"外观\", \"搜索\", \"关于\")"))
+        assertTrue(settings.contains("\"模块\" -> SettingsBottomTabIconKind.Module"))
+        assertFalse(settings.contains("listOf(\"快捷\", \"面板\", \"外观\", \"搜索\", \"模块\")"))
         assertEquals("外观", SettingsSearchIndexPolicy.pageLabel(2))
+        assertEquals("模块", SettingsSearchIndexPolicy.pageLabel(3))
         assertTrue(SettingsSearchIndexPolicy.search("外观").any { it.destination == SettingsSearchIndexPolicy.Destination.Appearance })
         assertTrue(SettingsSearchIndexPolicy.search("美化").any { it.destination == SettingsSearchIndexPolicy.Destination.Appearance })
     }
@@ -1134,7 +1155,8 @@ class V221SettingsRendererThemeContractTest {
         assertNotEquals(material.bottomIndicatorCornerDp, miui.bottomIndicatorCornerDp)
         assertNotEquals(material.bottomBarOutlineAlpha, miui.bottomBarOutlineAlpha)
         assertNotEquals(material.cardShadowDp, miui.cardShadowDp)
-        assertNotEquals(material.sectionSpringDampingRatio, miui.sectionSpringDampingRatio)
+        assertEquals(1f, material.sectionSpringDampingRatio)
+        assertEquals(1f, miui.sectionSpringDampingRatio)
         assertNotEquals(material.sectionSpringStiffness, miui.sectionSpringStiffness)
         assertTrue(miui.bottomReboundFastStiffness > material.bottomReboundFastStiffness)
     }
@@ -1162,12 +1184,13 @@ class V221SettingsRendererThemeContractTest {
             "SettingsSceneShapeTokens.SecondaryOverlay",
             "SettingsSceneShapeTokens.EmphasisCard",
         ).forEach { legacy -> assertFalse("legacy fixed shape remains $legacy", settings.contains(legacy)) }
-        // Destination target moves the bottom-bar capsule first; content commits after the indicator settles.
+        // Page state and the indicator target update in the same input transaction.
         assertFalse(settings.contains("val pageContentModifier = Modifier"))
         assertFalse(settings.contains("settingsPageCardFlyIn"))
         assertFalse(settings.contains("selectedSettingsPage"))
-        assertTrue(settings.contains("bottomBarTargetPage = page"))
-        assertTrue(settings.contains("settingsPage = target"))
+        assertFalse(settings.contains("bottomBarTargetPage"))
+        assertTrue(settings.contains("fun selectSettingsPage(index: Int)"))
+        assertTrue(settings.contains("settingsPage = page"))
     }
     @Test fun legacyBottomReboundTokensRemainPolicyOnlyWhileFrostedUsesBoundedFeedback() {
         val materialFast = SettingsThemeRendererPolicy.bottomReboundStiffness(
@@ -1581,12 +1604,23 @@ class V221TopbarCapsuleContractTest {
         assertFalse(settings.contains("val actionsOwnRow = searchExpanded"))
         assertFalse(settings.contains("val inlineStatus = maxWidthDp >= 620.dp"))
         assertTrue(settings.contains(".widthIn(min = 0.dp)"))
-        assertTrue(settings.contains("modifier = Modifier.widthIn(max = 520.dp).wrapContentWidth(Alignment.End).align(Alignment.End)"))
+        assertTrue(settings.contains("contentAlignment = Alignment.CenterEnd"))
+        assertTrue(settings.contains(".widthIn(max = 520.dp)\n                            .wrapContentWidth(Alignment.End)"))
         assertTrue(settings.contains("animateContentSize("))
+    }
+    @Test fun capsuleMaterialPreservesAlignmentAndClipsBeforeDrawing() {
+        val material = settings.substringAfter("private fun Modifier.settingsSceneMaterial(")
+            .substringBefore("private fun Modifier.settingsSecondarySurfaceMaterial(")
+        val capsule = settings.substringAfter("private fun TopbarStatusCapsule(")
+            .substringBefore("private fun EdgeLoadingRing(")
+        assertTrue(material.contains("return this\n        .clip(shape)\n        .then(materialBase)"))
+        assertFalse(material.contains("return materialBase"))
+        assertTrue(capsule.indexOf(".heightIn(min = 34.dp)") < capsule.indexOf(".settingsSceneMaterial("))
+        assertTrue(settings.contains("modifier = Modifier.fillMaxWidth(),\n                    contentAlignment = Alignment.CenterEnd"))
     }
     @Test fun pageSubtitlesAreConciseAndNotGeneric() {
         assertTrue(settings.contains("val settingsPageSubtitles = remember { listOf(\"手势与按键\", \"面板与反馈\", \"键盘外观与主题\", \"\") }"))
-        assertTrue(settings.contains("pageTitle == \"关于\""))
+        assertTrue(settings.contains("isModulePage = settingsPage == 3"))
         assertTrue(settings.contains("pageSubtitle = settingsPageSubtitles[settingsPage.coerceIn(0, settingsPageSubtitles.lastIndex)]"))
         assertFalse(settings.contains("targetState = pageTitle to pageSubtitle"))
         assertTrue(settings.contains("pageTitle,"))
@@ -1596,7 +1630,7 @@ class V221TopbarCapsuleContractTest {
     }
     @Test fun longPressStatusCapsuleTogglesOnlyUserModuleEnablement() {
         assertTrue(actionConfig.contains("KEY_MODULE_USER_ENABLED = \"module_user_enabled\""))
-        assertTrue(actionConfig.contains("DEFAULT_MODULE_USER_ENABLED = false"))
+        assertTrue(actionConfig.contains("DEFAULT_MODULE_USER_ENABLED = true"))
         assertTrue(settings.contains("var moduleEnablement by remember"))
         assertTrue(settings.contains("fun setModuleUserEnabled(enabled: Boolean)"))
         assertTrue(settings.contains("putBoolean(ActionConfig.KEY_MODULE_USER_ENABLED, enabled)"))
@@ -1609,7 +1643,8 @@ class V221TopbarCapsuleContractTest {
         assertTrue(activationService.contains("val userEnabled = prefs.getBoolean("))
         assertTrue(activationService.contains("ActionConfig.KEY_MODULE_USER_ENABLED"))
         assertTrue(activationService.contains(".putBoolean(ActionConfig.KEY_MODULE_ACTIVATED, activated && userEnabled)"))
-        assertTrue(File("src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt").readText().contains("ActionConfig.getBooleanForHook(ActionConfig.KEY_MODULE_ACTIVATED, false)"))
+        val modernSwipeHooks = File("src/main/java/com/kevcore/wetyper/ModernSwipeHooks.kt").readText()
+        assertTrue(modernSwipeHooks.contains("val moduleActive = ModernActionSettings.isModuleActivated()"))
         assertFalse(settings.contains("putBoolean(ActivationService.KEY_ACTIVATED"))
     }
     @Test fun longPressStatusCapsuleShowsLifecycleBoundIndeterminateProgressAndDedupsToggle() {
@@ -1628,7 +1663,9 @@ class V221TopbarCapsuleContractTest {
         assertTrue(capsule.contains("EdgeLoadingRing("))
         assertTrue(capsule.contains("if (moduleToggleInProgress) SettingsSceneShapeTokens.Circle"))
         assertTrue(capsule.contains("Modifier.size(34.dp)"))
-        assertTrue(capsule.contains(".clip(shape)"))
+        val sceneMaterial = settings.substringAfter("private fun Modifier.settingsSceneMaterial(")
+            .substringBefore("private fun Modifier.settingsSecondarySurfaceMaterial(")
+        assertTrue(sceneMaterial.contains("return this\n        .clip(shape)\n        .then(materialBase)"))
         val ring = settings.substring(
             settings.indexOf("private fun EdgeLoadingRing("),
             settings.indexOf("private fun TopbarActionCluster(")
@@ -1678,8 +1715,8 @@ class V221TopbarCapsuleContractTest {
         assertTrue(settings.contains("private fun UnifiedTopbarLineIcon("))
         assertTrue(settings.contains("TopbarLineIconKind.Search"))
         assertTrue(settings.contains("TopbarLineIconKind.Tune"))
-        assertTrue(settings.contains("R.drawable.ic_topbar_search"))
-        assertTrue(settings.contains("R.drawable.ic_topbar_tune"))
+        assertTrue(settings.contains("R.drawable.ic_iconify_search"))
+        assertTrue(settings.contains("R.drawable.ic_iconify_tune"))
         assertFalse(settings.contains("M3Text(\"⚙\""))
         assertFalse(settings.contains("M3Text(\"⌕\""))
         assertFalse(settings.contains("M3Text(\"⋮\""))
@@ -1706,10 +1743,10 @@ class V221TopbarCapsuleContractTest {
         assertFalse(capsule.contains("SettingsTopbarStatusPolicy.iconFor(effectiveKind)"))
         assertFalse(capsule.contains("M3Text(\"◇\""))
         assertFalse(policy.contains("Kind.Idle -> \"•\""))
-        assertTrue(settings.contains("TopbarLineIconKind.StatusIdle -> R.drawable.ic_topbar_keyboard"))
-        assertTrue(settings.contains("TopbarLineIconKind.StatusSaving -> R.drawable.ic_topbar_keyboard"))
+        assertTrue(settings.contains("TopbarLineIconKind.StatusIdle -> R.drawable.ic_iconify_keyboard"))
+        assertTrue(settings.contains("TopbarLineIconKind.StatusSaving -> R.drawable.ic_iconify_keyboard"))
         assertFalse(settings.contains("R.drawable.ic_topbar_progress"))
-        assertTrue(settings.contains("TopbarLineIconKind.StatusReload -> R.drawable.ic_topbar_refresh"))
+        assertTrue(settings.contains("TopbarLineIconKind.StatusReload -> R.drawable.ic_iconify_refresh"))
     }
     @Test fun contrastSafeBorderFallsBackOrLiftsLowContrastSeeds() {
         val surface = 0xFFFFFFFF.toInt()
@@ -1740,7 +1777,9 @@ class V222FinalSettingsRequirementsContractTest {
         assertFalse(bar.contains("rememberCombinedBackdrop("))
         assertTrue(bar.contains("SettingsBottomTabVisual("))
         assertFalse(bar.contains("SettingsBottomTabGhost("))
-        assertEquals(1, Regex("\\.drawBackdrop\\(").findAll(bar).count())
+        assertTrue(bar.contains("val hazeState = LocalSettingsHazeState.current"))
+        assertTrue(bar.contains("hazeState = hazeState"))
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(bar).count())
         assertEquals(0, Regex("lens\\(").findAll(bar).count())
         assertFalse(bar.contains("interactionLiftProgress"))
         assertFalse(bar.contains("bottomGlowModel"))
@@ -1899,7 +1938,8 @@ class V224VisualPolishContractTest {
         assertTrue(policy.contains("isContentSized"))
         assertTrue(settings.contains("SettingsSceneShapeTokens.Capsule"))
         assertTrue(settings.contains("else Modifier.wrapContentWidth()"))
-        assertTrue(settings.contains("wrapContentWidth(Alignment.End).align(Alignment.End)"))
+        assertTrue(settings.contains("contentAlignment = Alignment.CenterEnd"))
+        assertTrue(settings.contains(".wrapContentWidth(Alignment.End)"))
         assertFalse(settings.contains("val shape = RoundedCornerShape(999.dp)"))
     }
     @Test fun thresholdAndSwipeEditorAreCompactAndAligned() {
@@ -2373,12 +2413,14 @@ class V230ResponsiveSettingsLayoutContractTest {
 class V231AppearanceAboutResponsiveLayoutContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun appearanceUsesActualAvailableWidthAndARealResponsiveGrid() {
+        val appearanceStart = settings.indexOf("Section(\n                            \"键盘样式\"")
+        val appearanceEnd = settings.indexOf("if (settingsPage == 3)", appearanceStart)
         val appearance = settings.substring(
-            settings.indexOf("2 -> {"),
-            settings.indexOf("if (settingsPage == 3)")
+            appearanceStart,
+            appearanceEnd
         )
         assertTrue(appearance.contains("ResponsiveAppearanceSettingsGrid("))
-        assertTrue(appearance.contains("enabled = responsiveTwoPane"))
+        assertTrue(appearance.contains("enabled = appearanceTwoPane"))
         assertTrue(appearance.contains("contentEdgeToEdge = true"))
         assertEquals(11, Regex("ExpandableSettingsGroup\\(").findAll(appearance).count())
         listOf(
@@ -2419,18 +2461,22 @@ class V231AppearanceAboutResponsiveLayoutContractTest {
         assertFalse(grid.contains("pendingHalf"))
     }
     @Test fun expandedAppearanceGroupsKeepStableLandscapePaneAssignment() {
+        val appearanceStart = settings.indexOf("ResponsiveAppearanceSettingsGrid(")
+        val appearanceEnd = settings.indexOf("if (settingsPage == 3)", appearanceStart)
         val appearance = settings.substring(
-            settings.indexOf("ResponsiveAppearanceSettingsGrid("),
-            settings.indexOf("if (settingsPage == 3)")
+            appearanceStart,
+            appearanceEnd
         )
         assertFalse(appearance.contains("fullWidthItems ="))
         assertFalse(appearance.contains("if (backgroundAppearanceExpanded) add(1)"))
         assertTrue(settings.contains("Keep each appearance group in a stable pane"))
     }
     @Test fun aboutPageFormsTwoResponsiveColumnsRatherThanOnlyBoundingWidth() {
+        val appearanceStart = settings.indexOf("ResponsiveAppearanceSettingsGrid(")
+        val aboutStart = settings.indexOf("if (settingsPage == 3)", appearanceStart)
         val about = settings.substring(
-            settings.indexOf("if (settingsPage == 3)"),
-            settings.indexOf("FloatingSettingsBottomBar(")
+            aboutStart,
+            settings.indexOf("FloatingSettingsBottomBar(", aboutStart)
         )
         assertTrue(about.contains("ResponsiveSettingsTwoColumnLayout(enabled = responsiveTwoPane, left = {"))
         assertTrue(about.contains("}, right = {"))
@@ -2534,8 +2580,9 @@ class V249PerformanceAndOpaqueSurfaceContractTest {
         assertTrue(settings.contains("val glassChrome = LocalSettingsBackgroundEnabled.current &&"))
         assertTrue(settings.contains("Modifier.background(containerColor)"))
         assertTrue(settings.contains("containerColor = Color.Transparent"))
-        assertTrue(settings.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
-        assertTrue(settings.contains("backdrop = backdrop"))
+        assertTrue(settings.contains("Modifier.hazeEffect(state = hazeState, style = hazeStyle)"))
+        assertTrue(settings.contains("hazeState = hazeState"))
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(settings).count())
         assertTrue(settings.contains("if (glassChrome) {"))
         assertTrue(settings.contains("settingsSecondarySurfaceMaterial(containerColor, unifiedShape)"))
         assertTrue(settings.contains("fallbackTint = HazeTint(colors.surface.copy(alpha = if (miuix) 0.88f else 0.94f))"))
@@ -2722,7 +2769,9 @@ class V258SettingsStructureAndAlignmentContractTest {
         val bar = settings.substring(start, end)
         assertFalse(bar.contains("liquidVisualModel"))
         assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface"))
-        assertTrue(bar.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
+        assertTrue(bar.contains("Modifier.hazeEffect(state = hazeState, style = hazeStyle)"))
+        assertTrue(bar.contains("hazeState = hazeState"))
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(bar).count())
         assertFalse(bar.contains("colors.primaryContainer.copy(alpha = if (effectiveQuality == 0) 0.90f else 0.78f)"))
         assertFalse(bar.contains("colors.primaryContainer.copy(alpha = 0.82f)"))
         assertFalse(bar.contains("v181LiquidHighlightAlpha"))
@@ -3007,29 +3056,26 @@ class V262SettingsBackButtonAlphaContractTest {
 class V262SettingsUiContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     @Test fun appearancePageHasSingleAuthoritativeTitleWithoutDuplicateFeatureHeading() {
-        val appearance = settings.substring(
-            settings.indexOf("Section(\n                            \"键盘样式\""),
-            settings.indexOf("if (settingsPage == 3)")
-        )
-        assertTrue(appearance.contains("\"键盘样式\""))
-        assertFalse(appearance.contains("M3Text(\"外观功能\""))
-        assertFalse(appearance.contains("Section(\"外观功能\""))
+        assertTrue(settings.contains("\"键盘样式\""))
+        assertFalse(settings.contains("M3Text(\"外观功能\""))
+        assertFalse(settings.contains("Section(\"外观功能\""))
     }
-    @Test fun colorOsRealmeBottomBarUsesCancelableSystemTypeSelection() {
-        val appearance = settings.substring(
-            settings.indexOf("Section(\n                            \"键盘样式\""),
-            settings.indexOf("if (settingsPage == 3)")
-        )
+    @Test fun systemBottomBarUsesOneUnifiedSwitchAndAutomaticAdapterSelection() {
+        val appearance = settings.substringAfter("title = \"系统底栏\"")
+            .substringBefore("title = \"Logo 与字体\"")
         val settingsUi = settings.substring(
             settings.indexOf("if (settingsPage == 3)"),
             settings.indexOf("private fun FloatingSettingsBottomBar(")
         )
         assertTrue(appearance.contains("title = \"系统底栏\""))
-        assertTrue(appearance.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
-        assertTrue(appearance.contains("val next = if (selected == bottomBarType) -1 else selected"))
-        assertTrue(appearance.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
-        assertTrue(appearance.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)"))
-        assertTrue(appearance.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)"))
+        assertTrue(appearance.contains("systemBottomEnabled"))
+        assertTrue(appearance.contains("SystemBottomBarPolicy.labelFor(SystemBottomBarPolicy.currentAdapter())"))
+        assertTrue(appearance.contains("AppearanceSectionSwitch("))
+        assertFalse(appearance.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
+        assertFalse(appearance.contains("val next = if (selected == bottomBarType) -1 else selected"))
+        assertFalse(appearance.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
+        assertFalse(appearance.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)"))
+        assertTrue(settings.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_INITIALIZED, true)"))
         assertFalse(settingsUi.contains("KEY_OPPO_BOTTOM_ENABLED"))
     }
     @Test fun aboutCommunityEntrancesAreThreePreciseSingleRowGroups() {
@@ -3069,8 +3115,8 @@ class V262SettingsUiContractTest {
             settings.indexOf("private fun FloatingSettingsBottomBar("),
             settings.indexOf("private fun RowScope.SettingsBottomTab(", settings.indexOf("private fun FloatingSettingsBottomBar("))
         )
-        assertTrue(bar.contains("val selectedContentColor = colors.primary.copy(alpha = if (isLightTheme) 0.72f else 0.82f)"))
-        assertTrue(bar.contains("val selectedIconColor = colors.primary.copy(alpha = if (isLightTheme) 0.78f else 0.86f)"))
+        assertTrue(bar.contains("val selectedContentColor = colors.primary.copy(alpha = if (isLightTheme) 0.74f else 0.84f)"))
+        assertTrue(bar.contains("val selectedIconColor = colors.primary.copy(alpha = if (isLightTheme) 0.80f else 0.88f)"))
         assertTrue(bar.contains("val contentColor = colors.onSurfaceVariant.copy(alpha = if (isLightTheme) 0.62f else 0.70f)"))
         assertFalse(bar.contains("else -> colors.onPrimaryContainer"))
         assertFalse(bar.contains("val selectedContentColor = when"))
@@ -3148,7 +3194,7 @@ class V264OppoBottomPersistenceContractTest {
 class V265CollapsibleBackgroundAndDialogMotionContractTest {
     private val settings = File("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt").readText()
     private val build = File("build.gradle").readText()
-    private val expandIcon = File("src/main/res/drawable/ic_expand_line.xml").readText()
+    private val expandIcon = File("src/main/res/drawable/ic_iconify_expand_more.xml").readText()
     @Test fun releaseVersionIsAtLeast268AndBackgroundCardDefaultsOpenWithPersistedOverride() {
         val versionCode = Regex("versionCode\\s+(\\d+)").find(build)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         assertTrue(versionCode >= 268)
@@ -3170,12 +3216,10 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
         assertTrue(settings.contains("DEFAULT_SETTINGS_BACKGROUND_SCALE_MODE = SETTINGS_BACKGROUND_SCALE_ORIGINAL"))
         assertTrue(settings.contains("SETTINGS_BACKGROUND_SCALE_LABELS = listOf(\"拉伸\", \"裁剪\", \"原始\", \"自动\")"))
         assertTrue(card.contains("M3Text(\"自定义背景壁纸\""))
-        assertTrue(card.contains("painterResource(R.drawable.ic_expand_line)"))
+        assertTrue(card.contains("painterResource(R.drawable.ic_iconify_expand_more)"))
         assertFalse(card.contains("›"))
-        assertTrue(expandIcon.contains("<vector"))
-        assertTrue(expandIcon.contains("android:width=\"32dp\""))
-        assertTrue(expandIcon.contains("android:pathData=\"M7,11L16,20L25,11\""))
-        assertTrue(expandIcon.contains("android:strokeWidth=\"3.2\""))
+        assertTrue(expandIcon.contains("Iconify: material-symbols:expand-more-rounded"))
+        assertTrue(expandIcon.contains("android:pathData="))
     }
     @Test fun secondaryDialogsShareCompactContainerAndCommunityMenusUseIt() {
         val wrapper = settings.substringAfter("private fun AlertDialog(").substringBefore("private fun ConfigCategoryDialog(")
@@ -3187,7 +3231,8 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
         assertTrue(wrapper.contains("shape: Shape? = null"))
         assertTrue(wrapper.contains("val unifiedShape = shape ?: settingsSceneShape(SettingsSurfaceMaterialPolicy.Scene.SecondaryOverlay)"))
         assertTrue(wrapper.contains("settings-dialog-damped-enter"))
-        assertTrue(wrapper.contains("settingsMotionSpringStiffness(430f, LocalSettingsMotionSpeed.current)"))
+        assertTrue(wrapper.contains("val motionFine = LocalSettingsMotionFine.current"))
+        assertTrue(wrapper.contains("settingsMotionSpringStiffness(430f, motionSpeed, motionFine)"))
         val community = settings.substringAfter("private fun ProjectCommunityEntrance(").substringBefore("private fun Section(")
         assertTrue(community.contains("AnchoredChoiceMenu("))
         assertTrue(community.contains("AnchoredChoiceItem("))
@@ -3205,7 +3250,8 @@ class V265CollapsibleBackgroundAndDialogMotionContractTest {
         assertFalse(usage.contains("SegmentedPreferenceRow(\n                        title = \"设置项背景模糊\""))
         val card = settings.substringAfter("private fun SettingsInterfaceEffectCard(").substringBefore("private fun PreferenceRow(")
         assertTrue(card.contains("M3Text(\"界面效果\""))
-        assertTrue(card.contains("M3Text(\"效果强度\""))
+        assertFalse(card.contains("效果强度"))
+        assertTrue(card.contains("SettingsRenderMotionControls("))
         assertFalse(card.contains("Switch(checked = enabled"))
         assertTrue(card.contains("AnimatedContent("))
         assertTrue(card.contains("targetState = safeEffect"))
@@ -3507,24 +3553,25 @@ class V266SettingsTitleAlignmentContractTest {
     @Test fun materialTaskMasterKeepsTitleSummaryAndSwitchInOneAlignedRow() {
         val card = settings.substringAfter("private fun SettingsInterfaceEffectCard(")
             .substringBefore("private fun PreferenceRow(")
-        val header = card.substringBefore("Column(Modifier.fillMaxWidth().padding(start = 16.dp")
+        val header = card.substringBefore("AnimatedVisibility(")
         assertTrue(header.contains("Row("))
         assertTrue(header.contains("verticalAlignment = Alignment.CenterVertically"))
         assertTrue(header.contains("Column(Modifier.weight(1f).widthIn(min = 0.dp))"))
         assertTrue(header.contains("M3Text(\"界面效果\""))
-        assertTrue(header.contains("M3Text(\"更改\""))
+        assertTrue(card.contains("M3Text(\"更改\""))
         assertFalse(header.contains("M3Divider(colors)"))
     }
-    @Test fun bottomBarSystemTypesUseOneCancelableAlignedSelector() {
+    @Test fun bottomBarUsesOneAlignedSwitchAndAutomaticAdapterStatus() {
         val group = settings.substringAfter("title = \"系统底栏\"")
             .substringBefore("title = \"Logo 与字体\"")
-        assertTrue(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
-        assertTrue(group.contains("selectedIndex = bottomBarType"))
-        assertTrue(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
-        assertTrue(group.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)"))
-        assertTrue(group.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
-        val selector = group.substringAfter("InlineSegmentedTabs(").substringBefore(")\n                                    }")
-        assertFalse(selector.contains("Switch(checked"))
+        assertTrue(group.contains("AppearanceSectionSwitch("))
+        assertTrue(group.contains("checked = systemBottomEnabled"))
+        assertTrue(group.contains("SystemBottomBarPolicy.labelFor(SystemBottomBarPolicy.currentAdapter())"))
+        assertFalse(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
+        assertFalse(group.contains("selectedIndex = bottomBarType"))
+        assertFalse(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
+        assertFalse(group.contains("putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, enableMiui)"))
+        assertFalse(group.contains("putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, enableOppo)"))
     }
     @Test fun sharedSwitchLineAllowsNarrowScreenTitleWrappingWithoutLosingSwitch() {
         val line = settings.substringAfter("private fun TaskSwitchLine(")
@@ -3534,26 +3581,28 @@ class V266SettingsTitleAlignmentContractTest {
         assertTrue(line.contains("Switch(checked = checked"))
         assertFalse(line.contains("maxLines = 1"))
     }
-    @Test fun bottomBarGroupUsesRequestedHierarchyWithoutOverviewCardOrBlankResidue() {
+    @Test fun bottomBarGroupUsesAutomaticStatusWithoutOverviewCardOrBlankResidue() {
         val group = settings.substringAfter("title = \"系统底栏\"")
             .substringBefore("title = \"Logo 与字体\"")
-        assertTrue(group.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
         assertTrue(group.contains("ToolboxItemSurface("))
         assertTrue(group.split("ToolboxItemSurface(").size - 1 >= 2)
-        assertTrue(group.contains("M3Text(\"适配类型\""))
+        assertTrue(group.contains("M3Text(\"自动适配\""))
         assertTrue(group.contains("M3Text(\"图标替换\""))
-        assertTrue(group.contains("再次点击当前类型可关闭对应底栏优化"))
+        assertTrue(group.contains("不需要手动指定类型"))
+        assertFalse(group.contains("M3Text(\"适配类型\""))
+        assertFalse(group.contains("再次点击当前类型可关闭对应底栏优化"))
         assertFalse(group.contains("MiuiKeyboardBottomBarCard("))
         assertFalse(group.contains("OppoOnePlusKeyboardBottomBarCard("))
     }
     @Test fun legacyFourPageContractsRemainPresent() {
-        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"关于\") }"))
+        assertTrue(settings.contains("val settingsPageLabels = remember { listOf(\"快捷\", \"面板\", \"外观\", \"模块\") }"))
         assertTrue(settings.contains("var settingsPage by rememberSaveable { mutableIntStateOf(0) }"))
-        assertTrue(settings.contains("selectedIndex = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex)"))
-        assertTrue(settings.contains("targetValue = bottomBarTargetPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat()"))
+        assertTrue(settings.contains("selectedIndex = settingsPage.coerceIn(0, settingsPageLabels.lastIndex)"))
+        assertTrue(settings.contains("targetValue = settingsPage.coerceIn(0, settingsPageLabels.lastIndex).toFloat()"))
+        assertFalse(settings.contains("bottomBarTargetPage"))
         assertTrue(settings.contains("if (settingsPage == 3)"))
         assertTrue(settings.contains("SettingsInterfaceEffectCard("))
-        assertTrue(settings.contains("labels = listOf(\"MIUI / HyperOS\", \"ColorOS / realme UI\")"))
+        assertTrue(settings.contains("SystemBottomBarPolicy.currentAdapter()"))
     }
 }
 
@@ -3689,7 +3738,8 @@ class V266UnifiedSecondaryDialogSurfaceContractTest {
         assertTrue(wrapper.contains("containerColor = Color.Transparent"))
         assertTrue(wrapper.contains("tonalElevation = 0.dp"))
         assertTrue(wrapper.contains("settings-dialog-damped-enter"))
-        assertTrue(wrapper.contains("settingsMotionSpringStiffness(430f, LocalSettingsMotionSpeed.current)"))
+        assertTrue(wrapper.contains("val motionFine = LocalSettingsMotionFine.current"))
+        assertTrue(wrapper.contains("settingsMotionSpringStiffness(430f, motionSpeed, motionFine)"))
         assertFalse(wrapper.contains("if (glassDialog) Color.Transparent else containerColor"))
     }
     @Test fun namedSecondaryDialogsAllDelegateToUnifiedWrapper() {
@@ -3944,12 +3994,13 @@ class V267GlobalInterfaceMaterialContractTest {
         assertEquals(SettingsSurfaceMaterialPolicy.EFFECT_FOLLOW_SOLID, SettingsSurfaceMaterialPolicy.sanitizeVisibleEffect(3))
         assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(0))
         assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(1))
-        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(2))
-        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(3))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(2))
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, SettingsBottomBarMaterialPolicy.sanitizeVisibleEffect(3))
         assertFalse(settings.contains("KEY_SETTINGS_INTERFACE_EFFECT_MIGRATED"))
         assertFalse(settings.contains("settings_card_glass_enabled"))
         assertTrue(settings.contains("applyAndPersistSettingsMaterialStartupPolicy"))
         assertTrue(settings.contains("putInt(KEY_SETTINGS_BOTTOM_BAR_EFFECT, decision.effectiveEffect)"))
+        assertTrue(settings.contains("if (!decision.shouldRecover)"))
         assertTrue(settings.contains("putBoolean(MaterialStartupRecoveryPolicy.KEY_ATTEMPT_MARKER, true)"))
     }
     @Test fun cardBlurReaderDoesNotPersistDefaultCompatibilityValue() {
@@ -3999,20 +4050,25 @@ class V267GlobalInterfaceMaterialContractTest {
         assertFalse(selectBlock.contains(".commit()"))
         assertTrue(selectBlock.contains("stage = \"user_interface_effect_select\""))
     }
-    @Test fun effectStrengthControlsArePersistedCollapsibleAndAccessibleOnNarrowScreens() {
-        assertTrue(settings.contains("KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED = \"settings_interface_effect_strength_expanded_v268\""))
-        assertTrue(settings.contains("prefs.settingsExpandedOrDefault(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED)"))
-        assertTrue(settings.contains("putBoolean(KEY_SETTINGS_INTERFACE_EFFECT_STRENGTH_EXPANDED, expanded)"))
-        val card = settings.substringAfter("private fun SettingsInterfaceEffectCard(").substringBefore("private fun PreferenceRow(")
-        assertTrue(card.contains("strengthExpanded: Boolean"))
-        assertTrue(card.contains("onStrengthExpandedChange: (Boolean) -> Unit"))
-        assertTrue(card.contains("M3Text(\"效果强度\""))
-        assertTrue(card.contains("contentDescription = if (strengthExpanded) \"收起效果强度\" else \"展开效果强度\""))
-        assertTrue(card.contains("visible = strengthExpanded"))
+    @Test fun renderMotionFineControlsAreCollapsibleAndResponsive() {
+        val card = settings.substringAfter("private fun SettingsInterfaceEffectCard(")
+            .substringBefore("private fun SettingsRenderMotionControls(")
+        val controls = settings.substringAfter("private fun SettingsRenderMotionControls(")
+            .substringBefore("private fun SettingsIconMaterialPreview(")
+        assertFalse(settings.contains("效果强度"))
+        assertTrue(card.contains("renderMotionExpanded: Boolean"))
+        assertTrue(card.contains("onRenderMotionExpandedChange: (Boolean) -> Unit"))
+        assertTrue(card.contains("contentDescription = if (renderMotionExpanded)"))
+        assertTrue(card.contains("visible = renderMotionExpanded"))
         assertTrue(card.contains("AnimatedVisibility("))
-        assertTrue(card.contains("painterResource(R.drawable.ic_expand_line)"))
+        assertTrue(card.contains("painterResource(R.drawable.ic_iconify_expand_more)"))
         assertTrue(card.contains("widthIn(min = 0.dp)"))
-        assertTrue(card.contains("interfaceEffectStrengthSummary("))
+        assertTrue(controls.contains("var renderFineExpanded by rememberSaveable { mutableStateOf(false) }"))
+        assertTrue(controls.contains("var motionFineExpanded by rememberSaveable { mutableStateOf(false) }"))
+        assertTrue(controls.contains("SettingsPresetFineControl("))
+        assertTrue(controls.contains("SettingsRenderFineGroup("))
+        assertTrue(controls.contains("controlsSideBySide = maxWidth >= 520.dp"))
+        assertTrue(controls.contains("visible = expanded"))
     }
     @Test fun primarySecondaryAndControlSurfacesUseSharedRendererTokens() {
         val toolbox = settings.substringAfter("private fun ToolboxItemSurface(").substringBefore("private fun DebugField(")
@@ -4218,15 +4274,15 @@ class V267RedundantSwitchDedupContractTest {
     @Test fun logoAndBottomBarStaySingleChoiceWithLegacySync() {
         assertTrue(settings.contains("再次点击当前类型可恢复默认 Logo"))
         assertTrue(settings.contains("LogoModePolicy.fromLegacy"))
-        assertTrue(settings.contains("BottomBarModePolicy.fromLegacy"))
+        assertTrue(settings.contains("SystemBottomBarPolicy.enabledFromStoredValues"))
         assertTrue(settings.contains("fun applyLogoModeSelection(targetMode: Int)"))
         assertTrue(settings.contains("putBoolean(ActionConfig.KEY_UI_LOGO_ENABLED, !logoHideEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_LOGO_HIDE_ENABLED, logoHideEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_FORCE_P_LOGO_ENABLED, forcePLogoEnabled && !logoHideEnabled && !customLogoEnabled)"))
         assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_UI_CUSTOM_LOGO_ENABLED, customLogoEnabled && customLogoAvailable)"))
-        assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_MIUI_BOTTOM_ENABLED, miuiBottomEnabled && !oppoBottomEnabled)"))
-        assertTrue(settings.contains(".putBoolean(ActionConfig.KEY_OPPO_BOTTOM_ENABLED, oppoBottomEnabled && !miuiBottomEnabled)"))
-        assertEquals(BottomBarMode.MIUI, BottomBarModePolicy.fromLegacy(miuiEnabled = true, oppoEnabled = true))
+        assertTrue(settings.contains("putBoolean(ActionConfig.KEY_SYSTEM_BOTTOM_BAR_ENABLED, enabled)"))
+        assertTrue(settings.contains("SystemBottomBarPolicy.legacyFlags(enabled)"))
+        assertFalse(settings.contains("BottomBarModePolicy.fromLegacy"))
         assertEquals(
             LogoMode.FORCE_P,
             LogoModePolicy.fromLegacy(
@@ -4380,22 +4436,21 @@ class V267S33ImagePreviewPanelContractTest {
 class V267SettingsBottomBarMaterialPolicyTest {
     @Test
     fun legacyRequestsUseFrostedBottomBarPath() {
-        listOf(1, 2, 3).forEach { effect ->
-            val plan = SettingsBottomBarMaterialPolicy.plan(effect)
-            assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, plan.requestedEffect)
-            assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, plan.renderer)
-            assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, plan.selectionTreatment)
-            assertTrue(plan.drawOuterSurface)
-            assertEquals(1, plan.outerHazeSourceCount)
-        }
+        val plan = SettingsBottomBarMaterialPolicy.plan(
+            SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS
+        )
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, plan.requestedEffect)
+        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, plan.renderer)
+        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, plan.selectionTreatment)
+        assertTrue(plan.drawOuterSurface)
+        assertEquals(1, plan.outerHazeSourceCount)
     }
     @Test
     fun everyRendererHasSingleVisibleBackgroundOwnerAndNoDoubleSurface() {
         val effects = listOf(
             SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL,
             SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS,
-            2,
-            3
+            SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS
         )
         effects.forEach { effect ->
             val plan = SettingsBottomBarMaterialPolicy.plan(effect)
@@ -4403,9 +4458,9 @@ class V267SettingsBottomBarMaterialPolicyTest {
             assertEquals(1, plan.visiblePanelBackgroundCount)
             assertTrue(plan.drawOuterSurface)
         }
-        val legacy = SettingsBottomBarMaterialPolicy.plan(3)
-        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS, legacy.requestedEffect)
-        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FrostedGlass, legacy.renderer)
+        val unknown = SettingsBottomBarMaterialPolicy.plan(3)
+        assertEquals(SettingsBottomBarMaterialPolicy.EFFECT_FOLLOW_TONAL, unknown.requestedEffect)
+        assertEquals(SettingsBottomBarMaterialPolicy.Renderer.FollowTonal, unknown.renderer)
     }
     @Test
     fun frostedUsesOneOuterVisibleBackdropAndNoDuplicateHiddenTabTree() {
@@ -4434,10 +4489,12 @@ class V267SettingsBottomBarMaterialPolicyTest {
         val frosted = SettingsBottomBarMaterialPolicy.plan(SettingsBottomBarMaterialPolicy.EFFECT_FROSTED_GLASS)
         assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, frosted.selectionTreatment)
         assertTrue(frosted.selectedFillMaxAlpha < 0.25f)
-        val dynamic = SettingsBottomBarMaterialPolicy.plan(3)
-        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, dynamic.selectionTreatment)
-        assertTrue(dynamic.selectedFillMaxAlpha < 0.25f)
-        assertFalse(dynamic.dynamicSelectionClippedToIndicatorShape)
+        val liquid = SettingsBottomBarMaterialPolicy.plan(
+            SettingsBottomBarMaterialPolicy.EFFECT_LIQUID_GLASS
+        )
+        assertEquals(SettingsBottomBarMaterialPolicy.SelectionTreatment.FrostedHighlight, liquid.selectionTreatment)
+        assertTrue(liquid.drawOuterSurface)
+        assertFalse(liquid.dynamicSelectionClippedToIndicatorShape)
     }
     @Test
     fun legacyDynamicNeverStartsASeparateAnimationClock() {
@@ -4952,7 +5009,14 @@ class V270SettingsMaterialRendererContractTest {
         val secondary = block("private fun Modifier.settingsSecondarySurfaceMaterial(", "private fun AlertDialog(")
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun RowScope.SettingsBottomTab(")
         val toolbox = block("private fun ToolboxItemSurface(", "private fun DebugField(")
-        listOf(secondary, bottom).forEach { source ->
+        assertFalse(secondary.contains("size.height / 2f"))
+        assertFalse(secondary.contains("size.height/2f"))
+        assertFalse(secondary.contains("CircleShape"))
+        assertFalse(secondary.contains("drawCircle("))
+        // A floating bar is allowed to derive its capsule geometry from the actual bar height.
+        assertFalse(bottom.contains("CircleShape"))
+        assertFalse(bottom.contains("drawCircle("))
+        listOf(toolbox).forEach { source ->
             assertFalse(source.contains("size.height / 2f"))
             assertFalse(source.contains("size.height/2f"))
             assertFalse(source.contains("CircleShape"))
@@ -4981,8 +5045,9 @@ class V270SettingsMaterialRendererContractTest {
     }
     @Test fun glassSurfacesAvoidNestedBackdropAndUseRestrainedHighlights() {
         val sceneMaterial = block("private fun Modifier.settingsSceneMaterial(", "private fun Modifier.settingsSecondarySurfaceMaterial(")
-        assertTrue(sceneMaterial.contains("renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass && sharedBackdrop != null"))
-        assertTrue(sceneMaterial.contains("blur((tokens.blurRadiusDp * frostedOptics.blurScale).coerceAtLeast(3.5f).dp.toPx())"))
+        assertTrue(sceneMaterial.contains("val hazeActive = renderer == SettingsSurfaceMaterialPolicy.Renderer.FrostedGlass"))
+        assertTrue(sceneMaterial.contains("Modifier.hazeEffect(state = activeHazeState, style = hazeStyle)"))
+        assertTrue(sceneMaterial.contains("tokens.blurRadiusDp * frostedOptics.blurScale"))
         val secondary = block("private fun Modifier.settingsSecondarySurfaceMaterial(", "private fun AlertDialog(")
         assertFalse(secondary.contains("hazeEffect("))
         assertFalse(secondary.contains("drawBackdrop("))
@@ -4990,13 +5055,15 @@ class V270SettingsMaterialRendererContractTest {
         assertTrue(secondary.contains("settingsSceneMaterial("))
         assertTrue(secondary.contains("stableCorner"))
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun RowScope.SettingsBottomTab(")
-        assertEquals(1, Regex("\\.drawBackdrop\\(").findAll(bottom).count())
+        assertTrue(bottom.contains("val hazeState = LocalSettingsHazeState.current"))
+        assertTrue(bottom.contains("hazeState = hazeState"))
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(bottom).count())
         assertEquals(0, Regex("lens\\(").findAll(bottom).count())
         assertFalse(bottom.contains("rememberCombinedBackdrop("))
         assertTrue(bottom.contains("SettingsBottomTabVisual("))
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
         assertTrue(bottom.contains("val useFrostedGlassSurface = effectiveEffectType == SETTINGS_BOTTOM_BAR_FROSTED_GLASS"))
-        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
+        assertTrue(bottom.contains("Modifier.hazeEffect(state = hazeState, style = hazeStyle)"))
         val toolbox = block("private fun ToolboxItemSurface(", "private fun DebugField(")
         assertTrue(toolbox.contains("SettingsSurfaceMaterialPolicy.Variant.PrimarySurface"))
         assertFalse(toolbox.contains("Modifier.drawBackdrop"))
@@ -5357,7 +5424,7 @@ class V273StartupMotionContractTest {
         val manifest = text("src/main/AndroidManifest.xml")
         assertTrue(build.contains("androidx.core:core-splashscreen"))
         assertTrue(styles.contains("parent=\"Theme.SplashScreen\""))
-        assertTrue(styles.contains("windowSplashScreenAnimatedIcon\">@drawable/startup_icon_native"))
+        assertTrue(styles.contains("windowSplashScreenAnimatedIcon\">@drawable/ic_splash_transparent"))
         assertTrue(styles.contains("windowSplashScreenBackground\">@color/splash_bg"))
         assertTrue(styles.contains("windowSplashScreenAnimationDuration\">0"))
         assertTrue(styles.contains("windowSplashScreenIconBackgroundColor\">@android:color/transparent"))
@@ -5365,8 +5432,7 @@ class V273StartupMotionContractTest {
         assertTrue(styles.contains("android:windowLightNavigationBar\">false"))
         assertTrue(styles.contains("postSplashScreenTheme\">@style/AppTheme"))
         assertTrue(colors.contains("<color name=\"splash_bg\">#071124</color>"))
-        assertTrue(File(root, "src/main/res/drawable-nodpi/startup_icon_native.png").isFile)
-        assertFalse(File(root, "src/main/res/drawable/ic_splash_transparent.xml").exists())
+        assertTrue(File(root, "src/main/res/drawable/ic_splash_transparent.xml").isFile)
         assertTrue(manifest.contains("android:name=\".SettingsActivity\""))
         assertTrue(manifest.contains("android:theme=\"@style/AppTheme.Starting\""))
     }
@@ -5384,7 +5450,7 @@ class V273StartupMotionContractTest {
         assertTrue(splash.contains("contentScale = ContentScale.FillBounds"))
         assertTrue(splash.contains("MIN_EXIT_START_MILLIS = 1_350L"))
         assertTrue(splash.contains("MAX_EXIT_START_MILLIS = 2_400L"))
-        assertTrue(splash.contains("EXIT_DURATION_MILLIS = 340"))
+        assertTrue(splash.contains("EXIT_DURATION_MILLIS = 240"))
         assertTrue(splash.contains("motionSpeed = 1.15f"))
         assertTrue(splash.contains("pointOffset = 0.22f"))
         assertTrue(splash.contains("colorTransitionSeconds = 2.0f"))
@@ -5396,21 +5462,28 @@ class V273StartupMotionContractTest {
         assertTrue(splash.contains(".onGloballyPositioned"))
         assertTrue(splash.contains("withFrameNanos { }"))
         assertTrue(splash.contains("SystemClock.uptimeMillis()"))
-        assertTrue(splash.contains("val exitDeadline = if (iconAnimationFinished)"))
+        assertTrue(splash.contains("val protectedExitReady ="))
         assertTrue(splash.contains("exitProgress.animateTo("))
         assertTrue(splash.contains("easing = SplashExitEasing"))
         assertTrue(splash.contains("alpha = 1f - progress"))
         assertTrue(splash.contains("alpha = 0.88f + 0.12f * progress"))
         assertFalse(splash.contains("while (isActive)"))
         assertFalse(splash.contains("AnimatedVisibility("))
-        assertTrue(splash.contains("BACKGROUND_BRIDGE_DURATION_MILLIS = 180"))
-        assertTrue(splash.contains("CONTENT_COMPOSITION_DELAY_MILLIS = 800L"))
+        assertTrue(splash.contains("BACKGROUND_BRIDGE_DURATION_MILLIS = 150"))
+        assertTrue(splash.contains("CONTENT_COMPOSITION_DELAY_MILLIS = 16L"))
         assertTrue(splash.contains("ICON_INTERNAL_DELAY_MILLIS = 72L"))
-        assertTrue(splash.contains("ICON_DETAIL_DURATION_MILLIS = 880"))
-        assertTrue(splash.contains("val bridgeAlpha = remember { Animatable(1f) }"))
-        assertFalse(splash.contains("val iconAlpha = remember"))
-        assertFalse(splash.contains("val iconScale = remember"))
-        assertFalse(splash.contains("val iconTranslationY = remember"))
+        assertTrue(splash.contains("ICON_DETAIL_DURATION_MILLIS = 760"))
+        assertTrue(splash.contains("FLUID_LAYER_DELAY_FRAMES = 2"))
+        assertTrue(splash.contains("val entranceProgress = remember { Animatable(0f) }"))
+        assertTrue(splash.contains("entranceProgress.animateTo("))
+        assertTrue(splash.contains("val iconAlpha = 0.78f +"))
+        assertTrue(splash.contains("val iconScale = 0.985f +"))
+        assertTrue(splash.contains("val iconTranslationY = 1.5f *"))
+        assertFalse(splash.contains("coroutineScope"))
+        assertFalse(splash.contains("launch {"))
+        assertTrue(splash.contains("dynamicLayerDelayFrames = WeTyperSplashMotion.FLUID_LAYER_DELAY_FRAMES"))
+        assertFalse(splash.contains("CompositingStrategy.Offscreen"))
+        assertFalse(splash.contains("iconAlpha.value * (1f - progress)"))
         assertTrue(splash.contains("val haloAlpha = remember { Animatable(0f) }"))
         assertTrue(splash.contains("latestOnIconAnimationFinished.value()"))
         assertTrue(splash.contains(".background(Color(0xFF071124))"))
@@ -5429,8 +5502,8 @@ class V273StartupMotionContractTest {
         assertTrue(background.contains("LegacyFluidLayer("))
         assertTrue(background.contains("DrawModifierNode"))
         assertTrue(background.contains("invalidateDraw()"))
-        assertTrue(background.contains("FLUID_FRAME_RATE = 30L"))
-        assertTrue(background.contains("FLUID_FRAME_INTERVAL_NANOS"))
+        assertTrue(background.contains("while (isActive)"))
+        assertTrue(background.contains("val origin = withFrameNanos"))
         assertTrue(background.contains("setFloatUniform(\"uBound\", FULL_SCREEN_BOUND)"))
         assertTrue(background.contains("setFloatUniform(\"uTranslateY\", 0f)"))
         assertTrue(background.contains("uv -= uBound.xy"))
@@ -5865,8 +5938,9 @@ class V277DeviceMaterialCorrectionContractTest {
     }
     @Test fun floatingBarSamplesRealPageAndSelectionUsesV270FrostedCapsule() {
         val bottom = block("private fun FloatingSettingsBottomBar(", "private fun bottomBarEffectLabel")
-        assertTrue(bottom.contains("bottomBarMaterialPlan.drawOuterSurface && useFrostedGlassSurface -> Modifier.drawBackdrop("))
-        assertTrue(bottom.contains("backdrop = backdrop"))
+        assertTrue(bottom.contains("Modifier.hazeEffect(state = hazeState, style = hazeStyle)"))
+        assertTrue(bottom.contains("hazeState = hazeState"))
+        assertEquals(0, Regex("\\.drawBackdrop\\(").findAll(bottom).count())
         assertFalse(bottom.contains("SettingsBottomTabGhost("))
         assertEquals(1, Regex("SettingsBottomTab\\(").findAll(bottom).count())
         assertTrue(bottom.contains("SettingsBottomTabVisual("))
@@ -5905,36 +5979,37 @@ class V278StartupAndCapsuleIconCorrectionTest {
         assertTrue(startup.contains("setContent {"))
         assertTrue(startup.contains("WeTyperSplashHost("))
         assertTrue(startup.contains("contentReady = preparedPrefs != null"))
-        assertTrue(startup.contains("WeTyperSettingsApp(it)"))
+        assertTrue(startup.contains("WeTyperSettingsApp(it, startupBottomBarEffect)"))
         assertFalse(startup.contains("setKeepOnScreenCondition"))
         assertFalse(startup.contains("setOnExitAnimationListener"))
         assertFalse(startup.contains(".setDuration(60L)"))
         assertFalse(startup.contains("delay("))
         assertFalse(startup.contains("ensureDefaults(prefs)"))
-        assertTrue(styles.contains("windowSplashScreenAnimatedIcon\">@drawable/startup_icon_native"))
+        assertFalse(startup.contains("startupPrefs = readStartupPrefs()"))
+        assertTrue(styles.contains("windowSplashScreenAnimatedIcon\">@drawable/ic_splash_transparent"))
         assertTrue(splash.contains("R.drawable.startup_icon_full"))
         assertFalse(splash.contains("RoundedCornerShape("))
         assertFalse(splash.contains(".clip("))
         assertTrue(splash.contains("contentScale = ContentScale.FillBounds"))
         assertTrue(splash.contains("MIN_EXIT_START_MILLIS = 1_350L"))
         assertTrue(splash.contains("MAX_EXIT_START_MILLIS = 2_400L"))
-        assertTrue(splash.contains("EXIT_DURATION_MILLIS = 340"))
+        assertTrue(splash.contains("EXIT_DURATION_MILLIS = 240"))
         assertFalse(splash.contains("AnimatedVisibility("))
         assertTrue(splash.contains("contentPrepared"))
         assertTrue(splash.contains("contentCompositionReleased"))
-        assertTrue(splash.contains("CONTENT_COMPOSITION_DELAY_MILLIS = 800L"))
+        assertTrue(splash.contains("CONTENT_COMPOSITION_DELAY_MILLIS = 16L"))
         assertTrue(splash.contains("destinationLaidOut"))
         assertTrue(splash.contains("destinationRendered"))
         assertTrue(splash.contains("SystemClock.uptimeMillis()"))
         assertTrue(splash.contains("exitProgress.animateTo("))
-        assertTrue(splash.contains("translationY = -iconExitDistancePx * progress"))
+        assertTrue(splash.contains("translationY = with(density)"))
         assertTrue(splash.contains("SplashArtworkRect"))
         assertTrue(splash.contains("splashArtworkRect(127, 329, 298, 362)"))
         assertTrue(splash.contains("HyperOsFluidBackground("))
         assertTrue(background.contains("RuntimeShader(HYPER_OS_FLUID_SHADER)"))
         assertTrue(background.contains("LegacyFluidLayer("))
         assertTrue(background.contains("DrawModifierNode"))
-        assertTrue(background.contains("FLUID_FRAME_RATE = 30L"))
+        assertTrue(background.contains("while (isActive)"))
         assertTrue(background.contains("CONTROL_POINT_COUNT = 6"))
         assertTrue(background.contains("uniform float4 uColors[6]"))
         assertTrue(background.contains("uBound"))
@@ -5947,9 +6022,9 @@ class V278StartupAndCapsuleIconCorrectionTest {
     }
     @Test fun idleProgressAndReloadIconsHaveSeparateContracts() {
         val activity = text("src/main/java/com/kmodules/wxswipe/SettingsActivity.kt")
-        assertTrue(activity.contains("TopbarLineIconKind.StatusIdle -> R.drawable.ic_topbar_keyboard"))
-        assertTrue(activity.contains("TopbarLineIconKind.StatusSaving -> R.drawable.ic_topbar_keyboard"))
-        assertTrue(activity.contains("TopbarLineIconKind.StatusReload -> R.drawable.ic_topbar_refresh"))
+        assertTrue(activity.contains("TopbarLineIconKind.StatusIdle -> R.drawable.ic_iconify_keyboard"))
+        assertTrue(activity.contains("TopbarLineIconKind.StatusSaving -> R.drawable.ic_iconify_keyboard"))
+        assertTrue(activity.contains("TopbarLineIconKind.StatusReload -> R.drawable.ic_iconify_refresh"))
         assertTrue(activity.contains("moduleToggleInProgress -> SettingsTopbarStatusPolicy.Kind.Idle"))
         assertTrue(activity.contains("if (capsuleHoldActive) {\n                EdgeLoadingRing("))
         assertTrue(activity.contains("val centerIconKind = if (moduleToggleInProgress)"))
@@ -5976,13 +6051,9 @@ class V278StartupAndCapsuleIconCorrectionTest {
         assertFalse(operationCenterIcon.substringBefore("} else {").contains("TopbarLineIconKind.StatusSaving"))
     }
     @Test fun reloadVectorUsesTwoConventionalCompleteArrowheads() {
-        val refresh = text("src/main/res/drawable/ic_topbar_refresh.xml")
-        assertTrue(refresh.contains("M21,12A9,9"))
-        assertTrue(refresh.contains("M3,3L3,8L8,8"))
-        assertTrue(refresh.contains("M3,12A9,9"))
-        assertTrue(refresh.contains("M21,21L21,16L16,16"))
-        assertTrue(refresh.contains("android:strokeLineCap=\"round\""))
-        assertTrue(refresh.contains("android:strokeLineJoin=\"round\""))
+        val refresh = text("src/main/res/drawable/ic_iconify_refresh.xml")
+        assertTrue(refresh.contains("Iconify: material-symbols:refresh-rounded"))
+        assertTrue(refresh.contains("android:pathData="))
     }
 }
 
@@ -6027,7 +6098,7 @@ class V280RendererSeparationAndBottomBarResponsivenessTest {
             .substringBefore("private fun DebugField(")
         assertTrue(sceneMaterial.contains("val uiRenderer = SettingsThemeRendererPolicy.rendererFor(uiEngine)"))
         assertTrue(sceneMaterial.contains("val renderer = requestedRenderer"))
-        assertTrue(sceneMaterial.contains("val activeGlow = LocalSettingsDynamicGlowActive.current &&"))
+        assertFalse(sceneMaterial.contains("LocalSettingsDynamicGlowActive"))
         assertFalse(sceneMaterial.contains("neumorphic"))
         assertFalse(toolbox.contains("neumorphic"))
         assertEquals(
@@ -6045,19 +6116,24 @@ class V280RendererSeparationAndBottomBarResponsivenessTest {
             .substringBefore("private fun DebugField(")
         assertTrue(material.cardCornerDp - miui.cardCornerDp >= 10)
         assertTrue(material.bottomBarCornerDp - miui.bottomBarCornerDp >= 14)
-        assertTrue(bottom.contains("RoundedRectangle(bottomBarGeometry.outerCornerDp.dp, RoundedCornerStyle.Continuous)"))
+        assertTrue(bottom.contains("RoundedCornerShape(bottomBarGeometry.outerCornerDp.dp)"))
         assertTrue(bottom.contains("SettingsSceneShapeTokens.Capsule"))
         assertTrue(toolbox.contains("miuix -> BorderStroke("))
         assertTrue(renderer.contains("cardShadowDp = 1"))
         assertTrue(renderer.contains("cardShadowDp = 0"))
     }
 
-    @Test fun bottomTabSelectionUsesShortCommittedTween() {
+    @Test fun bottomTabSelectionUsesInterruptibleCriticallyDampedSpring() {
         val shell = settings.substringAfter("val settingsPageLabels = remember")
             .substringBefore("val settingsPageSubtitles = remember")
-        assertTrue(shell.contains("settingsMotionDuration(120, motionSpeed)"))
-        assertTrue(shell.contains("easing = FastOutSlowInEasing"))
-        assertFalse(shell.contains("spring("))
+        val bottom = settings.substringAfter("private fun FloatingSettingsBottomBar(")
+            .substringBefore("private fun bottomBarEffectLabel")
+        assertTrue(shell.contains("dampingRatio = 1f"))
+        assertTrue(shell.contains("settingsMotionSpringStiffness(760f, motionSpeed, settingsMotionFine)"))
+        assertFalse(shell.contains("settingsMotionDuration(120, motionSpeed, settingsMotionFine)"))
+        assertTrue(bottom.contains("initialVelocity = carriedVelocity"))
+        assertTrue(bottom.contains("dampingRatio = if (abs(carriedVelocity) > 0.05f) 0.86f else 1f"))
+        assertTrue(bottom.contains("val decelerationRate = 0.99f"))
     }
 }
 
@@ -6262,17 +6338,20 @@ class V301SystemBottomBarIconSplitContractTest {
     @Test fun bottomBarSettingsSeparateSystemTypeFromIconReplacement() {
         val group = settings.substringAfter("title = \"系统底栏\"")
             .substringBefore("title = \"Logo 与字体\"")
-        assertTrue(group.contains("M3Text(\"适配类型\""))
-        assertTrue(group.contains("labels = listOf(\"MIUI\", \"通用\")"))
-        assertTrue(group.contains("BottomBarModePolicy.fromLegacy(miuiBottomEnabled, oppoBottomEnabled)"))
-        assertTrue(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
-        assertTrue(group.contains("title = \"底栏颜色\""))
-        assertTrue(group.contains("title = \"跟随键盘背景\""))
-        assertTrue(group.contains("title = \"采样平滑\""))
-        assertTrue(group.contains("title = \"动态混合强度\""))
+        assertTrue(group.contains("AppearanceSectionSwitch("))
+        assertTrue(group.contains("checked = systemBottomEnabled"))
+        assertTrue(group.contains("SystemBottomBarPolicy.labelFor(SystemBottomBarPolicy.currentAdapter())"))
+        assertFalse(group.contains("M3Text(\"适配类型\""))
+        assertFalse(group.contains("labels = listOf(\"MIUI\", \"通用\")"))
+        assertFalse(group.contains("BottomBarModePolicy.fromLegacy(miuiBottomEnabled, oppoBottomEnabled)"))
+        assertFalse(group.contains("val next = if (selected == bottomBarType) -1 else selected"))
+        assertFalse(group.contains("title = \"底栏颜色\""))
+        assertFalse(group.contains("title = \"跟随键盘背景\""))
+        assertTrue(group.contains("title = \"背景采样平滑\""))
+        assertTrue(group.contains("title = \"背景融合强度\""))
         assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_SAMPLE_BLUR"))
         assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_COLOR_BLEND"))
-        assertTrue(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR"))
+        assertFalse(group.contains("key = ActionConfig.KEY_MIUI_BOTTOM_CUSTOM_COLOR"))
         assertTrue(group.contains("M3Text(\"图标替换\""))
         assertTrue(group.contains("labels = listOf(\"关闭\", \"VIVO\", \"iOS\", \"自定义\")"))
         assertTrue(group.contains("selectedIndex = SystemBottomBarIconPolicy.sanitizePreset(bottomBarIconPreset)"))
@@ -6310,10 +6389,8 @@ class V301SystemBottomBarIconSplitContractTest {
         assertTrue(modernSettings.contains("fun bottomBarCustomBackIconPath(): String = ActionConfig.getStringForHook("))
         assertTrue(modernSettings.contains("fun bottomBarCustomRecentIconPath(): String = ActionConfig.getStringForHook("))
 
-        assertTrue(File("src/main/res/drawable/back.xml").isFile)
-        assertTrue(File("src/main/res/drawable/recent_apps.xml").isFile)
-        assertTrue(File("src/main/res/drawable/ic_bottom_bar_ios_back.xml").isFile)
-        assertTrue(File("src/main/res/drawable/ic_bottom_bar_ios_recent_apps.xml").isFile)
+        assertTrue(File("src/main/res/drawable/ic_iconify_arrow_back.xml").isFile)
+        assertTrue(File("src/main/res/drawable/ic_iconify_apps.xml").isFile)
     }
 
     @Test fun customBottomBarIconsParticipateInBackupRestoreResetAndSearch() {
@@ -6334,8 +6411,11 @@ class V301SystemBottomBarIconSplitContractTest {
         assertTrue(settings.contains("ActionConfig.KEY_BOTTOM_BAR_CUSTOM_BACK_ICON_PATH"))
         assertTrue(settings.contains("ActionConfig.KEY_BOTTOM_BAR_CUSTOM_RECENT_ICON_PATH"))
 
-        listOf("底栏颜色", "跟随键盘背景", "采样平滑", "动态混合强度", "动态取色", "模糊", "手动颜色", "图标替换", "图标预设", "VIVO", "iOS", "自定义图标", "左侧图标", "右侧图标").forEach { keyword ->
+        listOf("自动适配", "当前系统", "动态取色", "背景采样", "采样平滑", "背景融合", "动态混合强度", "模糊", "图标替换", "图标预设", "VIVO", "iOS", "自定义图标", "左侧图标", "右侧图标").forEach { keyword ->
             assertTrue("missing bottom-bar search keyword: $keyword", search.contains(keyword))
+        }
+        listOf("适配类型", "底栏颜色", "跟随键盘背景", "手动颜色", "再次点击关闭").forEach { keyword ->
+            assertFalse("obsolete bottom-bar search keyword: $keyword", search.contains(keyword))
         }
     }
 

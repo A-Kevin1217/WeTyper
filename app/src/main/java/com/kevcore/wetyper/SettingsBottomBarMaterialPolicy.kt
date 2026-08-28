@@ -4,8 +4,9 @@ package com.kevcore.wetyper
 internal object SettingsBottomBarMaterialPolicy {
     const val EFFECT_FOLLOW_TONAL = 0
     const val EFFECT_FROSTED_GLASS = 1
+    const val EFFECT_LIQUID_GLASS = 2
 
-    enum class Renderer { FollowTonal, FrostedGlass }
+    enum class Renderer { FollowTonal, FrostedGlass, LiquidGlass }
     enum class BackgroundOwner { OuterContainer }
     enum class SelectionTreatment { Tonal, FrostedHighlight }
 
@@ -34,13 +35,16 @@ internal object SettingsBottomBarMaterialPolicy {
 
     fun sanitizeVisibleEffect(effect: Int): Int = when (effect) {
         EFFECT_FOLLOW_TONAL -> EFFECT_FOLLOW_TONAL
-        else -> EFFECT_FROSTED_GLASS
+        EFFECT_FROSTED_GLASS -> EFFECT_FROSTED_GLASS
+        EFFECT_LIQUID_GLASS -> EFFECT_LIQUID_GLASS
+        else -> EFFECT_FOLLOW_TONAL
     }
 
     fun plan(effect: Int): Plan {
         val requested = sanitizeVisibleEffect(effect)
         val renderer = when (requested) {
             EFFECT_FROSTED_GLASS -> Renderer.FrostedGlass
+            EFFECT_LIQUID_GLASS -> Renderer.LiquidGlass
             else -> Renderer.FollowTonal
         }
         return Plan(
@@ -50,6 +54,7 @@ internal object SettingsBottomBarMaterialPolicy {
             selectionTreatment = when (renderer) {
                 Renderer.FollowTonal -> SelectionTreatment.Tonal
                 Renderer.FrostedGlass -> SelectionTreatment.FrostedHighlight
+                Renderer.LiquidGlass -> SelectionTreatment.FrostedHighlight
             },
             drawOuterSurface = true,
             startDynamicAnimation = false,

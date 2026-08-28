@@ -12,6 +12,9 @@ object ImeActionKeyColorRuntime {
     @Volatile
     private var currentEditorInfo: EditorInfo? = null
 
+    @Volatile
+    private var configuredFillAlphaCache: Int? = null
+
     fun update(editorInfo: EditorInfo?): Boolean {
         val old = currentEditorInfo
         if (editorInfo == null) return false
@@ -28,13 +31,21 @@ object ImeActionKeyColorRuntime {
 
     fun currentImeOptionsForTest(): Int? = currentEditorInfo?.imeOptions
 
-    fun resetForTest() { currentEditorInfo = null }
+    fun resetForTest() {
+        currentEditorInfo = null
+        configuredFillAlphaCache = null
+    }
+
+    /** Invalidates the value read by the key drawing hot path after a config reload. */
+    fun invalidateConfiguredFillAlphaCache() {
+        configuredFillAlphaCache = null
+    }
 
     fun applyConfiguredFillAlpha(color: Int): Int {
-        val alpha = ActionConfig.getIntForHook(
+        val alpha = configuredFillAlphaCache ?: ActionConfig.getIntForHook(
             ActionConfig.KEY_UI_KEY_BG_ALPHA,
             WeTypeSettings.resolveKeyFillAlphaXposed()
-        ).coerceIn(0, 255)
+        ).coerceIn(0, 255).also { configuredFillAlphaCache = it }
         return (color and 0x00FFFFFF) or (alpha shl 24)
     }
 

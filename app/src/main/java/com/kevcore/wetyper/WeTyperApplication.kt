@@ -237,6 +237,6 @@ class WeTyperApplication : Application(), XposedServiceHelper.OnServiceListener 
         val PREFERENCE_GROUPS = linkedSetOf("wetype_settings", "swipe_actions", "wetyper_activation")
         const val SYNC_DEBOUNCE_MS = 120L
         const val HLD_INITIALIZATION_FALLBACK_MS = 1_500L
-        const val HLD_INITIALIZATION_AFTER_SPLASH_FRAME_MS = 900L
+        const val HLD_INITIALIZATION_AFTER_SPLASH_FRAME_MS = 160L
     }
 }

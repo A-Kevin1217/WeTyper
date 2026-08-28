@@ -83,6 +83,11 @@ object HookEnvironment {
         backend?.supportsRemoteResources() == true ||
             ModernXposedServiceBridge.isRemoteAccessAvailable()
 
+    fun frameworkInfo(): HookFrameworkInfo? =
+        runCatching { backend?.frameworkInfo() }
+            .getOrNull()
+            ?.takeIf { it.hasIdentity }
+
     fun prepareForHotReload() {
         cancelTrackedCallbacks()
         backend?.prepareForHotReload()
@@ -191,6 +196,8 @@ interface XposedHookBackend {
 
     fun supportsRemoteResources(): Boolean = false
 
+    fun frameworkInfo(): HookFrameworkInfo? = null
+
     fun prepareForHotReload() {}
 
     fun finishHotReload(oldHandles: List<XposedInterface.HookHandle>) {
@@ -292,6 +299,16 @@ fun findMethod(
     val owner = loadClassOrNull(className, classLoader)
         ?: throw ClassNotFoundException("Class not found: $className")
     return owner.findMethod(predicate)
+}
+
+fun findMethodInHierarchy(
+    className: String,
+    classLoader: ClassLoader? = null,
+    predicate: Method.() -> Boolean
+): Method {
+    val owner = loadClassOrNull(className, classLoader)
+        ?: throw ClassNotFoundException("Class not found: $className")
+    return owner.findMethodInHierarchy(predicate)
 }
 
 fun Class<*>.findMethod(predicate: Method.() -> Boolean): Method {

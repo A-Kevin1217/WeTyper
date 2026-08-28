@@ -20,10 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -37,14 +39,38 @@ import androidx.compose.ui.node.invalidateDraw
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
 
-private val SplashSurface = Color(0xFF071124)
 private const val CONTROL_POINT_COUNT = 6
 private const val FLUID_FRAME_RATE = 30L
 private const val FLUID_FRAME_INTERVAL_NANOS = 1_000_000_000L / FLUID_FRAME_RATE
+/*
+ * Keep the shader implementation available for a later opt-in rollout, but do not put
+ * RuntimeShader on the app's first composition. A driver-specific shader failure must never
+ * prevent SettingsActivity from reaching its fallback background.
+ */
+private const val DYNAMIC_FLUID_LAYER_ENABLED = false
+private val runtimeFluidShaderDisabled = AtomicBoolean(false)
+
+internal enum class HyperOsFluidBackgroundProfile {
+    Splash,
+    SplashLight,
+    About
+}
+
+private data class FluidProfileSpec(
+    val surface: Color,
+    val gradientTop: Color,
+    val gradientBottom: Color,
+    val points: FloatArray,
+    val palettes: Array<FloatArray>,
+    val vignetteColor: Color = Color.Black,
+    val vignetteMidAlpha: Float = 0.10f,
+    val vignetteEdgeAlpha: Float = 0.34f
+)
 
 /**
  * HyperOS-style fluid background used by app-owned surfaces such as the splash
@@ -61,60 +87,101 @@ internal fun HyperOsFluidBackground(
     motionSpeed: Float = 1.20f,
     pointOffset: Float = 0.22f,
     colorTransitionSeconds: Float = 2.0f,
+    profile: HyperOsFluidBackgroundProfile = HyperOsFluidBackgroundProfile.Splash,
+    dynamicLayerDelayFrames: Int = 0,
+    allowDynamicLayer: Boolean = DYNAMIC_FLUID_LAYER_ENABLED,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val profileSpec = remember(profile) { fluidProfileSpec(profile) }
+    val dynamicLayerAllowed = allowDynamicLayer && !runtimeFluidShaderDisabled.get()
+    var dynamicLayerReady by remember(profile, dynamicLayerDelayFrames, dynamicLayerAllowed) {
+        mutableStateOf(dynamicLayerAllowed && dynamicLayerDelayFrames <= 0)
+    }
+
+    LaunchedEffect(profile, dynamicLayerDelayFrames, dynamicLayerAllowed) {
+        if (!dynamicLayerAllowed) {
+            dynamicLayerReady = false
+            return@LaunchedEffect
+        }
+        val delayFrames = dynamicLayerDelayFrames.coerceAtLeast(0)
+        if (delayFrames == 0) {
+            dynamicLayerReady = true
+            return@LaunchedEffect
+        }
+
+        dynamicLayerReady = false
+        repeat(delayFrames) {
+            withFrameNanos { }
+        }
+        dynamicLayerReady = true
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SplashSurface)
+            .background(profileSpec.surface)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val backgroundBrush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF101C33),
-                        SplashSurface,
-                        Color(0xFF050914)
+                        profileSpec.gradientTop,
+                        profileSpec.surface,
+                        profileSpec.gradientBottom
                     )
                 )
-            )
-        }
+                    onDrawBehind {
+                        drawRect(brush = backgroundBrush)
+                    }
+                }
+        )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            RuntimeShaderFluidLayer(
-                playing = playing,
-                motionSpeed = motionSpeed,
-                pointOffset = pointOffset,
-                colorTransitionSeconds = colorTransitionSeconds,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            LegacyFluidLayer(
-                playing = playing,
-                motionSpeed = motionSpeed,
-                pointOffset = pointOffset,
-                colorTransitionSeconds = colorTransitionSeconds,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val maxRadius = maxOf(size.width, size.height)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.10f),
-                        Color.Black.copy(alpha = 0.34f)
-                    ),
-                    center = Offset(
-                        x = size.width * 0.5f,
-                        y = size.height * 0.46f
-                    ),
-                    radius = maxRadius * 0.88f
+        if (dynamicLayerAllowed && dynamicLayerReady) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                RuntimeShaderFluidLayer(
+                    playing = playing,
+                    motionSpeed = motionSpeed,
+                    pointOffset = pointOffset,
+                    colorTransitionSeconds = colorTransitionSeconds,
+                    profileSpec = profileSpec,
+                    modifier = Modifier.fillMaxSize()
                 )
-            )
+            } else {
+                LegacyFluidLayer(
+                    playing = playing,
+                    motionSpeed = motionSpeed,
+                    pointOffset = pointOffset,
+                    colorTransitionSeconds = colorTransitionSeconds,
+                    profileSpec = profileSpec,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val maxRadius = maxOf(size.width, size.height)
+                    val vignetteBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            profileSpec.vignetteColor.copy(alpha = profileSpec.vignetteMidAlpha),
+                            profileSpec.vignetteColor.copy(alpha = profileSpec.vignetteEdgeAlpha)
+                        ),
+                        center = Offset(
+                            x = size.width * 0.5f,
+                            y = size.height * 0.46f
+                        ),
+                        radius = maxRadius * 0.88f
+                    )
+                    onDrawBehind {
+                        drawRect(brush = vignetteBrush)
+                    }
+                }
+        )
 
         content()
     }
@@ -127,18 +194,21 @@ private fun RuntimeShaderFluidLayer(
     motionSpeed: Float,
     pointOffset: Float,
     colorTransitionSeconds: Float,
+    profileSpec: FluidProfileSpec,
     modifier: Modifier = Modifier
 ) {
-    val painter = remember {
-        runCatching { RuntimeFluidPainter() }.getOrNull()
+    val painter = remember(profileSpec) {
+        runCatching { RuntimeFluidPainter(profileSpec) }.getOrNull()
     }
 
     if (painter == null) {
+        runtimeFluidShaderDisabled.set(true)
         LegacyFluidLayer(
             playing = playing,
             motionSpeed = motionSpeed,
             pointOffset = pointOffset,
             colorTransitionSeconds = colorTransitionSeconds,
+            profileSpec = profileSpec,
             modifier = modifier
         )
         return
@@ -151,7 +221,8 @@ private fun RuntimeShaderFluidLayer(
                 playing = playing,
                 motionSpeed = motionSpeed,
                 pointOffset = pointOffset,
-                colorTransitionSeconds = colorTransitionSeconds
+                colorTransitionSeconds = colorTransitionSeconds,
+                profileSpec = profileSpec
             )
         )
     )
@@ -163,7 +234,8 @@ private data class RuntimeFluidElement(
     val playing: Boolean,
     val motionSpeed: Float,
     val pointOffset: Float,
-    val colorTransitionSeconds: Float
+    val colorTransitionSeconds: Float,
+    val profileSpec: FluidProfileSpec
 ) : ModifierNodeElement<RuntimeFluidNode>() {
     override fun create(): RuntimeFluidNode {
         return RuntimeFluidNode(
@@ -171,7 +243,8 @@ private data class RuntimeFluidElement(
             playing = playing,
             motionSpeed = motionSpeed,
             pointOffset = pointOffset,
-            colorTransitionSeconds = colorTransitionSeconds
+            colorTransitionSeconds = colorTransitionSeconds,
+            profileSpec = profileSpec
         )
     }
 
@@ -181,7 +254,8 @@ private data class RuntimeFluidElement(
             playing = playing,
             motionSpeed = motionSpeed,
             pointOffset = pointOffset,
-            colorTransitionSeconds = colorTransitionSeconds
+            colorTransitionSeconds = colorTransitionSeconds,
+            profileSpec = profileSpec
         )
     }
 }
@@ -192,11 +266,13 @@ private class RuntimeFluidNode(
     private var playing: Boolean,
     private var motionSpeed: Float,
     private var pointOffset: Float,
-    private var colorTransitionSeconds: Float
+    private var colorTransitionSeconds: Float,
+    private var profileSpec: FluidProfileSpec
 ) : Modifier.Node(), DrawModifierNode {
     private var animationJob: Job? = null
     private var elapsedSeconds = 0f
     private var startOffset = 0f
+    private var disabled = false
 
     override fun onAttach() {
         if (playing) startAnimation()
@@ -212,12 +288,14 @@ private class RuntimeFluidNode(
         playing: Boolean,
         motionSpeed: Float,
         pointOffset: Float,
-        colorTransitionSeconds: Float
+        colorTransitionSeconds: Float,
+        profileSpec: FluidProfileSpec
     ) {
         this.painter = painter
         this.motionSpeed = motionSpeed
         this.pointOffset = pointOffset
         this.colorTransitionSeconds = colorTransitionSeconds
+        this.profileSpec = profileSpec
 
         if (this.playing != playing) {
             this.playing = playing
@@ -232,6 +310,7 @@ private class RuntimeFluidNode(
     }
 
     private fun startAnimation() {
+        if (disabled || runtimeFluidShaderDisabled.get()) return
         animationJob?.cancel()
         startOffset = elapsedSeconds
         animationJob = coroutineScope.launch {
@@ -249,19 +328,35 @@ private class RuntimeFluidNode(
     }
 
     override fun ContentDrawScope.draw() {
-        painter.updateFrame(
-            elapsedSeconds = elapsedSeconds,
-            motionSpeed = motionSpeed,
-            pointOffset = pointOffset,
-            colorTransitionSeconds = colorTransitionSeconds
-        )
-        drawRect(brush = painter.brush)
+        if (disabled || runtimeFluidShaderDisabled.get()) {
+            drawContent()
+            return
+        }
+
+        val rendered = runCatching {
+            painter.updateFrame(
+                elapsedSeconds = elapsedSeconds,
+                motionSpeed = motionSpeed,
+                pointOffset = pointOffset,
+                colorTransitionSeconds = colorTransitionSeconds,
+                profileSpec = profileSpec
+            )
+            drawRect(brush = painter.brush)
+        }.isSuccess
+        if (!rendered) {
+            disabled = true
+            runtimeFluidShaderDisabled.set(true)
+            animationJob?.cancel()
+            animationJob = null
+        }
         drawContent()
     }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class RuntimeFluidPainter {
+private class RuntimeFluidPainter(
+    private val profileSpec: FluidProfileSpec
+) {
     private val runtimeShader = RuntimeShader(HYPER_OS_FLUID_SHADER).apply {
         setFloatUniform("uAlphaMulti", 0.90f)
         setFloatUniform("uNoiseScale", 1.5f)
@@ -270,7 +365,7 @@ private class RuntimeFluidPainter {
         setFloatUniform("uLightOffset", 0f)
         setFloatUniform("uTranslateY", 0f)
         setFloatUniform("uBound", FULL_SCREEN_BOUND)
-        setFloatUniform("uPoints", OS3_DARK_POINTS)
+        setFloatUniform("uPoints", profileSpec.points)
     }
     val brush = RuntimeShaderBrush(runtimeShader)
 
@@ -281,17 +376,20 @@ private class RuntimeFluidPainter {
         elapsedSeconds: Float,
         motionSpeed: Float,
         pointOffset: Float,
-        colorTransitionSeconds: Float
+        colorTransitionSeconds: Float,
+        profileSpec: FluidProfileSpec
     ) {
         val pointTime = elapsedSeconds * motionSpeed
         fillAnimatedPoints(
             time = pointTime,
             pointOffset = pointOffset.coerceIn(0f, 0.45f),
+            points = profileSpec.points,
             destination = animatedPoints
         )
         fillInterpolatedColors(
             elapsedSeconds = elapsedSeconds,
             transitionSeconds = colorTransitionSeconds,
+            palettes = profileSpec.palettes,
             destination = colors
         )
         runtimeShader.setFloatUniform("uAnimTime", pointTime)
@@ -320,6 +418,7 @@ private fun LegacyFluidLayer(
     motionSpeed: Float,
     pointOffset: Float,
     colorTransitionSeconds: Float,
+    profileSpec: FluidProfileSpec,
     modifier: Modifier = Modifier
 ) {
     var elapsedSeconds by remember {
@@ -334,13 +433,10 @@ private fun LegacyFluidLayer(
         val origin = withFrameNanos { it }
         var lastFrame = origin - FLUID_FRAME_INTERVAL_NANOS
         while (isActive) {
-            withFrameNanos { now ->
-                if (now - lastFrame < FLUID_FRAME_INTERVAL_NANOS) {
-                    return@withFrameNanos
-                }
-                lastFrame = now
-                elapsedSeconds = startOffset + (now - origin) / 1_000_000_000f
-            }
+            val now = withFrameNanos { it }
+            if (now - lastFrame < FLUID_FRAME_INTERVAL_NANOS) continue
+            lastFrame = now
+            elapsedSeconds = startOffset + (now - origin) / 1_000_000_000f
         }
     }
 
@@ -348,11 +444,13 @@ private fun LegacyFluidLayer(
         fillAnimatedPoints(
             time = elapsedSeconds * motionSpeed,
             pointOffset = pointOffset.coerceIn(0f, 0.45f),
+            points = profileSpec.points,
             destination = animatedPoints
         )
         fillInterpolatedColors(
             elapsedSeconds = elapsedSeconds,
             transitionSeconds = colorTransitionSeconds,
+            palettes = profileSpec.palettes,
             destination = colors
         )
 
@@ -379,7 +477,7 @@ private fun LegacyFluidLayer(
                         )
                     ) * size.height
             )
-            val radius = OS3_DARK_POINTS[sourceIndex + 2] * maxRadius
+            val radius = profileSpec.points[sourceIndex + 2] * maxRadius
 
             drawCircle(
                 brush = Brush.radialGradient(
@@ -402,13 +500,14 @@ private fun LegacyFluidLayer(
 private fun fillAnimatedPoints(
     time: Float,
     pointOffset: Float,
+    points: FloatArray,
     destination: FloatArray
 ) {
     repeat(CONTROL_POINT_COUNT) { index ->
         val sourceIndex = index * 3
         val outputIndex = index * 2
-        val sourceX = OS3_DARK_POINTS[sourceIndex]
-        val sourceY = OS3_DARK_POINTS[sourceIndex + 1]
+        val sourceX = points[sourceIndex]
+        val sourceY = points[sourceIndex + 1]
         val speed = 0.82f + index * 0.055f
         val animatedX = sourceX +
             sin((time * speed + sourceY + index * 0.41f).toDouble()).toFloat() *
@@ -430,6 +529,7 @@ private fun fillAnimatedPoints(
 private fun fillInterpolatedColors(
     elapsedSeconds: Float,
     transitionSeconds: Float,
+    palettes: Array<FloatArray>,
     destination: FloatArray
 ) {
     val safeDuration = transitionSeconds.coerceAtLeast(0.5f)
@@ -437,21 +537,56 @@ private fun fillInterpolatedColors(
     val baseIndex = floor(stage).toInt()
     val rawFraction = stage - baseIndex
     val fraction = rawFraction * rawFraction * (3f - 2f * rawFraction)
-    val start = paletteForCycleIndex(baseIndex)
-    val end = paletteForCycleIndex(baseIndex + 1)
+    val start = paletteForCycleIndex(baseIndex, palettes)
+    val end = paletteForCycleIndex(baseIndex + 1, palettes)
 
     repeat(CONTROL_POINT_COUNT * 4) { index ->
         destination[index] = start[index] + (end[index] - start[index]) * fraction
     }
 }
 
-private fun paletteForCycleIndex(index: Int): FloatArray {
-    return when (index.mod(3)) {
-        0 -> OS3_DARK_COLORS_1
-        1 -> OS3_DARK_COLORS_2
-        else -> OS3_DARK_COLORS_3
+private fun paletteForCycleIndex(index: Int, palettes: Array<FloatArray>): FloatArray =
+    palettes[index.mod(palettes.size)]
+
+private fun fluidProfileSpec(profile: HyperOsFluidBackgroundProfile): FluidProfileSpec =
+    when (profile) {
+        HyperOsFluidBackgroundProfile.Splash -> FluidProfileSpec(
+            surface = Color(0xFF071124),
+            gradientTop = Color(0xFF101C33),
+            gradientBottom = Color(0xFF050914),
+            points = OS3_DARK_POINTS,
+            palettes = arrayOf(
+                OS3_DARK_COLORS_1,
+                OS3_DARK_COLORS_2,
+                OS3_DARK_COLORS_3
+            )
+        )
+        HyperOsFluidBackgroundProfile.SplashLight -> FluidProfileSpec(
+            surface = Color(0xFFE8F1FF),
+            gradientTop = Color(0xFFD7E8FF),
+            gradientBottom = Color(0xFFE9EEF9),
+            points = OS3_DARK_POINTS,
+            palettes = arrayOf(
+                OS3_LIGHT_COLORS_1,
+                OS3_LIGHT_COLORS_2,
+                OS3_LIGHT_COLORS_3
+            ),
+            vignetteColor = Color(0xFF234B82),
+            vignetteMidAlpha = 0.035f,
+            vignetteEdgeAlpha = 0.12f
+        )
+        HyperOsFluidBackgroundProfile.About -> FluidProfileSpec(
+            surface = Color(0xFF071124),
+            gradientTop = Color(0xFF0D2446),
+            gradientBottom = Color(0xFF050B18),
+            points = ABOUT_DARK_POINTS,
+            palettes = arrayOf(
+                ABOUT_DARK_COLORS_1,
+                ABOUT_DARK_COLORS_2,
+                ABOUT_DARK_COLORS_3
+            )
+        )
     }
-}
 
 private val FULL_SCREEN_BOUND = floatArrayOf(
     0f, 0.12f, 1f, 0.82f
@@ -464,6 +599,15 @@ private val OS3_DARK_POINTS = floatArrayOf(
     0.14f, 0.24f, 0.72f,
     0.44f, 0.34f, 0.58f,
     0.58f, 0.68f, 0.60f
+)
+
+private val ABOUT_DARK_POINTS = floatArrayOf(
+    0.16f, 0.18f, 0.78f,
+    0.82f, 0.22f, 0.72f,
+    0.20f, 0.78f, 0.70f,
+    0.80f, 0.82f, 0.62f,
+    0.44f, 0.38f, 0.54f,
+    0.58f, 0.64f, 0.52f
 )
 
 private val OS3_DARK_COLORS_1 = floatArrayOf(
@@ -491,6 +635,60 @@ private val OS3_DARK_COLORS_3 = floatArrayOf(
     0.12f, 0.16f, 0.70f, 0.48f,
     0.36f, 0.16f, 0.66f, 0.28f,
     0.05f, 0.34f, 0.62f, 0.22f
+)
+
+private val OS3_LIGHT_COLORS_1 = floatArrayOf(
+    0.12f, 0.44f, 0.96f, 0.54f,
+    0.42f, 0.24f, 0.88f, 0.42f,
+    0.04f, 0.72f, 0.88f, 0.52f,
+    0.16f, 0.32f, 0.88f, 0.48f,
+    0.30f, 0.26f, 0.78f, 0.36f,
+    0.04f, 0.58f, 0.76f, 0.34f
+)
+
+private val OS3_LIGHT_COLORS_2 = floatArrayOf(
+    0.08f, 0.54f, 0.98f, 0.58f,
+    0.52f, 0.30f, 0.90f, 0.44f,
+    0.02f, 0.66f, 0.84f, 0.54f,
+    0.12f, 0.42f, 0.94f, 0.52f,
+    0.36f, 0.22f, 0.82f, 0.38f,
+    0.02f, 0.64f, 0.72f, 0.36f
+)
+
+private val OS3_LIGHT_COLORS_3 = floatArrayOf(
+    0.24f, 0.38f, 0.94f, 0.50f,
+    0.46f, 0.28f, 0.86f, 0.46f,
+    0.06f, 0.76f, 0.86f, 0.50f,
+    0.20f, 0.36f, 0.86f, 0.50f,
+    0.40f, 0.24f, 0.76f, 0.38f,
+    0.06f, 0.56f, 0.78f, 0.36f
+)
+
+private val ABOUT_DARK_COLORS_1 = floatArrayOf(
+    0.02f, 0.34f, 0.95f, 0.38f,
+    0.32f, 0.10f, 0.78f, 0.34f,
+    0.00f, 0.72f, 0.82f, 0.36f,
+    0.62f, 0.10f, 0.48f, 0.20f,
+    0.05f, 0.22f, 0.76f, 0.25f,
+    0.00f, 0.52f, 0.68f, 0.22f
+)
+
+private val ABOUT_DARK_COLORS_2 = floatArrayOf(
+    0.00f, 0.46f, 0.80f, 0.40f,
+    0.42f, 0.16f, 0.70f, 0.30f,
+    0.00f, 0.68f, 0.72f, 0.38f,
+    0.50f, 0.12f, 0.40f, 0.20f,
+    0.08f, 0.32f, 0.58f, 0.26f,
+    0.04f, 0.58f, 0.48f, 0.22f
+)
+
+private val ABOUT_DARK_COLORS_3 = floatArrayOf(
+    0.08f, 0.24f, 0.86f, 0.34f,
+    0.28f, 0.20f, 0.66f, 0.38f,
+    0.02f, 0.58f, 0.80f, 0.34f,
+    0.48f, 0.08f, 0.34f, 0.18f,
+    0.12f, 0.28f, 0.72f, 0.24f,
+    0.00f, 0.44f, 0.62f, 0.22f
 )
 
 private const val HYPER_OS_FLUID_SHADER = """

@@ -71,6 +71,7 @@ import java.util.WeakHashMap
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -441,6 +442,8 @@ internal object WeTypeAppearanceHooks {
     private val wallpaperDrawableStateCache = mutableMapOf<String, Drawable.ConstantState>()
     private val wallpaperLoadsInFlight = ConcurrentHashMap.newKeySet<String>()
     private val wallpaperLoadRetryAfterByIdentity = ConcurrentHashMap<String, Long>()
+    private val wallpaperGenerationCounter = AtomicLong(0L)
+    private val wallpaperGenerationByTarget = ConcurrentHashMap<String, Long>()
     private val wallpaperDecodeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "WeTyper-Wallpaper").apply {
             isDaemon = true
@@ -1469,6 +1472,7 @@ internal object WeTypeAppearanceHooks {
         }
         wallpaperLoadsInFlight.clear()
         wallpaperLoadRetryAfterByIdentity.clear()
+        wallpaperGenerationByTarget.clear()
         Log.i("Success: WeType appearance runtime disabled — window caches cleared")
     }
 
@@ -2813,17 +2817,10 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun effectiveWindowBlurRadius(context: Context, targetWidth: Int, targetHeight: Int): Int {
-        val configured = WeTypeSettings.getBlurRadiusXposed(context).coerceIn(0, 32)
-        if (configured <= 0) return 0
-        val displayMetrics = context.resources.displayMetrics
-        val displayArea = (displayMetrics.widthPixels.toLong() * displayMetrics.heightPixels.toLong())
-            .coerceAtLeast(1L)
-        val targetArea = targetWidth.coerceAtLeast(0).toLong() * targetHeight.coerceAtLeast(0).toLong()
-        return when {
-            targetArea >= displayArea * 36L / 100L -> configured.coerceAtMost(24)
-            targetArea >= displayArea * 24L / 100L -> configured.coerceAtMost(28)
-            else -> configured
-        }
+        // Keep the configured visual value consistent across devices and window sizes. The platform
+        // renderer handles the cost; silently reducing it made the setting ineffective on large
+        // IME windows.
+        return WeTypeSettings.getBlurRadiusXposed(context).coerceIn(0, 32)
     }
 
     private fun setupHeightChangeListeners(inputMethodService: Any, context: Context, state: WeTypeWindowState) {
@@ -3126,7 +3123,12 @@ internal object WeTypeAppearanceHooks {
             clearWallpaperBitmapCache(target)
             return null
         }
-        val path = WeTypeSettings.getBackgroundWallpaperPathXposed(target).takeIf { it.isNotBlank() } ?: return null
+        val path = WeTypeSettings.getBackgroundWallpaperPathXposed(target)
+            .takeIf { it.isNotBlank() }
+            ?: run {
+                clearWallpaperBitmapCache(target)
+                return null
+            }
         val identity = wallpaperLoadIdentity(target, path)
         val drawable = synchronized(wallpaperDrawableStateCache) {
             wallpaperDrawableStateCache[identity]?.newDrawable(context.resources)
@@ -3150,6 +3152,9 @@ internal object WeTypeAppearanceHooks {
         val now = SystemClock.uptimeMillis()
         val retryAfter = wallpaperLoadRetryAfterByIdentity[identity] ?: 0L
         if (now < retryAfter || !wallpaperLoadsInFlight.add(identity)) return
+        val generation = wallpaperGenerationCounter.incrementAndGet().also { value ->
+            wallpaperGenerationByTarget[target] = value
+        }
         val appContext = context.applicationContext ?: context
         wallpaperDecodeExecutor.execute {
             val constantState = runCatching {
@@ -3163,7 +3168,7 @@ internal object WeTypeAppearanceHooks {
                 val stillCurrent =
                     WeTypeSettings.isBackgroundWallpaperEnabledXposed(target) &&
                         WeTypeSettings.getBackgroundWallpaperPathXposed(target) == path
-                if (!stillCurrent) return@post
+                if (!stillCurrent || wallpaperGenerationByTarget[target] != generation) return@post
                 if (constantState == null) {
                     wallpaperLoadRetryAfterByIdentity[identity] =
                         SystemClock.uptimeMillis() + WETYPE_WALLPAPER_RETRY_DELAY_MS
@@ -3400,6 +3405,7 @@ internal object WeTypeAppearanceHooks {
     }
 
     private fun clearWallpaperBitmapCache(target: String) {
+        wallpaperGenerationByTarget[target] = wallpaperGenerationCounter.incrementAndGet()
         synchronized(wallpaperBitmapCache) {
             clearWallpaperBitmapCacheLocked(target)
         }
