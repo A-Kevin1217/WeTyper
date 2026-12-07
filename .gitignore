@@ -21,3 +21,8 @@ coolapk-screenshots/
 
 #排除备份文件
 backups/
+# 排除本机 Gradle 缓存产物
+.gradle-user-home/
+
+# 排除编译产物
+*.class
